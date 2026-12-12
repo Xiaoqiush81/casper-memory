@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,7 +13,7 @@ from .attachments import get_attachment, relevant_text
 from .billing import check_budget, record_usage
 from .chat_engine import active_chat_settings
 from .codex_worker import CodexWorker, configured_worker_mode
-from .conversation_history import earlier_summary, recent_history
+from .conversation_history import earlier_summary, pending_messages, recent_history
 from .context_budget import (
     estimate_tokens,
     bounded_core_memories,
@@ -37,13 +38,17 @@ class RuntimeResult:
     provider: str
     model: str
     memories: list[dict[str, Any]]
+    user_message_id: str
     worker_used: bool = False
     worker_thread_id: str | None = None
     context_stats: dict | None = None
     usage: dict[str, Any] | None = None
 
 
-def append_user_message(conversation_id: str, content: str, attachments: list[dict] | None = None) -> dict[str, Any]:
+def append_user_message(conversation_id: str, content: str, attachments: list[dict] | None = None,
+                        *, pending: bool = False) -> dict[str, Any]:
+    if not content.strip():
+        raise ValueError("消息不能为空")
     now = time.time()
     message = {
         "id": str(uuid.uuid4()),
@@ -66,6 +71,8 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
             """,
             message,
         )
+        if pending:
+            connection.execute("INSERT INTO message_state VALUES (?, 'pending')", (message["id"],))
         connection.execute(
             "UPDATE conversations SET updated_at = ? WHERE id = ?",
             (now, conversation_id),
@@ -81,6 +88,7 @@ def _append_assistant_message(
     memory_ids: list[str],
     context_stats: dict | None = None,
     usage: dict[str, Any] | None = None,
+    pending: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     now = time.time()
     message = {
@@ -98,6 +106,8 @@ def _append_assistant_message(
         "usage": usage,
     }
     with database() as connection:
+        connection.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
+                               [(identifier,) for identifier in pending])
         connection.execute(
             """
             INSERT INTO messages(id, conversation_id, role, content, created_at, metadata_json)
@@ -142,24 +152,58 @@ def build_system_context(
     return "\n\n".join(section for section in sections if section)
 
 
+_busy_chats: set[str] = set()
+
+
+@contextmanager
+def writing_chat(chat: str):
+    """Keep edits and duplicate requests out of a chat during generation."""
+    if chat in _busy_chats:
+        raise ValueError("这个窗口正在生成回复，请稍后再操作")
+    _busy_chats.add(chat)
+    try:
+        yield
+    finally:
+        _busy_chats.remove(chat)
+
+
 async def run_turn(
     conversation_id: str,
-    content: str,
+    content: str | None,
     channel: str = "home",
     attachment_ids: list[str] | None = None,
 ) -> RuntimeResult:
+    with writing_chat(conversation_id):
+        return await _generate(conversation_id, content, channel, attachment_ids)
+
+
+async def _generate(conversation_id, content, channel, attachment_ids) -> RuntimeResult:
     settings = active_chat_settings()
     check_budget(settings)
+    drafts = pending_messages(conversation_id) if channel == "home" else []
+    if content is None:
+        if not drafts:
+            raise ValueError("没有待回复的消息")
+        content = "\n\n".join(item["content"] for item in drafts)
+        attachment_ids = [file["id"] for item in drafts for file in item["attachments"]]
+    elif drafts:
+        raise ValueError("请先生成或删除本窗口待回复的消息")
     attachments = [get_attachment(identifier) for identifier in dict.fromkeys(attachment_ids or [])]
+    if len(attachments) > 4:
+        raise ValueError("一轮最多 4 个附件，请先移除多余消息")
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
     if images and settings.provider not in {'openai-compatible', 'openai-responses'}:
         raise ValueError('本轮图片输入需要选择支持视觉的 API 模型；本机 Codex 图片适配尚未接入')
     saved_content = content
     if attachments:
         saved_content += '\n\n[附件：' + '、'.join(item['name'] for item in attachments) + ']'
-    append_user_message(conversation_id, saved_content, attachments)
-
-    history = recent_history(conversation_id)
+    if drafts:
+        user_id = drafts[-1]["id"]
+        history = recent_history(conversation_id, limit=23)
+        history.append({"id": drafts[0]["id"], "role": "user", "content": saved_content})
+    else:
+        user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
+        history = recent_history(conversation_id)
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     recalled_memories = bounded_memories(
@@ -266,9 +310,11 @@ async def run_turn(
         [memory["id"] for memory in used_memories],
         context_stats,
         usage_payload,
+        pending=tuple(item["id"] for item in drafts),
     )
     return RuntimeResult(
         message=message,
+        user_message_id=user_id,
         provider=reply.provider,
         model=reply.model,
         memories=used_memories,

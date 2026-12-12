@@ -117,7 +117,7 @@ def conversation_page(
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with database(database_path) as connection:
         rows = connection.execute(
-            f"""SELECT c.*, (SELECT COUNT(*) FROM visible_messages m
+            f"""SELECT c.*, (SELECT COUNT(*) FROM chat_messages m
                              WHERE m.conversation_id = c.id) AS message_count
                FROM (SELECT * FROM conversations
                      {where_sql}
@@ -136,7 +136,7 @@ def message_page(
     parameters = [conversation_id, before, conversation_id] if before else [conversation_id]
     with database(database_path) as connection:
         rows = connection.execute(
-            f"""SELECT * FROM visible_messages WHERE conversation_id = ?
+            f"""SELECT * FROM chat_messages WHERE conversation_id = ?
                {cursor_filter}
                ORDER BY created_at DESC, id DESC LIMIT ?""",
             (*parameters, max(1, min(limit, 200))),
@@ -150,6 +150,37 @@ def message_page(
             message["metadata"] = {}
         messages.append(message)
     return messages
+
+
+def change_message(chat: str, message_id: str, text: str | None) -> None:
+    with database() as db:
+        row = db.execute(
+            "SELECT * FROM chat_messages WHERE conversation_id=? AND id=?", (chat, message_id)
+        ).fetchone()
+        if not row:
+            raise KeyError(message_id)
+        if text is None:
+            db.execute("INSERT OR REPLACE INTO message_state VALUES (?, 'deleted')", (message_id,))
+        else:
+            if row["external_id"] is not None:
+                raise ValueError("导入的原文只读")
+            if not text.strip():
+                raise ValueError("消息不能为空")
+            metadata = json.loads(row["metadata_json"])
+            metadata["edited"] = True
+            db.execute("UPDATE messages SET content=?, metadata_json=? WHERE id=?",
+                       (text.strip(), json.dumps(metadata, ensure_ascii=False), message_id))
+        db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), chat))
+
+
+def pending_messages(chat: str) -> list[dict]:
+    with database() as db:
+        rows = db.execute(
+            """SELECT id,content,metadata_json FROM chat_messages
+               WHERE conversation_id=? AND delivery='pending' ORDER BY created_at,id""", (chat,)
+        )
+        return [dict(id=r["id"], content=r["content"],
+                     attachments=json.loads(r["metadata_json"])["attachments"]) for r in rows]
 
 
 def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:

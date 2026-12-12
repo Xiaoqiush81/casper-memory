@@ -291,7 +291,25 @@ select:focus-visible { border-color: var(--accent); outline: 3px solid color-mix
 
 .message { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: var(--msg-gap); animation: appear 170ms ease-out; }
 .message.user { align-items: flex-end; }
-.message-label { color: var(--muted); font-size: 0.74rem; padding: 0 4px; }
+.message-label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.74rem; padding: 0 4px; }
+
+.message-label.edited::before { content: "已编辑"; }
+.message-action, .reply-controls button {
+  background: transparent; border: 0; color: var(--muted); cursor: pointer;
+  border-radius: 20px; min-height: 34px; padding: 0 10px;
+}
+.message-action { position: relative; padding: 0 6px; min-height: 22px; letter-spacing: 2px; }
+.message-action::after { content: ""; position: absolute; inset: -10px -6px; }
+.message-action:hover, .reply-controls button:hover { background: var(--panel-soft); }
+.reply-controls { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-size: .84rem; }
+#manualMode::after { content: " ⇄"; }
+#manualMode[aria-pressed=true] { background: var(--panel-soft); color: var(--text); }
+#generateNow { color: var(--accent-text); background: var(--accent); padding: 0 16px; font-weight: 600; }
+.message-editor { display: grid; gap: 14px; padding: 16px 18px max(20px, env(safe-area-inset-bottom)); }
+.message-editor textarea { width: 100%; padding: 12px; border-radius: 14px; background: var(--panel-soft); color: var(--text); border: 1px solid var(--line); font-size: 16px; resize: vertical; }
+.message-editor small { color: var(--muted); line-height: 1.5; }
+.message-editor > div { display: flex; justify-content: space-between; }
+#removeMessage { color: var(--accent); }
 
 .bubble {
   max-width: min(740px, 88%);

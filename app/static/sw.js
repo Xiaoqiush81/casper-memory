@@ -1,4 +1,4 @@
-const CACHE = "casper-memory-v31";
+const CACHE = "casper-memory-v32";
 // CSS/JS URLs come from the page and are cached on successful fetch; do not
 // maintain a second, easily stale copy of their version numbers here.
 const ASSETS = ["/", "/assets/icon.svg", "/assets/manifest.webmanifest"];

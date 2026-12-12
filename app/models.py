@@ -25,9 +25,12 @@ class ConversationUpdate(BaseModel):
     project_id: str | None = None
 
 
-class ChatRequest(BaseModel):
-    conversation_id: str
+class MessageEdit(BaseModel):
     message: str = Field(min_length=1, max_length=100_000)
+
+
+class ChatRequest(MessageEdit):
+    conversation_id: str
     channel: Literal["home", "piglink"] = "home"
     attachment_ids: list[str] = Field(default_factory=list, max_length=4)
 

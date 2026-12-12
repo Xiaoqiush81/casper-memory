@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -18,6 +18,7 @@ from .models import (
     BillingUpdate,
     ChatEngineUpdate,
     ChatRequest,
+    MessageEdit,
     CodexSettingsUpdate,
     ConversationCreate,
     ConversationUpdate,
@@ -41,8 +42,10 @@ from .services.chat_engine import (
 )
 from .services.codex_catalog import list_codex_models
 from .services.conversation_history import (
+    change_message,
     conversation_page,
     message_page,
+    pending_messages,
     runtime_counts,
     update_conversation_record,
     create_conversation as create_conversation_record,
@@ -64,7 +67,7 @@ from .services.provider_profiles import (
     update_profile,
 )
 from .services.providers import test_provider
-from .services.runtime import run_turn
+from .services.runtime import append_user_message, run_turn, writing_chat
 from .services.subject import list_subject_state, update_subject_state
 from .services.theme import save_theme, theme_payload
 
@@ -344,18 +347,62 @@ def list_messages(conversation_id: str, limit: int = 50, before: str | None = No
     return message_page(conversation_id, limit, before)
 
 
+@app.post("/api/chat/pending", dependencies=api_dependencies)
+async def queue_message(payload: ChatRequest):
+    try:
+        with writing_chat(payload.conversation_id):
+            drafts = pending_messages(payload.conversation_id)
+            files = {item["id"] for draft in drafts for item in draft["attachments"]}
+            if len(files.union(payload.attachment_ids)) > 4:
+                raise ValueError("一轮最多 4 个附件，请先生成当前消息")
+            if sum(len(draft["content"]) + 2 for draft in drafts) + len(payload.message) > 100_000:
+                raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
+            attachments = [get_attachment(key) for key in dict.fromkeys(payload.attachment_ids)]
+            saved = append_user_message(payload.conversation_id, payload.message, attachments, pending=True)
+            return {"id": saved["id"]}
+    except KeyError as error:
+        raise HTTPException(404, "找不到窗口或附件") from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.patch("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
+@app.delete("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
+async def modify_message(chat_id: str, message_id: str, request: Request, payload: MessageEdit | None = None):
+    if request.method == "PATCH" and payload is None:
+        raise HTTPException(422, "消息不能为空")
+    try:
+        with writing_chat(chat_id):
+            change_message(chat_id, message_id, payload.message if request.method == "PATCH" else None)
+        return {"ok": True}
+    except KeyError as error:
+        raise HTTPException(404, "找不到消息") from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
+async def generate_pending(conversation_id: str):
+    return await _chat_reply(conversation_id, None)
+
+
 @app.post("/api/chat", dependencies=api_dependencies)
 async def chat(payload: ChatRequest) -> dict[str, object]:
+    return await _chat_reply(payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
+
+
+async def _chat_reply(conversation_id, message, channel="home", attachment_ids=None):
     try:
-        result = await run_turn(
-            payload.conversation_id, payload.message, payload.channel, payload.attachment_ids
-        )
+        result = await run_turn(conversation_id, message, channel, attachment_ids)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
     except KeyError as error:
         raise HTTPException(status_code=404, detail="conversation not found") from error
     except Exception as error:
         raise _provider_error(error) from error
     return {
         "message": result.message,
+        "user_message_id": result.user_message_id,
         "provider": result.provider,
         "model": result.model,
         "context_stats": result.context_stats,

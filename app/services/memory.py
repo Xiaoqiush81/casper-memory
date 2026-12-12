@@ -48,7 +48,7 @@ def insert_memory(connection, payload: dict[str, Any], source_message_ids: list[
     if source_ids:
         connection.executemany(
             """INSERT INTO memory_sources(memory_id, message_id, excerpt)
-               SELECT ?, id, substr(content, 1, 500) FROM messages WHERE id = ?""",
+               SELECT ?, id, substr(content, 1, 500) FROM visible_messages WHERE id = ?""",
             [(memory["id"], source_id) for source_id in source_ids],
         )
     memory["source_message_ids"] = [row[0] for row in connection.execute(

@@ -27,7 +27,7 @@ def recent_conversations(limit: int = 10) -> list[dict[str, Any]]:
             SELECT c.id, c.source, c.title, c.created_at, c.updated_at,
                    COUNT(m.id) AS message_count
             FROM conversations c
-            LEFT JOIN messages m ON m.conversation_id = c.id
+            LEFT JOIN visible_messages m ON m.conversation_id = c.id
             GROUP BY c.id
             ORDER BY c.updated_at DESC
             LIMIT ?
@@ -48,9 +48,9 @@ def conversation_messages(conversation_id: str, limit: int = 100) -> dict[str, A
         rows = connection.execute(
             """
             SELECT id, role, content, created_at
-            FROM messages
+            FROM visible_messages
             WHERE conversation_id = ?
-            ORDER BY created_at DESC, rowid DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT ?
             """,
             (conversation_id, _bounded(limit, 1, 500)),

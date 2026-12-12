@@ -265,3 +265,39 @@ def test_switching_model_keeps_subject_and_core_memory_identical(tmp_path, monke
 
     assert prefixes[0] == prefixes[1]
     assert "换模型不换人" in prefixes[1]
+
+def test_pending_turn_uses_only_current_text_and_survives_failure(tmp_path, monkeypatch):
+    import pytest
+    from app.services.conversation_history import change_message, message_page, pending_messages
+    from app.services.recall import search_history
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    peer = create_conversation()["id"]
+    for text in ["旧的密码", "删除测试", "最后一条"]:
+        runtime.append_user_message(chat, text, pending=True)
+    first, second, last = pending_messages(chat)
+    change_message(chat, first["id"], "新校验词")
+    change_message(chat, second["id"], None)
+    assert not search_history("校验词", peer)
+    assert not pending_messages(peer)
+    calls = []
+
+    async def generate(settings, history, system, **kwargs):
+        calls.append(history[-1]["content"])
+        if len(calls) == 1:
+            raise RuntimeError("offline")
+        return SupervisedReply(providers.ProviderReply("ok", "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    with pytest.raises(RuntimeError, match="offline"):
+        asyncio.run(runtime.run_turn(chat, None))
+    assert len(pending_messages(chat)) == 2
+    asyncio.run(runtime.run_turn(chat, None))
+    assert calls == ["新校验词\n\n最后一条"] * 2
+    assert [m["content"] for m in message_page(chat)] == ["新校验词", "最后一条", "ok"]
+    assert not pending_messages(chat)
+    assert search_history("校验词", peer)
+    assert not search_history("旧的密", peer)
+    change_message(chat, first["id"], None)
+    assert not search_history("校验词", peer)
