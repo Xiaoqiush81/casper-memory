@@ -10,6 +10,7 @@ from pathlib import Path
 from ..db import database
 from .context_budget import estimate_tokens
 from .memory import short_terms
+from .recall import history_context, search_history
 
 
 def runtime_counts(database_path: Path | None = None) -> dict[str, int]:
@@ -173,6 +174,13 @@ def earlier_summary(conversation_id: str, before: str, query: str, spare: int) -
     """Extract relevant earlier user statements without a second model call."""
     if spare < 48:
         return "", []
+    matches = search_history(query, conversation_id, before=before)
+    while matches:
+        snippet = "\n\n" + history_context(matches, conversation_id)
+        if estimate_tokens(snippet) <= min(spare, 384):
+            return snippet, [item["id"] for item in matches]
+        matches.pop()
+    # No usable direct match. Keep recent decisions for vague follow-ups.
     with database() as db:
         rows = db.execute(
             """SELECT id, substr(content,1,600) AS text FROM visible_messages

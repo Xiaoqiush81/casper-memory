@@ -9,6 +9,7 @@ from typing import Protocol
 
 from ..config import Settings
 from .codex_worker import WorkerReport
+from .context_budget import bounded_history
 from .providers import ProviderReply, generate_reply
 
 
@@ -30,6 +31,7 @@ async def generate_supervised_reply(
     *,
     worker_mode: str,
     worker: Worker,
+    lookup: Callable[[str], str] | None = None,
     on_reply: Callable[[ProviderReply], None] | None = None,
 ) -> SupervisedReply:
     async def generate(history, context):
@@ -38,11 +40,26 @@ async def generate_supervised_reply(
             on_reply(reply)
         return reply
 
-    if worker_mode == "disabled":
-        return SupervisedReply(await generate(history, system_context))
-
-    supervisor_context = system_context + "\n\n" + _SUPERVISOR_PROTOCOL
+    supervisor_context = system_context
+    if worker_mode != "disabled":
+        supervisor_context += "\n\n" + _SUPERVISOR_PROTOCOL
+    if lookup:
+        supervisor_context += (
+            "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
+            "SEARCH_HISTORY: 关键词 来查本窗口早期及同项目其他窗口。限一次，优先用具体专名。"
+        )
     decision_reply = await generate(history, supervisor_context)
+    request = decision_reply.content.strip()
+    if lookup and request.startswith("SEARCH_HISTORY:") and "\n" not in request:
+        query = request.removeprefix("SEARCH_HISTORY:").strip()[:100]
+        evidence = await asyncio.to_thread(lookup, query)
+        result = f"已完成历史查询，不再查询，请回答原问题。\n{evidence}"
+        history, _ = bounded_history(history, supervisor_context, request + result)
+        history.extend([{"role": "assistant", "content": request}, {"role": "user", "content": result}])
+        decision_reply = await generate(history, supervisor_context)
+    if worker_mode == "disabled":
+        return SupervisedReply(decision_reply)
+
     decision = _parse_decision(decision_reply.content)
     if decision is None or decision.action == "reply":
         content = (

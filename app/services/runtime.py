@@ -16,20 +16,18 @@ from .conversation_history import earlier_summary, recent_history
 from .context_budget import (
     estimate_tokens,
     bounded_core_memories,
-    bounded_excerpts,
     bounded_history,
     bounded_memories,
 )
 from .memory import (
     core_memory_context,
-    cross_conversation_context,
     load_core_memories,
     memory_context,
     retrieve_active_memories,
-    retrieve_cross_conversation_excerpts,
 )
 from .orchestration import generate_supervised_reply
 from .projects import project_context
+from .recall import history_context, search_history
 from .subject import subject_context
 
 
@@ -168,10 +166,9 @@ async def run_turn(
         await asyncio.to_thread(retrieve_active_memories, content, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    cross_excerpts = bounded_excerpts([
-        item for item in retrieve_cross_conversation_excerpts(content, conversation_id, limit=3)
-        if item["content"].strip() not in known
-    ])
+    cross_excerpts = await asyncio.to_thread(
+        search_history, content, conversation_id, opening=len(history) == 1, known=known
+    )
     context_stats = dict(
         semantic_recall=any("semantic_score" in item for item in recalled_memories),
         attachment_chars_available=0,
@@ -182,6 +179,7 @@ async def run_turn(
         memory_count=len(recalled_memories),
         memory_chars_sent=sum(len(item['content']) for item in recalled_memories),
         cross_window_count=len(cross_excerpts),
+        cross_sources=[item["id"] for item in cross_excerpts],
         cross_window_chars_sent=sum(len(item['content']) for item in cross_excerpts),
     )
 
@@ -195,7 +193,7 @@ async def run_turn(
     reviewed = memory_context(recalled_memories)
     if reviewed:
         supplements.append(reviewed)
-    cross_context = cross_conversation_context(cross_excerpts)
+    cross_context = history_context(cross_excerpts, conversation_id)
     if cross_context:
         supplements.append(cross_context)
     system = build_system_context(
@@ -205,7 +203,8 @@ async def run_turn(
     context_stats["history_start"] = history[0]["id"]
     history, stats = bounded_history(history, system, references)
     spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
-    summary, sources = earlier_summary(conversation_id, history[0]["id"], content, spare)
+    cursor = history[0]["id"]
+    summary, sources = await asyncio.to_thread(earlier_summary, conversation_id, cursor, content, spare)
     context_stats.update(summary_count=len(sources), summary_sources=sources)
     if summary:
         references += summary
@@ -236,6 +235,15 @@ async def run_turn(
             previous = turn_usage.get("estimated_cost", 0)
             turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
 
+    def lookup(query: str) -> str:
+        check_budget(settings)
+        prior = set(sources + context_stats["cross_sources"])
+        local = search_history(query, conversation_id, before=cursor, known=known)
+        peers = search_history(query, conversation_id, known=known)
+        hits = [item for item in local + peers if item["id"] not in prior][:3]
+        context_stats["lookup_sources"] = [item["id"] for item in hits]
+        return history_context(hits, conversation_id) or "未找到更多相关原话。"
+
     supervised = await generate_supervised_reply(
         settings,
         history,
@@ -243,6 +251,7 @@ async def run_turn(
         worker_mode=configured_worker_mode(channel),
         worker=CodexWorker(),
         on_reply=_track_reply,
+        lookup=lookup,
     )
     reply = supervised.reply
     used_memories = [*core_memories, *recalled_memories]

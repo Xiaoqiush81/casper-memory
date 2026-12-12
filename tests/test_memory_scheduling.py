@@ -69,6 +69,41 @@ def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
     assert len(sources) == 1 and "奶油晨光" in text and "其他配色" not in text
 
 
+def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
+    from app.services import orchestration
+    from app.services.conversation_history import earlier_summary
+    from app.services.projects import create_project
+    from app.services.recall import search_history
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    first = runtime.append_user_message(chat, "背景" * 500 + "星河暗号是蓝莓。")
+    for i in range(55):
+        runtime.append_user_message(chat, f"无关的对话内容 {i}")
+    text, ids = earlier_summary(chat, first["id"], "星河暗号", 384)
+    assert not ids
+    peer = create_conversation()["id"]
+    runtime.append_user_message(peer, "上次决定下一步整理相册。")
+    other = create_conversation(project_id=create_project("独立")["id"])["id"]
+    runtime.append_user_message(other, "星河暗号是苹果。")
+    assert search_history("继续", chat, opening=True)[0]["conversation_id"] == peer
+    assert not search_history("星河暗号", chat)
+    calls = []
+
+    async def generate(settings, history, context):
+        calls.append(history[-1]["content"])
+        reply = "SEARCH_HISTORY: 星河暗号" if len(calls) == 1 else "蓝莓"
+        return providers.ProviderReply(reply, "demo", "demo", 20, 5, 0)
+
+    monkeypatch.setattr(orchestration, "generate_reply", generate)
+    result = asyncio.run(runtime.run_turn(chat, "那个口令呢？"))
+    assert len(calls) == 2 and "蓝莓" in calls[1] and "苹果" not in calls[1]
+    assert result.context_stats["lookup_sources"] == [first["id"]]
+    assert result.usage["requests"] == 2 and result.usage["input_tokens"] == 40
+    text, ids = earlier_summary(chat, result.message["id"], "星河暗号", 384)
+    assert "蓝莓" in text and first["id"] in ids
+
+
 def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
     from app.services import memory_extraction as extraction
     _setup_db(tmp_path, monkeypatch)
