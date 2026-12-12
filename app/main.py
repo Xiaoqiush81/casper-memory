@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Literal
 
+import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -130,6 +131,15 @@ def provider_status() -> dict[str, object]:
     }
 
 
+def _provider_error(error: Exception) -> HTTPException:
+    # HTTP 401 on the frontend is reserved for the local app token.
+    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 401:
+        expired = "expired" in error.response.text.lower()
+        reason = "API Key 已过期" if expired else "API Key 验证失败"
+        return HTTPException(422, f"模型服务返回 401，{reason}。请在「模型接口」编辑档案，更新密钥并保存。")
+    return HTTPException(502, str(error))
+
+
 @app.post("/api/provider/test", dependencies=api_dependencies)
 async def provider_connection_test(engine: str | None = None) -> dict[str, object]:
     try:
@@ -139,7 +149,7 @@ async def provider_connection_test(engine: str | None = None) -> dict[str, objec
     try:
         reply = await test_provider(settings)
     except Exception as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise _provider_error(error) from error
     return {
         "ok": True,
         "provider": reply.provider,
@@ -173,7 +183,7 @@ async def get_provider_models(payload: ProviderModelsRequest) -> dict[str, objec
             status_code=404, detail="provider profile not found"
         ) from error
     except Exception as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise _provider_error(error) from error
     return {"models": models}
 
 
@@ -223,7 +233,7 @@ async def post_test_provider_profile(profile_id: str) -> dict[str, object]:
             status_code=404, detail="provider profile not found"
         ) from error
     except Exception as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise _provider_error(error) from error
     return {
         "ok": True,
         "provider": reply.provider,
@@ -342,7 +352,7 @@ async def chat(payload: ChatRequest) -> dict[str, object]:
     except KeyError as error:
         raise HTTPException(status_code=404, detail="conversation not found") from error
     except Exception as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        raise _provider_error(error) from error
     return {
         "message": result.message,
         "provider": result.provider,
