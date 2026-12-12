@@ -37,6 +37,8 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
       bill.budget_usd && bill.estimated_cost_usd >= bill.budget_usd * 0.8 ? "预算已用 ≥80%" : "";
     const used = Number(bill.estimated_cost_usd).toFixed(4);
     const remaining = bill.remaining_usd == null ? "未设额度" : `剩 $${Number(bill.remaining_usd).toFixed(2)}`;
+    $("#billingWarning").hidden = !warning;
+    $("#billingWarning").textContent = warning;
     elements.billingIndicator.textContent = warning || `计费 $${Number(bill.estimated_cost_usd).toFixed(2)}`;
     const cache = `${(Number(bill.cache_hit_rate) * 100).toFixed(1)}% 缓存命中`;
     const cny = Number(bill.estimated_cost_cny) ? ` · ¥${Number(bill.estimated_cost_cny).toFixed(4)}` : "";

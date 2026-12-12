@@ -1,4 +1,4 @@
-import { initProviderPanel } from "./provider_panel.js?v=26";
+import { initProviderPanel } from "./provider_panel.js?v=31";
 import { initThemeAndPersonality } from "./theme_personality.js?v=22";
 import { importChatGPT } from "./zip_import.js?v=28";
 
@@ -99,11 +99,13 @@ async function refreshHealth() {
 
 function openSidebar() {
   elements.sidebar.classList.add("open");
+  $("#menuButton").setAttribute("aria-expanded", "true");
   elements.sidebarBackdrop.classList.add("open");
 }
 
 function closeSidebar() {
   elements.sidebar.classList.remove("open");
+  $("#menuButton").setAttribute("aria-expanded", "false");
   elements.sidebarBackdrop.classList.remove("open");
 }
 
@@ -120,6 +122,8 @@ function syncProjectSelect() {
 
 async function loadProjects() {
   state.projects = await api("/api/projects");
+  $("#projectCount").textContent = state.projects.length;
+  updateHistoryHeading();
   elements.projectList.replaceChildren();
   const makeFilter = (id, label, count = null, project = null) => {
     const row = document.createElement("div");
@@ -137,6 +141,8 @@ async function loadProjects() {
     }
     btn.addEventListener("click", async () => {
       state.currentProjectId = id;
+      $("#projects").open = false;
+      $("#chatSearch").value = "";
       await Promise.all([loadProjects(), loadConversations(false)]);
     });
     row.append(btn);
@@ -145,7 +151,7 @@ async function loadProjects() {
       edit.type = "button";
       edit.className = "project-edit";
       edit.title = "编辑项目";
-      edit.textContent = "✎";
+      edit.textContent = "•••";
       edit.addEventListener("click", (event) => {
         event.stopPropagation();
         openProjectDialog(project);
@@ -200,23 +206,35 @@ async function deleteCurrentProject() {
   toast("项目已删除，对话已保留在未归类");
 }
 
+function updateHistoryHeading() {
+  const project = state.projects.find(item => item.id === state.currentProjectId);
+  const scope = project?.name || (state.currentProjectId === "__none__" ? "未归类" : "最近对话");
+  $("#historyHeading").textContent = $("#chatSearch").value.trim() ? scope + " · 搜索结果" : scope;
+}
+
+let conversationRequest = 0;
 async function loadConversations(selectFirst = false, before = null) {
+  const request = ++conversationRequest;
+  const search = $("#chatSearch").value.trim();
   const params = new URLSearchParams();
   if (before) params.set("before", before);
+  if (search) params.set("search", search);
   if (state.currentProjectId) params.set("project_id", state.currentProjectId);
   const query = params.toString();
   const page = await api(`/api/conversations${query ? `?${query}` : ""}`);
+  if (request !== conversationRequest) return;
+  updateHistoryHeading();
   state.conversations = before ? [...state.conversations, ...page] : page;
   elements.conversationList.replaceChildren();
+  if (!state.conversations.length) elements.conversationList.textContent = search ? "没有找到匹配的对话" : "暂无对话";
   for (const conversation of state.conversations) {
     const button = document.createElement("button");
     button.className = `conversation-item${conversation.id === state.currentId ? " active" : ""}`;
     button.dataset.id = conversation.id;
     const strong = document.createElement("strong");
     strong.textContent = conversation.title;
-    const meta = document.createElement("span");
-    meta.textContent = `${conversation.message_count} 条 · ${formatTime(conversation.updated_at)}`;
-    button.append(strong, meta);
+    button.title = `${conversation.message_count} 条 · ${formatTime(conversation.updated_at)}`;
+    button.append(strong);
     button.addEventListener("click", () => selectConversation(conversation).catch((error) => toast(error.message)));
     elements.conversationList.append(button);
   }
@@ -379,6 +397,7 @@ async function loadMessagePage(conversationId, before = null, previousButton = n
 }
 
 async function createConversation() {
+  $("#chatSearch").value = "";
   const projectId = state.currentProjectId && state.currentProjectId !== "__none__" ? state.currentProjectId : null;
   const conversation = await api("/api/conversations", {
     method: "POST",
@@ -418,7 +437,7 @@ async function sendMessage(event) {
   resizeInput();
   addMessage("user", message, [], "", elements.messages, attachments);
   elements.send.disabled = true;
-  elements.send.textContent = "思考中";
+  elements.send.ariaBusy = "true";
   elements.attach.disabled = true;
   try {
     const result = await api("/api/chat", {
@@ -441,7 +460,7 @@ async function sendMessage(event) {
     if (state.currentId === conversationId) addMessage("assistant", `运行时出错：${error.message}`);
   } finally {
     elements.send.disabled = false;
-    elements.send.textContent = "发送";
+    elements.send.ariaBusy = "false";
     elements.attach.disabled = false;
     if (state.currentId === conversationId) elements.input.focus();
   }
@@ -690,10 +709,24 @@ function resetMemoryForm() {
   $("#cancelMemoryEdit").hidden = true;
 }
 
-const { loadBilling } = initProviderPanel({ $, api, state, elements, toast, closeSidebar, refreshHealth });
+const { loadBilling, openProvider } = initProviderPanel({ $, api, state, elements, toast, closeSidebar, refreshHealth });
 const { loadTheme } = initThemeAndPersonality({ $, api, elements, toast, closeSidebar });
 
-$("#newChat").addEventListener("click", createConversation);
+for (const id of ["#newChat", "#quickChat"]) {
+  $(id).addEventListener("click", () => createConversation().catch(error => toast(error.message)));
+}
+$("#modelButton").addEventListener("click", () => openProvider().catch(error => toast(error.message)));
+$("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
+$("#chatOptions").addEventListener("click", () => $("#chatSheet").showModal());
+for (const sheet of document.querySelectorAll(".action-sheet")) {
+  sheet.addEventListener("click", event => {
+    if (event.target === sheet || event.target.closest("button")) sheet.close();
+  });
+}
+$("#chatSearch").addEventListener("input", event => {
+  if (!event.isComposing) loadConversations().catch(error => toast(error.message));
+});
+$("#chatSearch").addEventListener("compositionend", () => loadConversations().catch(error => toast(error.message)));
 $("#newProject").addEventListener("click", () => openProjectDialog());
 $("#closeProject").addEventListener("click", () => elements.projectDialog.close());
 $("#projectForm").addEventListener("submit", (event) => saveProject(event).catch((error) => toast(error.message)));
@@ -706,6 +739,7 @@ elements.conversationProject.addEventListener("change", async () => {
       method: "PATCH",
       body: JSON.stringify({ project_id: projectId }),
     });
+    $("#chatSheet").close();
     state.currentConversationProjectId = projectId || "";
     await Promise.all([loadProjects(), loadConversations(false)]);
     toast("已更新对话所属项目");
@@ -747,7 +781,7 @@ $("#memoryForm").addEventListener("submit", saveMemory);
 $("#cancelMemoryEdit").addEventListener("click", resetMemoryForm);
 $("#memoryFilter").addEventListener("change", () => loadMemories().catch((error) => toast(error.message)));
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeSidebar();
+  if (event.key === "Escape" && !$("dialog[open]")) closeSidebar();
 });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/assets/sw.js?v=16");

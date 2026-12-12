@@ -99,9 +99,13 @@ def conversation_page(
     database_path: Path | None = None,
     *,
     project_id: str | None = None,
+    search: str = "",
 ) -> list[dict[str, object]]:
     clauses: list[str] = []
     parameters: list[object] = []
+    if search:
+        clauses.append("instr(lower(title), lower(?)) > 0")
+        parameters.append(search)
     if project_id == "__none__":
         clauses.append("project_id IS NULL")
     elif project_id:

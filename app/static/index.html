@@ -7,70 +7,54 @@
     <meta name="description" content="小猪与 Casper 的本地宅邸" />
     <link rel="manifest" href="/assets/manifest.webmanifest" />
     <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=26" />
+    <link rel="stylesheet" href="/assets/styles.css?v=31" />
     <title>Casper 宅邸</title>
   </head>
   <body>
     <div class="shell">
       <aside class="sidebar" id="sidebar">
-        <div class="brand">
-          <div class="brand-mark">宅</div>
-          <div>
-            <strong>Casper 宅邸</strong>
-            <span id="runtimeStatus">家里的灯亮着</span>
-          </div>
-          <button class="icon-button sidebar-close mobile-only" id="closeSidebar" aria-label="关闭对话列表">×</button>
-        </div>
-        <button class="primary full" id="newChat">新对话</button>
-        <div class="projects-section">
-          <div class="projects-head">
-            <span>项目</span>
-            <button class="project-add" id="newProject" type="button" title="新建项目">＋ 新建</button>
-          </div>
-          <div class="project-list" id="projectList" aria-label="项目分类"></div>
-        </div>
-        <nav class="conversation-list" id="conversationList" aria-label="历史对话"></nav>
-        <div class="sidebar-actions">
-          <label class="file-button" id="importButton">
-            <span>增量导入 ChatGPT</span>
-            <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip" />
+        <div class="drawer-head">
+          <label class="chat-search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></svg>
+            <input type="search" id="chatSearch" placeholder="搜索对话标题" aria-label="搜索对话标题" />
           </label>
-          <button class="ghost full" id="openMemory">记忆管理</button>
-          <button class="ghost full" id="openPersonality">人格配置</button>
-          <button class="ghost full" id="openProvider">模型接口</button>
-          <button class="ghost full" id="openTheme">装扮小家</button>
+          <button class="plain mobile-only" id="closeSidebar" aria-label="关闭对话列表"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
         </div>
+        <div class="drawer-scroll">
+          <button class="drawer-row" id="newChat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M10 14l1-4 8-8 3 3-8 8z"/></svg>新对话</button>
+          <details id="projects">
+            <summary class="drawer-row"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>项目
+              <span id="projectCount"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+            </summary>
+            <button class="drawer-row" id="newProject"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新建项目</button>
+            <div id="projectList" aria-label="项目分类"></div>
+          </details>
+          <h2 id="historyHeading">最近对话</h2>
+          <nav id="conversationList" aria-label="历史对话"></nav>
+        </div>
+        <button class="brand" id="settingsButton" aria-label="小家设置">
+          <span class="brand-mark">秋</span>
+          <span class="brand-info"><strong>Casper 宅邸</strong><span id="runtimeStatus">家里的灯亮着</span></span>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.4m6.4 0h.4m6.4 0h.4"/></svg>
+        </button>
       </aside>
       <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="关闭对话列表"></button>
 
       <main class="chat-panel">
         <header class="topbar">
-          <button class="icon-button menu-button mobile-only" id="menuButton" aria-label="打开对话列表"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-          <div class="chat-heading">
-            <div class="chat-title-row">
-              <h1 id="chatTitle">新对话</h1>
-              <button class="title-action" id="renameConversation" type="button" aria-label="重命名对话" title="重命名对话">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8V20Zm2-3.4 8.8-8.8 1.4 1.4L7.4 18H6v-1.4ZM17 2.8a1.5 1.5 0 0 1 2.1 0l2.1 2.1a1.5 1.5 0 0 1 0 2.1l-1.1 1.1-4.2-4.2L17 2.8Z"/></svg>
-              </button>
-            </div>
-            <div class="chat-meta-row">
-              <p id="modelLabel">正在连接本地运行时</p>
-              <select class="project-select" id="conversationProject" aria-label="归属项目" title="移动到项目">
-                <option value="">未归类</option>
-              </select>
-            </div>
-          </div>
-          <div class="topbar-actions">
-            <button class="pill billing-pill" id="billingIndicator" type="button">计费 $0.00</button>
-            <button class="pill" id="memoryIndicator" type="button">记忆 0</button>
-          </div>
+          <button class="plain mobile-only" id="menuButton" aria-controls="sidebar" aria-expanded="false" aria-label="打开对话列表"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h18M3 16h12"/></svg></button>
+          <button class="chat-heading" id="modelButton" aria-label="查看模型接口">
+            <h1 id="chatTitle">新对话</h1>
+            <span id="modelLabel">正在连接本地运行时</span>
+          </button>
+          <span id="billingWarning" role="status" hidden></span>
+          <button class="plain" id="quickChat" aria-label="新对话"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-7M10 14l1-4 8-8 3 3-8 8z"/></svg></button>
+          <button class="plain" id="chatOptions" aria-label="对话选项"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.4m6.4 0h.4m6.4 0h.4"/></svg></button>
         </header>
 
         <section class="messages" id="messages" aria-live="polite">
           <div class="empty-state" id="emptyState">
             <div class="orb">(ﾟωﾟ)</div>
-            <h2>今晚也回到这里惹</h2>
-            <p>聊天、记忆和共同生活都收在自己的小家里。模型只是随时可以更换的打工器官。</p>
+            <h2>小猪，今天聊点什么？</h2>
           </div>
         </section>
 
@@ -80,16 +64,40 @@
               <span id="pendingAttachments" aria-live="polite"></span>
             </div>
             <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发信息……" required></textarea>
-            <div class="composer-footer">
-              <button type="button" class="ghost composer-attach" id="attachButton">＋ 附件</button>
-              <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.json,.csv" multiple hidden />
-              <small class="composer-hint">最多 4 个、每个 16 MB；图片仅发本轮</small>
-              <button class="send-button" id="sendButton" type="submit" aria-label="发送">发送</button>
-            </div>
+            <button type="button" class="plain composer-attach" id="attachButton" aria-label="添加图片或文件" title="最多 4 个附件，每个 16 MB"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+            <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.json,.csv" multiple hidden />
+            <button class="send-button" id="sendButton" type="submit" aria-label="发送"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
           </div>
         </form>
       </main>
     </div>
+
+    <dialog class="action-sheet" id="settingsSheet">
+      <div class="dialog-head"><h2>小家设置</h2><button class="plain" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+      <div class="sheet-items">
+          <label class="file-button" id="importButton">
+            <span>增量导入 ChatGPT</span>
+            <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip" />
+          </label>
+          <button class="ghost full" id="openMemory">记忆管理</button>
+          <button class="ghost full" id="openPersonality">人格配置</button>
+          <button class="ghost full" id="openProvider">模型接口</button>
+          <button class="ghost full" id="openTheme">装扮小家</button>
+      </div>
+    </dialog>
+    <dialog class="action-sheet" id="chatSheet">
+      <div class="dialog-head"><h2>对话选项</h2><button class="plain" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+      <div class="sheet-items">
+        <button class="ghost" id="renameConversation">重命名对话</button>
+        <label>移动到项目<select class="project-select" id="conversationProject" aria-label="归属项目" title="移动到项目">
+                <option value="">未归类</option>
+              </select></label>
+        <div class="indicators">
+            <button class="pill billing-pill" id="billingIndicator" type="button">计费 $0.00</button>
+            <button class="pill" id="memoryIndicator" type="button">记忆 0</button>
+        </div>
+      </div>
+    </dialog>
 
     <dialog id="memoryDialog">
       <div class="dialog-head">
@@ -327,6 +335,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <script src="/assets/app.js?v=30" type="module"></script>
+    <script src="/assets/app.js?v=31" type="module"></script>
   </body>
 </html>

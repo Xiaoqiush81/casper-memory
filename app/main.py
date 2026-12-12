@@ -312,8 +312,9 @@ def list_conversations(
     limit: int = 50,
     before: str | None = None,
     project_id: str | None = None,
+    search: str = "",
 ) -> list[dict[str, object]]:
-    return conversation_page(limit, before, project_id=project_id)
+    return conversation_page(limit, before, project_id=project_id, search=search)
 
 
 @app.post("/api/conversations", dependencies=api_dependencies)
