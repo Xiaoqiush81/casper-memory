@@ -1,10 +1,19 @@
+import { $, api, toast } from "./ui.js";
+import { initBilling } from "./billing.js";
+
 const PRICE_FIELDS = ["#providerInputPrice", "#providerCachedPrice", "#providerOutputPrice"];
 
-export function initProviderPanel({ $, api, state, elements, toast, closeSidebar, refreshHealth }) {
+export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
+  let modelPrices;
+  const loadBilling = initBilling(prices => {
+    modelPrices = prices;
+    applyKnownModelPrice();
+  });
+
   function applyKnownModelPrice() {
     const official = /^https:\/\/api\.openai\.com(?:\/|$)/i.test($("#providerBaseInput").value.trim());
     const prices = official && $("#providerCurrency").value === "USD"
-      ? state.modelPrices?.[$("#providerModelInput").value.trim()] : null;
+      ? modelPrices?.[$("#providerModelInput").value.trim()] : null;
     PRICE_FIELDS.forEach((selector, index) => {
       $(selector).placeholder = prices ? `参考估价 ${prices[index]} / 百万 tokens` : "未定价，请填写单价";
     });
@@ -13,38 +22,6 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
   function resetModelPrices() {
     PRICE_FIELDS.forEach((selector) => { $(selector).value = ""; });
     applyKnownModelPrice();
-  }
-
-  $("#billingGroup").addEventListener("change", () => loadBilling().catch(error => toast(error.message)));
-
-  async function loadBilling() {
-    const group = $("#billingGroup").value;
-    const bill = await api(group ? "/api/billing?group=" + group : "/api/billing");
-    const rows = $("#billingRows");
-    rows.hidden = !group;
-    rows.replaceChildren(...bill.groups.map(item => {
-      const line = document.createElement("p");
-      const cny = item.estimated_cost_cny ? " · ¥" + item.estimated_cost_cny.toFixed(5) : "";
-      const pending = item.unpriced_requests ? " · 待定价 " + item.unpriced_requests : "";
-      line.textContent = `${item.label} · ${item.requests} 次 · ${item.estimated_cost_usd.toFixed(5)}${cny}${pending} · 输入 ${item.input_tokens}（缓存 ${item.cached_input_tokens}）/ 输出 ${item.output_tokens}`;
-      return line;
-    }));
-    state.modelPrices = bill.model_prices;
-    applyKnownModelPrice();
-    $("#billingPeriod").value = bill.monthly ? "month" : "all";
-    $("#billingStop").value = bill.stop_at_budget ? "stop" : "warn";
-    const warning = bill.remaining_usd === 0 ? "预算已用完" :
-      bill.budget_usd && bill.estimated_cost_usd >= bill.budget_usd * 0.8 ? "预算已用 ≥80%" : "";
-    const used = Number(bill.estimated_cost_usd).toFixed(4);
-    const remaining = bill.remaining_usd == null ? "未设额度" : `剩 $${Number(bill.remaining_usd).toFixed(2)}`;
-    $("#billingWarning").hidden = !warning;
-    $("#billingWarning").textContent = warning;
-    elements.billingIndicator.textContent = warning || `计费 $${Number(bill.estimated_cost_usd).toFixed(2)}`;
-    const cache = `${(Number(bill.cache_hit_rate) * 100).toFixed(1)}% 缓存命中`;
-    const cny = Number(bill.estimated_cost_cny) ? ` · ¥${Number(bill.estimated_cost_cny).toFixed(4)}` : "";
-    const tokens = `输入 ${Number(bill.input_tokens || 0).toLocaleString()}（缓存 ${Number(bill.cached_input_tokens || 0).toLocaleString()}）/ 输出 ${Number(bill.output_tokens || 0).toLocaleString()}`;
-    $("#billingSummary").textContent = `${bill.monthly ? "本月" : "累计"} ${bill.requests} 次 · 已估 $${used}${cny} · ${remaining} · ${cache} · ${tokens}${bill.unpriced_requests ? ` · ${bill.unpriced_requests} 次待定价` : ""}`;
-    $("#billingBudget").value = bill.budget_usd ?? "";
   }
 
   function setProviderModels(models, selected) {
@@ -175,12 +152,15 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
     refreshProviderModels({ silent: true });
   }
 
-  async function testProviderConnection(profileId, button) {
+  async function testProviderConnection(path, button) {
     button.disabled = true;
     button.textContent = "正在测试";
     try {
-      const result = await api(`/api/provider-profiles/${profileId}/test`, { method: "POST" });
+      const result = await api(path, { method: "POST" });
       toast(`已接通 ${result.provider} · ${result.model}`);
+      loadBilling().catch(error => toast(error.message));
+    } catch (error) {
+      toast(`测试失败：${error.message}`);
     } finally {
       button.disabled = false;
       button.textContent = "测试";
@@ -209,7 +189,6 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
     }
     const codexDetail = document.createElement("p");
     codexDetail.textContent = "codex-cli · 使用本机登录\n共用 Runtime 的人格、记忆与会话";
-    codexDetail.style.whiteSpace = "pre-line";
     const codexConfig = document.createElement("div");
     codexConfig.className = "provider-card-config";
     const codexModel = document.createElement("select");
@@ -261,19 +240,7 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
     const codexTest = document.createElement("button");
     codexTest.className = "ghost";
     codexTest.textContent = "测试";
-    codexTest.addEventListener("click", async () => {
-      codexTest.disabled = true;
-      codexTest.textContent = "正在测试";
-      try {
-        const result = await api("/api/provider/test?engine=codex", { method: "POST" });
-        toast(`已接通 ${result.provider} · ${result.model}`);
-      } catch (error) {
-        toast(`测试失败：${error.message}`);
-      } finally {
-        codexTest.disabled = false;
-        codexTest.textContent = "测试";
-      }
-    });
+    codexTest.addEventListener("click", () => testProviderConnection("/api/provider/test?engine=codex", codexTest));
     codexActions.append(codexTest);
     if (engineStatus.engine !== "codex") {
       const activate = document.createElement("button");
@@ -310,7 +277,6 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
       const detail = document.createElement("p");
       const effort = profile.reasoning_effort || "供应商默认";
       detail.textContent = `${profile.provider} · ${profile.model} · 推理 ${effort}\n${profile.api_base} · ${profile.has_api_key ? "密钥已保存" : "缺少密钥"}`;
-      detail.style.whiteSpace = "pre-line";
       const actions = document.createElement("div");
       actions.className = "provider-card-actions";
       const edit = document.createElement("button");
@@ -320,7 +286,7 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
       const test = document.createElement("button");
       test.className = "ghost";
       test.textContent = "测试";
-      test.addEventListener("click", () => testProviderConnection(profile.id, test).catch((error) => toast(error.message)));
+      test.addEventListener("click", () => testProviderConnection(`/api/provider-profiles/${profile.id}/test`, test));
       actions.append(edit, test);
       if (!isCurrent) {
         const activate = document.createElement("button");
@@ -385,13 +351,6 @@ export function initProviderPanel({ $, api, state, elements, toast, closeSidebar
   $("#openProvider").addEventListener("click", () => openProvider().catch((error) => toast(error.message)));
   $("#closeProvider").addEventListener("click", () => elements.providerDialog.close());
   $("#providerForm").addEventListener("submit", (event) => saveProviderProfile(event).catch((error) => toast(error.message)));
-  $("#billingForm").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const raw = $("#billingBudget").value;
-    await api("/api/billing", { method: "PUT", body: JSON.stringify({ budget_usd: raw ? Number(raw) : null, monthly: $("#billingPeriod").value === "month", stop_at_budget: $("#billingStop").value === "stop" }) });
-    await loadBilling();
-    toast("计费额度已保存");
-  });
   $("#resetProviderForm").addEventListener("click", resetProviderForm);
   $("#providerPreset").addEventListener("change", () => {
     applyProviderPreset();

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
-const source = readFileSync(`${__dirname}/../app/static/app.js`, 'utf8');
+const source = readFileSync(`${__dirname}/../app/static/attachments.js`, 'utf8');
 const previewCode = source.slice(source.indexOf('const previewObserver ='), source.indexOf('$("#attachButton").addEventListener'));
 
 test('preview loads near viewport and releases temporary URL after decoding', async () => {

@@ -1,3 +1,5 @@
+import { $, api, toast, downloadJson } from "./ui.js";
+
 const FONT_STACKS = {
   sans: 'Inter, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
   rounded: '"SF Pro Rounded", "Hiragino Maru Gothic ProN", "PingFang SC", "Microsoft YaHei UI", ui-rounded, system-ui, sans-serif',
@@ -88,59 +90,18 @@ const THEME_SELECT_FIELDS = {
   density: "#themeDensity",
 };
 
-function downloadJson(data, filename) {
-  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: "application/json" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(link.href);
+function brightness(color) {
+  const [r, g, b] = color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16));
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
-export function initThemeAndPersonality({ $, api, elements, toast, closeSidebar }) {
-  async function loadPersonality() {
-    const payload = await api("/api/personality");
-    elements.personalityPath.value = payload.path;
-    elements.personalityEditor.value = JSON.stringify(payload.document, null, 2);
-  }
-
-  async function openPersonality() {
-    await loadPersonality();
-    closeSidebar();
-    elements.personalityDialog.showModal();
-  }
-
-  async function savePersonality(event) {
-    event.preventDefault();
-    let doc;
-    try {
-      doc = JSON.parse(elements.personalityEditor.value);
-    } catch (error) {
-      toast(`JSON 格式错误：${error.message}`);
-      return;
-    }
-    const payload = await api("/api/personality", {
-      method: "PUT",
-      body: JSON.stringify(doc),
-    });
-    elements.personalityPath.value = payload.path;
-    elements.personalityEditor.value = JSON.stringify(payload.document, null, 2);
-    toast("人格文件已保存并同步");
-  }
-
-  function exportPersonality() {
-    try {
-      downloadJson(JSON.parse(elements.personalityEditor.value), "casper-personality.json");
-    } catch (error) {
-      toast(`JSON 格式错误：${error.message}`);
-    }
-  }
-
+export function initTheme({ elements, closeSidebar }) {
   function applyThemeDocument(theme) {
     const tokens = { ...DEFAULT_STYLE, ...(theme.tokens || {}) };
     const root = document.documentElement;
+    const style = $("#themeTokens").sheet.cssRules[0].style;
     for (const [key, selector] of Object.entries(THEME_COLOR_FIELDS)) {
-      root.style.setProperty(`--${key.replaceAll("_", "-")}`, tokens[key]);
+      style.setProperty(`--${key.replaceAll("_", "-")}`, tokens[key]);
       const input = $(selector);
       if (input) input.value = tokens[key];
     }
@@ -148,28 +109,22 @@ export function initThemeAndPersonality({ $, api, elements, toast, closeSidebar 
       const select = $(selector);
       if (select) select.value = tokens[key];
     }
-    root.style.setProperty("--teal", tokens.secondary);
-    root.style.setProperty("--radius", `${tokens.radius}px`);
-    root.style.setProperty("--font-stack", FONT_STACKS[tokens.font_family] || FONT_STACKS.sans);
-    root.style.setProperty("--font-size", `${tokens.font_size}px`);
-    root.style.setProperty("--chat-max-width", CHAT_WIDTHS[tokens.chat_width] || CHAT_WIDTHS.standard);
-    root.style.setProperty("--msg-gap", DENSITY_GAPS[tokens.density] || DENSITY_GAPS.comfortable);
+    style.setProperty("--teal", tokens.secondary);
+    style.setProperty("--radius", `${tokens.radius}px`);
+    style.setProperty("--font-stack", FONT_STACKS[tokens.font_family] || FONT_STACKS.sans);
+    style.setProperty("--font-size", `${tokens.font_size}px`);
+    style.setProperty("--chat-max-width", CHAT_WIDTHS[tokens.chat_width] || CHAT_WIDTHS.standard);
+    style.setProperty("--msg-gap", DENSITY_GAPS[tokens.density] || DENSITY_GAPS.comfortable);
     root.dataset.bubbleStyle = tokens.bubble_style;
     root.dataset.surfaceStyle = tokens.surface_style;
 
-    const rgb = tokens.background.match(/[a-f\d]{2}/gi).map((value) => parseInt(value, 16));
-    const luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-    const lightTheme = luminance > 0.58;
-    root.style.colorScheme = lightTheme ? "light" : "dark";
-    root.style.setProperty("--line", lightTheme ? "rgba(48, 42, 39, 0.13)" : "rgba(255, 255, 255, 0.09)");
-
-    const bubbleRgb = tokens.user_bubble.match(/[a-f\d]{2}/gi).map((value) => parseInt(value, 16));
-    const bubbleLum = (0.2126 * bubbleRgb[0] + 0.7152 * bubbleRgb[1] + 0.0722 * bubbleRgb[2]) / 255;
-    root.style.setProperty("--user-bubble-text", bubbleLum > 0.55 ? "#1c1614" : "#ffffff");
-
-    const accentRgb = tokens.accent.match(/[a-f\d]{2}/gi).map((value) => parseInt(value, 16));
-    const accentLum = (0.2126 * accentRgb[0] + 0.7152 * accentRgb[1] + 0.0722 * accentRgb[2]) / 255;
-    root.style.setProperty("--accent-text", accentLum > 0.55 ? "#1c1614" : "#ffffff");
+    const lightTheme = brightness(tokens.background) > 0.58;
+    style.colorScheme = lightTheme ? "light" : "dark";
+    style.setProperty("--line", lightTheme ? "rgba(48, 42, 39, 0.13)" : "rgba(255, 255, 255, 0.09)");
+    for (const key of ["user_bubble", "accent"]) {
+      const foreground = brightness(tokens[key]) > 0.55 ? "#1c1614" : "#ffffff";
+      style.setProperty(`--${key.replaceAll("_", "-")}-text`, foreground);
+    }
 
     document.querySelector('meta[name="theme-color"]').content = tokens.background;
     if ($("#themeName")) $("#themeName").value = theme.name;
@@ -206,24 +161,6 @@ export function initThemeAndPersonality({ $, api, elements, toast, closeSidebar 
     applyThemeDocument(payload.document);
     toast(`主题“${payload.document.name}”已住进宅邸`);
   }
-
-  $("#openPersonality").addEventListener("click", () => openPersonality().catch((error) => toast(error.message)));
-  $("#closePersonality").addEventListener("click", () => elements.personalityDialog.close());
-  $("#personalityForm").addEventListener("submit", (event) => savePersonality(event).catch((error) => toast(error.message)));
-  $("#exportPersonality").addEventListener("click", exportPersonality);
-  $("#personalityImport").addEventListener("change", async (event) => {
-    const [file] = event.target.files;
-    if (!file) return;
-    try {
-      const doc = JSON.parse(await file.text());
-      elements.personalityEditor.value = JSON.stringify(doc, null, 2);
-      toast("人格文件已载入；确认后点击保存并同步");
-    } catch (error) {
-      toast(`无法读取人格文件：${error.message}`);
-    } finally {
-      event.target.value = "";
-    }
-  });
 
   $("#openTheme").addEventListener("click", () => openTheme().catch((error) => toast(error.message)));
   $("#closeTheme").addEventListener("click", () => loadTheme().finally(() => elements.themeDialog.close()));

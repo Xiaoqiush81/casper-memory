@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
-const source = readFileSync(`${__dirname}/../app/static/app.js`, 'utf8');
+const source = readFileSync(`${__dirname}/../app/static/chat.js`, 'utf8');
 // Exercise the actual async event handler without needing a browser or DOM library.
 const handler = source.slice(source.indexOf('async function sendMessage('), source.indexOf('function resizeInput('));
 

@@ -1,0 +1,64 @@
+function formatUsage(usage) {
+  if (!usage || (!usage.input_tokens && !usage.output_tokens)) return "";
+  const input = Number(usage.input_tokens || 0);
+  const output = Number(usage.output_tokens || 0);
+  const cached = Number(usage.cached_input_tokens || 0);
+  const cacheNote = cached > 0 && input > 0
+    ? `（缓存命中 ${cached.toLocaleString()} · ${Math.round((cached / input) * 100)}%）`
+    : "";
+  const cost = usage.estimated_cost == null ? "费用未知" : `${usage.currency} ${usage.estimated_cost.toFixed(6)}`;
+  return `${cost} · Token：输入 ${input.toLocaleString()}${cacheNote} · 输出 ${output.toLocaleString()}`;
+}
+
+export function initMessageView({ elements, appendAttachments }) {
+  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats} = {}) {
+    elements.emptyState.hidden = true;
+    const article = document.createElement("article");
+    article.className = `message ${role}`;
+    const label = document.createElement("div");
+    label.className = "message-label";
+    label.textContent = role === "user" ? "小猪" : `Casper${model ? ` · ${model}` : ""}`;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = content;
+    article.append(label, bubble);
+    appendAttachments(article, attachments);
+    if (memories.length) {
+      const used = document.createElement("div");
+      used.className = "used-memory";
+      const source = stats?.semantic_recall ? "本轮参考（含语义召回）" : "本轮参考";
+      used.textContent = `${source}：${memories.map((item) => item.title).join("、")}`;
+      article.append(used);
+    }
+    if (stats?.summary_count || stats?.cross_window_count || stats?.lookup_sources) {
+      const recall = document.createElement("div");
+      recall.className = "used-memory";
+      const parts = [];
+      if (stats.summary_count) parts.push(`本窗早期 ${stats.summary_count} 段`);
+      if (stats.cross_window_count) parts.push(`跨窗 ${stats.cross_window_count} 段`);
+      if (stats.lookup_sources) parts.push(`主动补查 ${stats.lookup_sources.length} 段`);
+      recall.textContent = parts.join(" · ");
+      article.append(recall);
+    }
+    const usageText = formatUsage(usage);
+    if (usageText) {
+      const badge = document.createElement("div");
+      badge.className = "used-memory";
+      badge.textContent = usageText;
+      if (stats?.estimated_text_tokens != null) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = usageText;
+        const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
+        details.append(summary, `基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条 · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查和监工追加内容。用量来自 ${usage.requests} 次模型回报。`);
+        badge.replaceChildren(details);
+      }
+      article.append(badge);
+    }
+    target.append(article);
+    if (target === elements.messages) elements.messages.scrollTop = elements.messages.scrollHeight;
+    return article;
+  }
+
+  return addMessage;
+}

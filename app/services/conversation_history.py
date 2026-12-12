@@ -152,6 +152,39 @@ def message_page(
     return messages
 
 
+def _insert_message(db, chat: str, role: str, content: str, metadata: dict) -> dict:
+    message = {"id": str(uuid.uuid4()), "conversation_id": chat, "role": role,
+                   "content": content, "created_at": time.time()}
+    db.execute(
+        """INSERT INTO messages(id, conversation_id, role, content, created_at, metadata_json)
+           VALUES (:id, :conversation_id, :role, :content, :created_at, :metadata)""",
+        dict(message, metadata=json.dumps(metadata, ensure_ascii=False)),
+    )
+    db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (message["created_at"], chat))
+    return message
+
+
+def append_user_message(conversation_id: str, content: str, attachments: list[dict] | None = None,
+                        *, pending: bool = False) -> dict:
+    if not content.strip():
+        raise ValueError("消息不能为空")
+    with database() as db:
+        if not db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone():
+            raise KeyError(conversation_id)
+        message = _insert_message(db, conversation_id, "user", content.strip(), {"attachments": attachments or []})
+        if pending:
+            db.execute("INSERT INTO message_state VALUES (?, 'pending')", (message["id"],))
+        return message
+
+
+def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict]) -> dict:
+    # Publish the pending messages and their answer in the same transaction.
+    with database() as db:
+        db.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
+                       [(draft["id"],) for draft in drafts])
+        return _insert_message(db, chat, "assistant", content, metadata)
+
+
 def change_message(chat: str, message_id: str, text: str | None) -> None:
     with database() as db:
         row = db.execute(
@@ -176,11 +209,12 @@ def change_message(chat: str, message_id: str, text: str | None) -> None:
 def pending_messages(chat: str) -> list[dict]:
     with database() as db:
         rows = db.execute(
-            """SELECT id,content,metadata_json FROM chat_messages
-               WHERE conversation_id=? AND delivery='pending' ORDER BY created_at,id""", (chat,)
+            """SELECT m.id,m.content,m.metadata_json FROM message_state s
+               CROSS JOIN messages m ON m.id=s.message_id
+               WHERE s.state='pending' AND m.conversation_id=? ORDER BY m.created_at,m.id""", (chat,)
         )
-        return [dict(id=r["id"], content=r["content"],
-                     attachments=json.loads(r["metadata_json"])["attachments"]) for r in rows]
+        return [{"id": r["id"], "content": r["content"],
+                     "attachments": json.loads(r["metadata_json"])["attachments"]} for r in rows]
 
 
 def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:

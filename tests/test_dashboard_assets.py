@@ -19,7 +19,7 @@ def test_health_count_drives_memory_indicator() -> None:
 def test_codex_connection_test_has_visible_pending_and_failure_states() -> None:
     script = _frontend_scripts()
 
-    assert 'codexTest.textContent = "正在测试"' in script
+    assert 'button.textContent = "正在测试"' in script
     assert "测试失败：${error.message}" in script
 
 

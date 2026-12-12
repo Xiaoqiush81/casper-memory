@@ -118,3 +118,9 @@ Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and
 3. local backup, restore, and integrity verification;
 4. PigLink HTTP client;
 5. remote MCP transport for non-local clients after authentication and deployment hardening.
+
+## 聊天和外观的修改入口
+
+- `app/static/app.js` 组装页面并管理项目、侧栏和当前会话。`chat.js` 负责收发、待回复与历史翻页，`message_view.js` 创建消息节点，`attachments.js` 管理附件和预览生命周期。
+- `styles.css` 定义布局和默认样式。`theme.js` 将主题变量写入 `#themeTokens` 的 `:root` 规则。后续自定义样式可排在该规则之后，通过变量、`.message.user`、`.message.assistant`、`.bubble`、`.composer-box` 调整外观。交互绑定用的 ID 保持稳定。
+- `provider_routes.py` 管理模型、档案和账单接口。`runtime.py` 调度一次回复，`turn_context.py` 组装有限上下文，`conversation_history.py` 统一读写消息。生成完成时，回复写入和清除待回复状态在同一事务中执行。
