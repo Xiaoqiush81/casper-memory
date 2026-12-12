@@ -40,6 +40,7 @@ from .services.conversation_history import (
     append_user_message,
     change_message,
     conversation_page,
+    delete_conversation_record,
     message_page,
     pending_messages,
     runtime_counts,
@@ -152,10 +153,21 @@ def create_conversation(payload: ConversationCreate) -> dict[str, object]:
 @app.get("/api/conversations/{conversation_id}", dependencies=api_dependencies)
 def get_conversation(conversation_id: str):
     with database() as db:
-        row = db.execute("SELECT id,title,project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+        row = db.execute("SELECT id,title,project_id FROM active_conversations WHERE id=?", (conversation_id,)).fetchone()
     if not row:
         raise HTTPException(404, "对话不存在")
     return dict(row)
+
+
+@app.delete("/api/conversations/{conversation_id}", dependencies=api_dependencies)
+async def delete_conversation(conversation_id: str):
+    try:
+        with writing_chat(conversation_id):
+            if not delete_conversation_record(conversation_id):
+                raise HTTPException(404, "找不到对话")
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return {"ok": True}
 
 
 @app.patch("/api/conversations/{conversation_id}", dependencies=api_dependencies)

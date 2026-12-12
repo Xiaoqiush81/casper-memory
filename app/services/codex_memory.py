@@ -26,7 +26,7 @@ def recent_conversations(limit: int = 10) -> list[dict[str, Any]]:
             """
             SELECT c.id, c.source, c.title, c.created_at, c.updated_at,
                    COUNT(m.id) AS message_count
-            FROM conversations c
+            FROM active_conversations c
             LEFT JOIN visible_messages m ON m.conversation_id = c.id
             GROUP BY c.id
             ORDER BY c.updated_at DESC
@@ -40,7 +40,7 @@ def recent_conversations(limit: int = 10) -> list[dict[str, Any]]:
 def conversation_messages(conversation_id: str, limit: int = 100) -> dict[str, Any]:
     with database() as connection:
         conversation = connection.execute(
-            "SELECT id, source, title, created_at, updated_at FROM conversations WHERE id = ?",
+            "SELECT id, source, title, created_at, updated_at FROM active_conversations WHERE id = ?",
             (conversation_id,),
         ).fetchone()
         if not conversation:

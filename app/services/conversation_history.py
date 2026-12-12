@@ -16,8 +16,10 @@ from .recall import history_context, search_history
 def runtime_counts(database_path: Path | None = None) -> dict[str, int]:
     with database(database_path) as connection:
         return {
-            "conversations": connection.execute("SELECT COUNT(*) FROM conversations").fetchone()[0],
-            "messages": connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
+            "conversations": connection.execute("SELECT COUNT(*) FROM active_conversations").fetchone()[0],
+            "messages": connection.execute(
+                "SELECT COUNT(*) FROM messages WHERE conversation_id IN (SELECT id FROM active_conversations)"
+            ).fetchone()[0],
             "memories": connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
         }
 
@@ -50,6 +52,14 @@ def create_conversation(
     return conversation
 
 
+def delete_conversation_record(conversation_id: str) -> bool:
+    with database() as db:
+        return db.execute(
+            "UPDATE conversations SET deleted_at=? WHERE id=? AND deleted_at IS NULL",
+            (time.time(), conversation_id),
+        ).rowcount == 1
+
+
 def update_conversation_record(
     conversation_id: str,
     *,
@@ -76,13 +86,13 @@ def update_conversation_record(
     params.append(conversation_id)
     with database(database_path) as connection:
         result = connection.execute(
-            f"UPDATE conversations SET {', '.join(assignments)} WHERE id = ?",
+            f"UPDATE conversations SET {', '.join(assignments)} WHERE id = ? AND deleted_at IS NULL",
             params,
         )
         if result.rowcount == 0:
             raise KeyError(conversation_id)
         row = connection.execute(
-            "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
+            "SELECT * FROM active_conversations WHERE id = ?", (conversation_id,)
         ).fetchone()
     return dict(row)
 
@@ -112,14 +122,14 @@ def conversation_page(
         clauses.append("project_id = ?")
         parameters.append(project_id)
     if before:
-        clauses.append("(updated_at, id) < (SELECT updated_at, id FROM conversations WHERE id = ?)")
+        clauses.append("(updated_at, id) < (SELECT updated_at, id FROM active_conversations WHERE id = ?)")
         parameters.append(before)
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with database(database_path) as connection:
         rows = connection.execute(
             f"""SELECT c.*, (SELECT COUNT(*) FROM chat_messages m
                              WHERE m.conversation_id = c.id) AS message_count
-               FROM (SELECT * FROM conversations
+               FROM (SELECT * FROM active_conversations
                      {where_sql}
                      ORDER BY updated_at DESC, id DESC LIMIT ?) c
                ORDER BY c.updated_at DESC, c.id DESC""",
@@ -169,7 +179,7 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
     if not content.strip():
         raise ValueError("消息不能为空")
     with database() as db:
-        if not db.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone():
+        if not db.execute("SELECT 1 FROM active_conversations WHERE id=?", (conversation_id,)).fetchone():
             raise KeyError(conversation_id)
         message = _insert_message(db, conversation_id, "user", content.strip(), {"attachments": attachments or []})
         if pending:
@@ -211,6 +221,7 @@ def pending_messages(chat: str) -> list[dict]:
         rows = db.execute(
             """SELECT m.id,m.content,m.metadata_json FROM message_state s
                CROSS JOIN messages m ON m.id=s.message_id
+               JOIN active_conversations c ON c.id=m.conversation_id
                WHERE s.state='pending' AND m.conversation_id=? ORDER BY m.created_at,m.id""", (chat,)
         )
         return [{"id": r["id"], "content": r["content"],

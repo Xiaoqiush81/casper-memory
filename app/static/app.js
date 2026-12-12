@@ -1,5 +1,5 @@
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js";
+import { initChat } from "./chat.js?v=35";
 import { initMemoryPanel } from "./memory_panel.js";
 import { initNotifications } from "./notifications.js?v=1";
 import { initProviderPanel } from "./provider_panel.js?v=34";
@@ -289,7 +289,22 @@ for (const id of ["#newChat", "#quickChat"]) {
 }
 $("#modelButton").addEventListener("click", () => openProvider().catch(error => toast(error.message)));
 $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
-$("#chatOptions").addEventListener("click", () => $("#chatSheet").showModal());
+$("#chatOptions").addEventListener("click", () => {
+  $("#deleteConversation").hidden = !state.currentId;
+  $("#chatSheet").showModal();
+});
+$("#deleteConversation").addEventListener("click", async () => {
+  const id = state.currentId;
+  if (!id || !confirm(`删除「${state.currentTitle}」？整段对话将从列表和检索中移除。原始数据、已存记忆和账单会保留。`)) return;
+  try {
+    await api(`/api/conversations/${id}`, { method: "DELETE" });
+    if (state.currentId === id) await selectConversation({ id: null, title: "新对话" });
+    await Promise.all([loadProjects(), loadConversations(false), refreshHealth()]);
+    toast("对话已删除");
+  } catch (error) {
+    toast(error.message);
+  }
+});
 for (const sheet of document.querySelectorAll(".action-sheet")) {
   sheet.addEventListener("click", event => {
     if (event.target === sheet || event.target.closest(".dialog-head button, .sheet-items button")) sheet.close();

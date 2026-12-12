@@ -89,7 +89,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
     releasePreviews(elements.messages);
     elements.messages.replaceChildren(elements.emptyState);
     elements.emptyState.hidden = false;
-    await loadMessagePage(conversationId);
+    if (conversationId) await loadMessagePage(conversationId);
   }
 
   async function loadMessagePage(conversationId, before = null, previousButton = null) {

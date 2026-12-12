@@ -309,7 +309,7 @@ select:focus-visible { border-color: var(--accent); outline: 3px solid color-mix
 .message-editor textarea { width: 100%; padding: 12px; border-radius: 14px; background: var(--panel-soft); color: var(--text); border: 1px solid var(--line); font-size: 16px; resize: vertical; }
 .message-editor small { color: var(--muted); line-height: 1.5; }
 .message-editor > div { display: flex; justify-content: space-between; }
-#removeMessage { color: var(--accent); }
+#removeMessage, #deleteConversation { color: var(--accent); }
 
 .bubble {
   max-width: min(740px, 88%);

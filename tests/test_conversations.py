@@ -27,3 +27,24 @@ def test_conversation_rename_and_message_metadata(tmp_path, monkeypatch) -> None
     assert updated["title"] == "宅邸施工"
     assert messages[0]["metadata"]["model"] == "test-model"
     assert "metadata_json" not in messages[0]
+
+
+def test_deleted_chat_leaves_history_and_recall_but_keeps_original(tmp_path, monkeypatch):
+    from app.services import recall
+
+    path = tmp_path / "chats.db"
+    db.initialize(path)
+    for module in (conversation_history, recall):
+        monkeypatch.setattr(module, "database", lambda _=None: db.database(path))
+    chat = conversation_history.create_conversation("旧窗口")["id"]
+    peer = conversation_history.create_conversation("保留")["id"]
+    conversation_history.append_user_message(chat, "明天做蓝莓蛋糕。")
+    conversation_history.append_user_message(chat, "待回复", pending=True)
+    assert recall.search_history("蓝莓蛋糕", peer)
+    assert conversation_history.delete_conversation_record(chat)
+    assert [row["id"] for row in conversation_history.conversation_page()] == [peer]
+    assert not conversation_history.message_page(chat)
+    assert not conversation_history.pending_messages(chat)
+    assert not recall.search_history("蓝莓蛋糕", peer)
+    with db.database(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 2

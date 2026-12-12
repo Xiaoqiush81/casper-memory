@@ -15,7 +15,7 @@ def list_projects(database_path: Path | None = None) -> list[dict[str, Any]]:
             """
             SELECT p.*, COUNT(c.id) AS conversation_count
             FROM projects p
-            LEFT JOIN conversations c ON c.project_id = p.id
+            LEFT JOIN active_conversations c ON c.project_id = p.id
             GROUP BY p.id
             ORDER BY p.updated_at DESC, p.name ASC
             """
@@ -93,7 +93,7 @@ def update_project(
             """
             SELECT p.*, COUNT(c.id) AS conversation_count
             FROM projects p
-            LEFT JOIN conversations c ON c.project_id = p.id
+            LEFT JOIN active_conversations c ON c.project_id = p.id
             WHERE p.id = ?
             GROUP BY p.id
             """,
@@ -118,7 +118,7 @@ def project_context(conversation_id: str, database_path: Path | None = None) -> 
         row = connection.execute(
             """
             SELECT p.name, p.instructions
-            FROM conversations c
+            FROM active_conversations c
             JOIN projects p ON p.id = c.project_id
             WHERE c.id = ?
             """,
