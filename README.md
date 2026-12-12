@@ -72,7 +72,7 @@ CASPER_CODEX_MODE=disabled
 CASPER_CODEX_WORKDIR=D:\path\to\trusted-workspace
 ```
 
-`CASPER_CODEX_MODE` 可取 `disabled`、`read-only` 或 `workspace-write`。启用后，普通聊天由监工模型直接回复；只有可信的宅邸入口需要读文件、运行命令或验证技术结果时，才交给一次本地 `codex exec`，随后仍由监工模型审阅并最终回复。PigLink 来源不能派遣 Codex；班牌端只经过人格、记忆与模型回复链路。
+`CASPER_CODEX_MODE` 可取 `disabled`、`read-only` 或 `workspace-write`。启用后，普通聊天由监工模型直接回复；只有可信的宅邸入口需要查网页、读文件、运行命令或验证技术结果时，才交给一次本地 `codex exec`，随后仍由监工模型审阅并最终回复。搜索使用临时目录中的只读 `codex --search exec --ephemeral`，要求返回来源，并核对 CLI 的联网事件。搜索会消耗当前 Codex 登录账号的额度，主模型的决策和复核分别按现有配置计费。PigLink 来源不能派遣 Codex；班牌端只经过人格、记忆与模型回复链路。
 
 第一版不递归派工、不自动返工。Codex 失败会作为明确失败报告交回监工，不会伪装成施工成功。
 

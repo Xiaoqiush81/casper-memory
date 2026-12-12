@@ -1,5 +1,5 @@
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=35";
+import { initChat } from "./chat.js?v=37";
 import { initMemoryPanel } from "./memory_panel.js";
 import { initNotifications } from "./notifications.js?v=1";
 import { initProviderPanel } from "./provider_panel.js?v=34";

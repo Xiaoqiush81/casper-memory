@@ -189,3 +189,31 @@ def test_codex_worker_keeps_worker_prompt_outside_shared_runner(tmp_path) -> Non
     assert report == WorkerReport("完成", "thread-1")
     assert runner.call[1:] == ("read-only", "")
     assert "Complete this bounded worker task" in runner.call[0]
+
+
+def test_search_requires_web_evidence_and_runs_read_only(monkeypatch, tmp_path):
+    import subprocess
+
+    from app.services.codex_worker import CodexWorker
+
+    def execute(command, **kwargs):
+        assert command[1:3] == ["--search", "exec"]
+        assert command[command.index("--sandbox") + 1] == "read-only"
+        assert "IANA" in kwargs["input"] and "private context" not in kwargs["input"]
+        Path(command[command.index("--output-last-message") + 1]).write_text("unverified")
+        return subprocess.CompletedProcess(command, 0, stdout='{"type":"turn.completed"}')
+
+    async def generate(settings, history, context):
+        if not history:
+            return ProviderReply('{"action":"search","task":"IANA"}', "mock", "mock")
+        assert "WORKER FAILURE" in history[-1]["content"]
+        assert "unverified" not in history[-1]["content"]
+        return ProviderReply("未核实", "mock", "mock")
+
+    monkeypatch.setattr(subprocess, "run", execute)
+    monkeypatch.setattr(orchestration, "generate_reply", generate)
+    result = asyncio.run(orchestration.generate_supervised_reply(
+        _settings(), [], "private context", worker_mode="workspace-write",
+        worker=CodexWorker(executable="python", workdir=tmp_path),
+    ))
+    assert result.reply.content == "未核实"

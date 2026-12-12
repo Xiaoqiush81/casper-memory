@@ -35,6 +35,7 @@ class CodexRunner:
         sandbox: str,
         model: str = "",
         reasoning_effort: str = "",
+        live_search: bool = False,
     ) -> CodexResult:
         executable = shutil.which(self.executable)
         if executable is None:
@@ -48,6 +49,7 @@ class CodexRunner:
             output_path = Path(temp_dir) / "answer.txt"
             command = [
                 executable,
+                *(["--search"] if live_search else []),
                 "exec",
                 "--json",
                 "--sandbox",
@@ -56,6 +58,8 @@ class CodexRunner:
                 "--output-last-message",
                 str(output_path),
             ]
+            if live_search:
+                command.append("--ephemeral")
             if model:
                 command.extend(["--model", model])
             if reasoning_effort:
@@ -68,7 +72,7 @@ class CodexRunner:
                 result = subprocess.run(
                     command,
                     input=prompt,
-                    cwd=self.workdir,
+                    cwd=temp_dir if live_search else self.workdir,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -83,6 +87,12 @@ class CodexRunner:
             if result.returncode != 0:
                 detail = _error(events) or result.stderr.strip() or "未知错误"
                 raise RuntimeError(f"Codex 执行失败：{detail}")
+            if live_search and not any(
+                event.get("type") == "item.completed"
+                and event.get("item", {}).get("type") == "web_search"
+                for event in events
+            ):
+                raise RuntimeError("未收到 Codex 联网检索完成记录，无法核实网页来源")
             if not output_path.is_file():
                 raise RuntimeError("Codex 没有生成结果")
             content = output_path.read_text(encoding="utf-8").strip()

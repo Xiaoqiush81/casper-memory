@@ -1,3 +1,22 @@
+export function renderContent(bubble, text, assistant) {
+  bubble.replaceChildren();
+  delete bubble.dataset.source;
+  let offset = 0;
+  if (assistant) {
+    for (const match of text.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi)) {
+      const link = document.createElement("a");
+      link.href = match[2];
+      link.textContent = match[1];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      bubble.append(text.slice(offset, match.index), link);
+      offset = match.index + match[0].length;
+    }
+  }
+  if (offset) bubble.dataset.source = text;
+  bubble.append(text.slice(offset));
+}
+
 function formatUsage(usage) {
   if (!usage || (!usage.input_tokens && !usage.output_tokens)) return "";
   const input = Number(usage.input_tokens || 0);
@@ -20,7 +39,7 @@ export function initMessageView({ elements, appendAttachments }) {
     label.textContent = role === "user" ? "小猪" : `Casper${model ? ` · ${model}` : ""}`;
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = content;
+    renderContent(bubble, content, role === "assistant");
     article.append(label, bubble);
     appendAttachments(article, attachments);
     if (memories.length) {

@@ -1,6 +1,6 @@
 import { $, api, toast, historyButton } from "./ui.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView } from "./message_view.js";
+import { initMessageView, renderContent } from "./message_view.js?v=37";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
@@ -43,7 +43,8 @@ export function initChat({ state, elements, loadConversations, createConversatio
     button.addEventListener("click", () => {
       const imported = message.external_id != null;
       editor.dataset.message = message.id;
-      $("#editText").value = article.querySelector(".bubble").textContent;
+      const bubble = article.querySelector(".bubble");
+      $("#editText").value = bubble.dataset.source ?? bubble.textContent;
       $("#editText").readOnly = imported;
       $("#saveMessage").hidden = imported;
       $("#editNote").textContent = imported ? "导入原文只读。删除仅从小家的对话与检索中隐藏。" :
@@ -69,7 +70,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         article.remove();
         if (!elements.messages.querySelector(".message")) await reloadMessages(chat);
       } else {
-        article.querySelector(".bubble").textContent = text;
+        renderContent(article.querySelector(".bubble"), text, article.classList.contains("assistant"));
         article.querySelector(".message-label").classList.add("edited");
       }
       state.pending = !!elements.messages.querySelector("[data-pending]");
