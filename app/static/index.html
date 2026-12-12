@@ -99,6 +99,13 @@
         </div>
         <button class="icon-button" id="closeMemory" aria-label="关闭">×</button>
       </div>
+      <section class="billing-card">
+        <strong>从当前对话提炼候选</strong>
+        <p>每批最多 12 条尚未引用的用户消息，每条取前 500 字。交给当前模型处理，使用 API 时会计费。</p>
+        <div><button id="extractRecent" class="ghost" type="button">最近一批</button>
+          <button id="extractOlder" class="ghost" type="button" hidden>更早一批</button></div>
+        <p id="extractStatus" role="status"></p>
+      </section>
       <form id="memoryForm" class="memory-form">
         <input id="memoryId" type="hidden" />
         <input id="memoryTitle" placeholder="记忆标题" maxlength="160" required />
@@ -320,6 +327,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <script src="/assets/app.js?v=26" type="module"></script>
+    <script src="/assets/app.js?v=27" type="module"></script>
   </body>
 </html>

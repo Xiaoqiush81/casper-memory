@@ -12,7 +12,8 @@ from ..db import database
 
 
 def list_memories(status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-    query = "SELECT * FROM memories"
+    query = """SELECT m.*, (SELECT json_group_array(excerpt) FROM memory_sources
+               WHERE memory_id=m.id) AS sources FROM memories m"""
     params: list[object] = []
     if status:
         query += " WHERE status = ?"
@@ -21,10 +22,15 @@ def list_memories(status: str | None = None, limit: int = 100) -> list[dict[str,
     params.append(max(1, min(limit, 500)))
     with database() as connection:
         rows = connection.execute(query, params).fetchall()
-    return [dict(row) for row in rows]
+    return [dict(row, sources=json.loads(row["sources"])) for row in rows]
 
 
-def create_memory(payload: dict[str, Any]) -> dict[str, Any]:
+def create_memory(payload: dict[str, Any], source_message_ids: list[str] | None = None) -> dict[str, Any]:
+    with database() as connection:
+        return insert_memory(connection, payload, source_message_ids)
+
+
+def insert_memory(connection, payload: dict[str, Any], source_message_ids: list[str] | None) -> dict[str, Any]:
     now = time.time()
     memory = {
         "id": str(uuid.uuid4()),
@@ -32,14 +38,23 @@ def create_memory(payload: dict[str, Any]) -> dict[str, Any]:
         "created_at": now,
         "updated_at": now,
     }
-    with database() as connection:
-        connection.execute(
-            """
-            INSERT INTO memories(id, kind, title, content, status, importance, confidence, created_at, updated_at)
-            VALUES (:id, :kind, :title, :content, :status, :importance, :confidence, :created_at, :updated_at)
-            """,
-            memory,
+    connection.execute(
+        """
+        INSERT INTO memories(id, kind, title, content, status, importance, confidence, created_at, updated_at)
+        VALUES (:id, :kind, :title, :content, :status, :importance, :confidence, :created_at, :updated_at)
+        """,
+        memory,
+    )
+    source_ids = list(dict.fromkeys(source_message_ids or []))
+    if source_ids:
+        connection.executemany(
+            """INSERT INTO memory_sources(memory_id, message_id, excerpt)
+               SELECT ?, id, substr(content, 1, 500) FROM messages WHERE id = ?""",
+            [(memory["id"], source_id) for source_id in source_ids],
         )
+    memory["source_message_ids"] = [row[0] for row in connection.execute(
+        "SELECT message_id FROM memory_sources WHERE memory_id=?", (memory["id"],)
+    )]
     return memory
 
 
@@ -156,6 +171,8 @@ def retrieve_active_memories(
         if len(selected) < limit:
             terms = _short_terms(query)
             if terms:
+                # A single shared bigram is weak evidence in a longer question.
+                minimum = 1 if len(terms) <= 2 else 2
                 candidates = connection.execute(
                     "SELECT * FROM memories WHERE status = 'active' ORDER BY importance DESC, updated_at DESC LIMIT 500"
                 ).fetchall()
@@ -165,7 +182,7 @@ def retrieve_active_memories(
                         continue
                     haystack = f"{row['title']} {row['content']}".lower()
                     hits = sum(1 for term in terms if term in haystack)
-                    if hits > 0:
+                    if hits >= minimum:
                         scored.append((hits, row["importance"], row["updated_at"], dict(row)))
                 scored.sort(key=lambda item: (-item[0], -item[1], -item[2]))
                 for _, _, _, item in scored[: limit - len(selected)]:
@@ -211,9 +228,12 @@ def retrieve_cross_conversation_excerpts(
         ).fetchall()
     excerpts: list[dict[str, Any]] = []
     seen_conversations: set[str] = set()
+    seen_text = {query.strip()}
     for row in rows:
-        if row["conversation_id"] in seen_conversations:
+        text = row["content"].strip()
+        if not text or text in seen_text or row["conversation_id"] in seen_conversations:
             continue
+        seen_text.add(text)
         seen_conversations.add(row["conversation_id"])
         excerpts.append(dict(row))
         if len(excerpts) >= limit:

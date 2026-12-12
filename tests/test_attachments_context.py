@@ -17,6 +17,9 @@ def test_local_file_reuse_and_relevant_excerpt(tmp_path, monkeypatch):
     assert len(list((tmp_path / 'attachments').iterdir())) == 1
     excerpt, total = attachments.relevant_text(first['id'], 'Frutiger Aero', 2400)
     assert 'Frutiger Aero' in excerpt and len(excerpt) <= 2400 < total
+    hits = attachments._excerpt.cache_info().hits
+    assert attachments.relevant_text(second['id'], 'aero FRUTIGER', 2400) == (excerpt, total)
+    assert attachments._excerpt.cache_info().hits == hits + 1
 
 
 def test_history_budget_preserves_latest_and_source(monkeypatch):

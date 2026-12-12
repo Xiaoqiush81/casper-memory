@@ -319,6 +319,8 @@ function addMessage(role, content, memories = [], model = "", target = elements.
 
 async function selectConversation(conversation) {
   state.currentId = conversation.id;
+  $("#extractOlder").hidden = true;
+  $("#extractStatus").textContent = "";
   state.currentTitle = conversation.title;
   state.currentConversationProjectId = conversation.project_id || "";
   elements.title.textContent = conversation.title;
@@ -541,13 +543,42 @@ async function importChatGPT(file) {
   }
 }
 
+async function extractMemories(before = "") {
+  const id = state.currentId;
+  const status = $("#extractStatus");
+  const recent = $("#extractRecent");
+  const older = $("#extractOlder");
+  if (!id) {
+    status.textContent = "请先打开一段对话。";
+    return;
+  }
+  if (!confirm(`将《${state.currentTitle}》的${before ? "更早" : "最近"}一批用户原话交给当前模型提炼？`)) return;
+  recent.disabled = older.disabled = true;
+  status.textContent = "正在提炼…";
+  try {
+    const query = before ? "?before=" + encodeURIComponent(before) : "";
+    const result = await api(`/api/conversations/${id}/extract${query}`, {method: "POST"});
+    if (id !== state.currentId) return;
+    older.hidden = !result.before;
+    older.dataset.before = result.before || "";
+    status.textContent = `读取 ${result.read} 条，新增 ${result.created} 条候选。审核后才会启用。`;
+    $("#memoryFilter").value = "candidate";
+    await loadMemories();
+  } catch (error) {
+    if (id === state.currentId) status.textContent = error.message;
+  } finally {
+    recent.disabled = older.disabled = false;
+    await loadBilling();
+  }
+}
+
 async function loadMemories() {
   const filter = $("#memoryFilter").value;
   const memories = await api(`/api/memories${filter ? `?status=${encodeURIComponent(filter)}` : ""}`);
   elements.memoryList.replaceChildren();
   if (!memories.length) {
     const empty = document.createElement("p");
-    empty.textContent = "目前没有记忆。先手工放一条，或等待后续候选提炼器。";
+    empty.textContent = "目前没有记忆。先手工放一条，或从当前对话提炼。";
     empty.style.color = "var(--muted)";
     elements.memoryList.append(empty);
     return;
@@ -566,6 +597,18 @@ async function loadMemories() {
     body.textContent = memory.content;
     header.append(title, status);
     card.append(header, body);
+    if (memory.sources?.length) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "查看原文节选";
+      details.append(summary);
+      for (const text of memory.sources) {
+        const excerpt = document.createElement("p");
+        excerpt.textContent = text;
+        details.append(excerpt);
+      }
+      card.append(details);
+    }
     const actions = document.createElement("div");
     actions.className = "memory-card-actions";
     if (memory.status === "candidate") {
@@ -699,6 +742,8 @@ elements.memoryIndicator.addEventListener("click", async () => {
   elements.memoryDialog.showModal();
 });
 $("#closeMemory").addEventListener("click", () => elements.memoryDialog.close());
+$("#extractRecent").addEventListener("click", () => extractMemories());
+$("#extractOlder").addEventListener("click", event => extractMemories(event.currentTarget.dataset.before));
 $("#memoryForm").addEventListener("submit", saveMemory);
 $("#cancelMemoryEdit").addEventListener("click", resetMemoryForm);
 $("#memoryFilter").addEventListener("change", () => loadMemories().catch((error) => toast(error.message)));

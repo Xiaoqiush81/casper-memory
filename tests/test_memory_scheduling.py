@@ -18,6 +18,46 @@ def _setup_db(tmp_path, monkeypatch):
     return path
 
 
+def test_short_term_noise_and_history_prefix(tmp_path, monkeypatch):
+    _setup_db(tmp_path, monkeypatch)
+    memory_service.create_memory(dict(title="龙胆", content="具有记忆功能", kind="project",
+                                      status="active", importance=3, confidence=1))
+    assert not memory_service.retrieve_active_memories("记忆库架构 计费 缓存命中")
+    assert memory_service.retrieve_active_memories("记忆")
+    conv = create_conversation("prefix")
+    histories = []
+
+    async def generate(settings, history, context, **kwargs):
+        histories.append(history)
+        return SupervisedReply(providers.ProviderReply("ok", "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    for i in range(15):
+        asyncio.run(runtime.run_turn(conv["id"], str(i)))
+    assert [len(h) for h in histories[-3:]] == [19, 21, 23]
+    assert histories[-1][:19] == histories[-3]
+
+
+def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
+    from app.services import memory_extraction as extraction
+    _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_PROVIDER", "openai-compatible")
+    conv = create_conversation("extract")
+    for i in range(13):
+        runtime.append_user_message(conv["id"], f"原话{i}")
+
+    async def generate(settings, history, context):
+        return providers.ProviderReply('[{"title":"偏好","content":"例子","source":1}]', "demo", "demo")
+
+    monkeypatch.setattr(extraction, "generate_reply", generate)
+    first = asyncio.run(extraction.extract_candidates(conv["id"]))
+    second = asyncio.run(extraction.extract_candidates(conv["id"], first["before"]))
+    assert (first["read"], second["read"], second["created"]) == (12, 1, 0)
+    candidate, = memory_service.list_memories("candidate")
+    assert candidate["sources"] == ["原话12"]
+    assert not memory_service.retrieve_active_memories("例子")
+
+
 def test_four_layer_scheduling_and_two_char_chinese_recall(tmp_path, monkeypatch):
     _setup_db(tmp_path, monkeypatch)
     # L2 core memory (importance=5)

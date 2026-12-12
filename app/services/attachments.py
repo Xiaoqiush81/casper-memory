@@ -3,6 +3,7 @@ import base64
 import hashlib
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 
 from ..config import get_settings
@@ -62,18 +63,31 @@ def get_attachment(identifier: str) -> dict:
 
 
 def relevant_text(identifier: str, query: str, limit: int) -> tuple[str, int]:
-    with database() as db:
+    if len(query) > 512:
+        query = query[:256] + " " + query[-256:]
+    keywords = set()
+    for term in re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]{2,}', query.lower()):
+        if term.isascii():
+            keywords.add(term)
+        else:
+            keywords.update(term[i:i + 2] for i in range(len(term) - 1))
+    return _excerpt(get_settings().database_path, identifier, frozenset(keywords), limit)
+
+
+@lru_cache(maxsize=32)
+def _excerpt(path: Path, identifier: str, terms: frozenset[str], limit: int) -> tuple[str, int]:
+    # The content hash identifies the file. Cache only the bounded result.
+    with database(path) as db:
         row = db.execute('SELECT extracted_text FROM attachments WHERE id = ?', (identifier,)).fetchone()
     text = row['extracted_text'] or ''
     if len(text) <= limit:
         return text, len(text)
     # Small fixed chunks work for prose, long lines, JSON, and CSV alike.
     chunks = [text[i:i + 1200] for i in range(0, len(text), 1200)]
-    terms = re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]{2,}', query.lower())
-    terms = {part for term in terms for part in
-             ([term] if not re.search(r'[\u3400-\u9fff]', term) else
-              [term[i:i + 2] for i in range(len(term) - 1)])}
-    scores = [sum(term in chunk.lower() for term in terms) for chunk in chunks]
+    scores = []
+    for chunk in chunks:
+        lowered = chunk.lower()
+        scores.append(sum(term in lowered for term in terms))
     ranked = sorted(range(len(chunks)), key=lambda i: -scores[i])
     chosen = sorted(ranked[:max(1, limit // 1200)])
     return '\n[…片段分隔…]\n'.join(chunks[i] for i in chosen)[:limit], len(text)

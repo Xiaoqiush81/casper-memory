@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import time
-import uuid
 from typing import Any
 
 from ..db import database
-from .memory import retrieve_active_memories
+from .memory import create_memory, retrieve_active_memories
 from .subject import list_subject_state
 
 
@@ -86,41 +84,10 @@ def propose_memory(
     if not 0 <= confidence <= 1:
         raise ValueError("confidence must be between 0 and 1")
 
-    now = time.time()
-    memory = {
-        "id": str(uuid.uuid4()),
-        "kind": clean_kind,
-        "title": clean_title,
-        "content": clean_content,
-        "status": "candidate",
-        "importance": importance,
-        "confidence": confidence,
-        "created_at": now,
-        "updated_at": now,
-    }
-    source_ids = list(dict.fromkeys(source_message_ids or []))
-    with database() as connection:
-        connection.execute(
-            """
-            INSERT INTO memories(
-                id, kind, title, content, status, importance, confidence, created_at, updated_at
-            ) VALUES (
-                :id, :kind, :title, :content, :status, :importance, :confidence, :created_at, :updated_at
-            )
-            """,
-            memory,
-        )
-        if source_ids:
-            placeholders = ",".join("?" for _ in source_ids)
-            existing = connection.execute(
-                f"SELECT id, content FROM messages WHERE id IN ({placeholders})",
-                source_ids,
-            ).fetchall()
-            connection.executemany(
-                "INSERT INTO memory_sources(memory_id, message_id, excerpt) VALUES (?, ?, ?)",
-                [(memory["id"], row["id"], row["content"][:500]) for row in existing],
-            )
-    return {**memory, "source_message_ids": [row["id"] for row in existing] if source_ids else []}
+    return create_memory({
+        "kind": clean_kind, "title": clean_title, "content": clean_content,
+        "status": "candidate", "importance": importance, "confidence": confidence,
+    }, source_message_ids)
 
 
 def _bounded(value: int, minimum: int, maximum: int) -> int:

@@ -52,6 +52,7 @@ from .services.conversation_history import (
     create_conversation as create_conversation_record,
 )
 from .services.import_chatgpt import import_export
+from .services.memory_extraction import extract_candidates
 from .services.memory import (
     archive_memory as archive_memory_record,
 )
@@ -418,6 +419,14 @@ def list_memories(
     status: str | None = None, limit: int = 100
 ) -> list[dict[str, object]]:
     return list_memory_records(status, limit)
+
+
+@app.post("/api/conversations/{conversation_id}/extract", dependencies=api_dependencies)
+async def extract_memories(conversation_id: str, before: str | None = None) -> dict:
+    try:
+        return await extract_candidates(conversation_id, before)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.post("/api/memories", dependencies=api_dependencies)
