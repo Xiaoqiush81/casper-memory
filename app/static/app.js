@@ -54,6 +54,11 @@ async function refreshHealth() {
     elements.memoryIndicator.textContent = `记忆 ${health.counts.memories}`;
     elements.status.classList.remove("offline");
   } catch (error) {
+    if (error.status === 401) {
+      elements.model.textContent = "待登录";
+      elements.status.textContent = error.message;
+      throw error;
+    }
     elements.model.textContent = "本地运行时未连接";
     elements.status.textContent = "服务离线 · 请运行 start-background.ps1";
     elements.status.classList.add("offline");

@@ -1,28 +1,41 @@
-const fragment = new URLSearchParams(window.location.hash.slice(1));
-const bootToken = fragment.get("app_token");
-if (bootToken) {
-  localStorage.setItem("casper-app-token", bootToken);
-  history.replaceState(null, "", `${location.pathname}${location.search}`);
-}
+const tokenKey = "casper-app-token";
+const bootToken = new URLSearchParams(location.hash.slice(1)).get("app_token");
+if (bootToken) history.replaceState(null, "", location.pathname + location.search);
 
-let appToken = bootToken || localStorage.getItem("casper-app-token") || "";
+let savedToken = localStorage.getItem(tokenKey);
+let session = { token: (bootToken || savedToken || "").trim() };
 export const $ = (selector) => document.querySelector(selector);
 
 export async function api(path, options = {}) {
   const { responseType, ...requestOptions } = options;
-  const headers = { ...(options.headers || {}) };
-  if (appToken) headers.Authorization = `Bearer ${appToken}`;
-  if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-  const sentToken = appToken;
-  const response = await fetch(path, { ...requestOptions, headers });
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const send = ({ token }) => {
+    if (token) headers.set("Authorization", "Bearer " + token);
+    else headers.delete("Authorization");
+    return fetch(path, { ...requestOptions, headers });
+  };
+
+  let sent = session;
+  let response = await send(sent);
   if (response.status === 401) {
-    if (sentToken !== appToken) return api(path, options);
-    const token = prompt("请输入 Casper 小家的应用令牌");
-    if (token) {
-      appToken = token;
-      localStorage.setItem("casper-app-token", token);
-      return api(path, options);
+    // Late responses from the same batch share the choice, including cancellation.
+    if (sent === session) {
+      const token = prompt("请输入 Casper 小家的应用令牌")?.trim();
+      session = { token };
     }
+    if (session.token) {
+      sent = session;
+      response = await send(sent);
+    }
+    if (response.status === 401) {
+      const message = session.token ? "应用令牌不正确，请刷新后重新输入" : "未登录，刷新后可重新输入口令";
+      throw Object.assign(new Error(message), { status: 401 });
+    }
+  }
+  if (response.ok && sent === session && sent.token && sent.token !== savedToken) {
+    localStorage.setItem(tokenKey, sent.token);
+    savedToken = sent.token;
   }
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
