@@ -131,7 +131,8 @@ def test_codex_chat_provider_uses_shared_runner_without_worker_actions():
         def __init__(self):
             self.calls = []
 
-        def run(self, prompt, *, sandbox, model="", reasoning_effort=""):
+        def run(self, prompt, *, sandbox, model="", reasoning_effort="", search=None):
+            assert search is None
             self.calls.append((prompt, sandbox, model, reasoning_effort))
             return CodexResult("今晚继续咪")
 

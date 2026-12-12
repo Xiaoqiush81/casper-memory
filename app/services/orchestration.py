@@ -10,7 +10,7 @@ from typing import Protocol
 from ..config import Settings
 from .codex_worker import WorkerReport
 from .context_budget import bounded_history
-from .providers import ProviderReply, generate_reply
+from .providers import CodexChatProvider, ProviderReply, generate_reply
 
 
 class Worker(Protocol):
@@ -36,15 +36,26 @@ async def generate_supervised_reply(
     lookup: Callable[[str], str] | None = None,
     on_reply: Callable[[ProviderReply], None] | None = None,
 ) -> SupervisedReply:
+    enabled = worker_mode != "disabled"
+    local = settings.provider == "codex-cli"
+    explicit = history and history[-1]["content"].lstrip().startswith("/委派")
+    direct = CodexChatProvider(settings, mode=worker_mode) if enabled and local and not explicit else None
+    delegate = enabled and direct is None
+
     async def generate(history, context):
-        reply = await generate_reply(settings, history, context)
+        if direct:
+            reply = await direct.generate(history, context)
+        else:
+            reply = await generate_reply(settings, history, context)
         if on_reply is not None:
             on_reply(reply)
         return reply
 
     supervisor_context = system_context
-    if worker_mode != "disabled":
+    if delegate:
         supervisor_context += "\n\n" + _SUPERVISOR_PROTOCOL
+        if local:
+            supervisor_context += "\nThe user explicitly requested /委派. Delegate their task once, then review."
     if lookup:
         supervisor_context += (
             "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
@@ -59,7 +70,7 @@ async def generate_supervised_reply(
         history, _ = bounded_history(history, supervisor_context, request + result)
         history.extend([{"role": "assistant", "content": request}, {"role": "user", "content": result}])
         decision_reply = await generate(history, supervisor_context)
-    if worker_mode == "disabled":
+    if not delegate:
         return SupervisedReply(decision_reply)
 
     decision = _parse_decision(decision_reply.content)

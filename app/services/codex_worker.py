@@ -39,7 +39,7 @@ class CodexWorker:
             "with dates and direct source URLs next to supported claims, under 2000 characters. "
             "If unavailable, say so. Do not guess links.\nQuery: " + query
         )
-        result = self.runner.run(prompt, sandbox="read-only", live_search=True)
+        result = self.runner.run(prompt, sandbox="read-only", search="required")
         return WorkerReport(result.content, result.thread_id)
 
     def run(self, task: str, sandbox: str) -> WorkerReport:

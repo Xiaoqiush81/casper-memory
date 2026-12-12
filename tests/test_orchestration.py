@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -217,3 +218,31 @@ def test_search_requires_web_evidence_and_runs_read_only(monkeypatch, tmp_path):
         worker=CodexWorker(executable="python", workdir=tmp_path),
     ))
     assert result.reply.content == "未核实"
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_local_codex_only_delegates_on_request(monkeypatch, explicit):
+    from app.services.codex_runner import CodexRunner
+
+    calls = []
+    worker = WorkerStub()
+
+    def run(self, prompt, **options):
+        calls.append(options)
+        if explicit and len(calls) == 1:
+            return CodexResult('{"action":"delegate","task":"inspect"}')
+        return CodexResult("完成")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    message = "/委派 检查项目" if explicit else "检查项目"
+    result = asyncio.run(orchestration.generate_supervised_reply(
+        replace(_settings(), provider="codex-cli"),
+        [{"role": "user", "content": message}], "context",
+        worker_mode="read-only", worker=worker,
+    ))
+    assert result.reply.content == "完成"
+    assert result.worker_used == explicit
+    assert len(worker.calls) == int(explicit)
+    assert len(calls) == (2 if explicit else 1)
+    assert calls[0]["search"] == (None if explicit else "auto")
+    assert calls[0]["sandbox"] == "read-only"
