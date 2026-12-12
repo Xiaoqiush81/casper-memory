@@ -1,6 +1,6 @@
 import { initProviderPanel } from "./provider_panel.js?v=26";
 import { initThemeAndPersonality } from "./theme_personality.js?v=22";
-import { extractConversationsFromZip } from "./zip_import.js?v=22";
+import { importChatGPT } from "./zip_import.js?v=28";
 
 const fragment = new URLSearchParams(window.location.hash.slice(1));
 const bootToken = fragment.get("app_token");
@@ -308,7 +308,7 @@ function addMessage(role, content, memories = [], model = "", target = elements.
       const summary = document.createElement("summary");
       summary.textContent = usageText;
       const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
-      details.append(summary, `基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片和监工追加内容。用量来自 ${usage.requests} 次模型回报。`);
+      details.append(summary, `基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条 · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片和监工追加内容。用量来自 ${usage.requests} 次模型回报。`);
       badge.replaceChildren(details);
     }
     article.append(badge);
@@ -325,14 +325,18 @@ async function selectConversation(conversation) {
   state.currentConversationProjectId = conversation.project_id || "";
   elements.title.textContent = conversation.title;
   syncProjectSelect();
-  releasePreviews(elements.messages);
-  elements.messages.replaceChildren(elements.emptyState);
-  elements.emptyState.hidden = false;
   closeSidebar();
-  await loadMessagePage(conversation.id);
+  await reloadMessages(conversation.id);
   for (const button of elements.conversationList.querySelectorAll(".conversation-item")) {
     button.classList.toggle("active", button.dataset.id === state.currentId);
   }
+}
+
+async function reloadMessages(conversationId) {
+  releasePreviews(elements.messages);
+  elements.messages.replaceChildren(elements.emptyState);
+  elements.emptyState.hidden = false;
+  await loadMessagePage(conversationId);
 }
 
 async function loadMessagePage(conversationId, before = null, previousButton = null) {
@@ -503,7 +507,7 @@ $("#attachmentInput").addEventListener("change", async (event) => {
   finally { button.disabled = false; elements.send.disabled = false; event.target.value = ""; }
 });
 
-async function importChatGPT(file) {
+async function mergeExport(file) {
   const button = $("#importButton");
   const label = button.querySelector("span");
   const input = $("#importFile");
@@ -512,34 +516,18 @@ async function importChatGPT(file) {
   input.disabled = true;
   label.textContent = "正在读取卷宗…";
   try {
-    let items;
-    if (file.name.toLowerCase().endsWith(".zip")) {
-      label.textContent = "正在从 ZIP 提取对话…";
-      items = await extractConversationsFromZip(file);
-    } else {
-      items = [{ name: file.name, blob: file }];
-    }
-    const totals = { conversations: 0, messages: 0, duplicates: 0 };
-    for (let i = 0; i < items.length; i++) {
-      const { name, blob } = items[i];
-      label.textContent = items.length > 1
-        ? `正在导入 ${i + 1}/${items.length}：${name}…`
-        : "正在导入宅邸卷宗…";
-      const form = new FormData();
-      form.append("file", blob, name);
-      const result = await api("/api/import/chatgpt", { method: "POST", body: form });
-      totals.conversations += result.conversations || 0;
-      totals.messages += result.messages || 0;
-      totals.duplicates += result.duplicates || 0;
-    }
+    const totals = await importChatGPT(file, api, label);
     const duplicates = totals.duplicates ? `，跳过 ${totals.duplicates} 条重复消息` : "";
     toast(`导入 ${totals.conversations} 段新对话、${totals.messages} 条消息${duplicates}`);
     await Promise.all([loadProjects(), loadConversations(), refreshHealth()]);
+    if (totals.messages && state.currentId && !elements.send.disabled) {
+      await reloadMessages(state.currentId);
+    }
   } finally {
     button.classList.remove("busy");
     button.removeAttribute("aria-busy");
     input.disabled = false;
-    label.textContent = "导入 ChatGPT";
+    label.textContent = "增量导入 ChatGPT";
   }
 }
 
@@ -728,7 +716,7 @@ $("#closeSidebar").addEventListener("click", closeSidebar);
 elements.sidebarBackdrop.addEventListener("click", closeSidebar);
 $("#importFile").addEventListener("change", (event) => {
   const [file] = event.target.files;
-  if (file) importChatGPT(file).catch((error) => toast(error.message));
+  if (file) mergeExport(file).catch((error) => toast(error.message));
   event.target.value = "";
 });
 $("#openMemory").addEventListener("click", () => {

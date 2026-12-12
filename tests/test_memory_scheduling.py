@@ -38,6 +38,18 @@ def test_short_term_noise_and_history_prefix(tmp_path, monkeypatch):
     assert histories[-1][:19] == histories[-3]
 
 
+def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
+    from app.services.conversation_history import earlier_summary
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation("one")["id"]
+    runtime.append_user_message(create_conversation("two")["id"], "决定使用其他配色。")
+    runtime.append_user_message(chat, "决定使用奶油晨光配色。")
+    current = runtime.append_user_message(chat, "配色怎么定的？")
+    assert earlier_summary(chat, current["id"], "配色", 0) == ("", [])
+    text, sources = earlier_summary(chat, current["id"], "配色", 200)
+    assert len(sources) == 1 and "奶油晨光" in text and "其他配色" not in text
+
+
 def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
     from app.services import memory_extraction as extraction
     _setup_db(tmp_path, monkeypatch)

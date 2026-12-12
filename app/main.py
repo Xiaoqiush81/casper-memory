@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Literal
@@ -9,11 +8,11 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from ijson.common import JSONError
 from starlette.concurrency import run_in_threadpool
 
 from .config import ROOT, get_settings
 from .db import initialize
+from .memory_routes import router as memory_router
 from .models import (
     BillingUpdate,
     ChatEngineUpdate,
@@ -21,8 +20,6 @@ from .models import (
     CodexSettingsUpdate,
     ConversationCreate,
     ConversationUpdate,
-    MemoryCreate,
-    MemoryUpdate,
     PersonalityDocument,
     ProjectCreate,
     ProjectUpdate,
@@ -47,35 +44,13 @@ from .services.conversation_history import (
     message_page,
     runtime_counts,
     update_conversation_record,
-)
-from .services.conversation_history import (
     create_conversation as create_conversation_record,
-)
-from .services.import_chatgpt import import_export
-from .services.memory_extraction import extract_candidates
-from .services.memory import (
-    archive_memory as archive_memory_record,
-)
-from .services.memory import (
-    create_memory as create_memory_record,
-)
-from .services.memory import (
-    list_memories as list_memory_records,
-)
-from .services.memory import (
-    update_memory as update_memory_record,
 )
 from .services.personality import personality_payload, save_personality_file
 from .services.projects import (
     create_project as create_project_record,
-)
-from .services.projects import (
     delete_project as delete_project_record,
-)
-from .services.projects import (
     list_projects as list_project_records,
-)
-from .services.projects import (
     update_project as update_project_record,
 )
 from .services.provider_models import list_available_models
@@ -111,6 +86,7 @@ def require_app_token(authorization: str | None = Header(default=None)) -> None:
 
 
 api_dependencies = [Depends(require_app_token)]
+app.include_router(memory_router, dependencies=api_dependencies)
 
 
 def _display_model(provider: str, model: str) -> str:
@@ -398,59 +374,6 @@ def download_attachment(identifier: str):
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     return FileResponse(attachment_path(identifier), filename=item['name'], media_type=item['media_type'])
-
-
-@app.post("/api/import/chatgpt", dependencies=api_dependencies)
-async def import_chatgpt(file: UploadFile = File(...)) -> dict[str, object]:
-    filename = file.filename or "conversations.json"
-    if not filename.lower().endswith((".json", ".zip")):
-        raise HTTPException(status_code=400, detail="仅支持 ChatGPT JSON 或 ZIP 导出包")
-    try:
-        result = await run_in_threadpool(import_export, file.file, filename)
-    except (ValueError, JSONError, zipfile.BadZipFile, UnicodeDecodeError) as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except OSError as error:
-        raise HTTPException(status_code=500, detail=f"导入文件读取失败：{error}") from error
-    return {"ok": True, **result}
-
-
-@app.get("/api/memories", dependencies=api_dependencies)
-def list_memories(
-    status: str | None = None, limit: int = 100
-) -> list[dict[str, object]]:
-    return list_memory_records(status, limit)
-
-
-@app.post("/api/conversations/{conversation_id}/extract", dependencies=api_dependencies)
-async def extract_memories(conversation_id: str, before: str | None = None) -> dict:
-    try:
-        return await extract_candidates(conversation_id, before)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-
-
-@app.post("/api/memories", dependencies=api_dependencies)
-def create_memory(payload: MemoryCreate) -> dict[str, object]:
-    return create_memory_record(payload.model_dump())
-
-
-@app.patch("/api/memories/{memory_id}", dependencies=api_dependencies)
-def update_memory(memory_id: str, payload: MemoryUpdate) -> dict[str, object]:
-    changes = payload.model_dump(exclude_none=True, exclude={"reason"})
-    try:
-        return update_memory_record(memory_id, changes, payload.reason)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="memory not found") from error
-
-
-@app.delete("/api/memories/{memory_id}", dependencies=api_dependencies)
-def archive_memory(memory_id: str) -> dict[str, object]:
-    try:
-        return archive_memory_record(memory_id)
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="memory not found") from error
 
 
 @app.get("/api/subject-state", dependencies=api_dependencies)

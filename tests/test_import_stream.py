@@ -1,4 +1,5 @@
 import io
+import json
 import sqlite3
 import zipfile
 
@@ -7,6 +8,29 @@ from ijson.common import JSONError
 
 from app.db import initialize
 from app.services.import_chatgpt import import_export, import_export_path
+
+
+def test_merge_preserves_local_edits_and_latest_branch(tmp_path):
+    path = tmp_path / "merge.db"
+    initialize(path)
+    item = {"id": "chat", "title": "original", "conversation_template_id": "g-p-example",
+            "mapping": {}, "current_node": "a", "update_time": 100}
+    def export():
+        return json.dumps([item]).encode()
+
+    item["mapping"]["a"] = {"message": {"content": "first", "author": {"role": "user"}}}
+    old = export()
+    import_export(old, "old.json", path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE conversations SET title='custom',project_id=NULL")
+    item["mapping"]["b"] = {"message": {"content": "second", "author": {"role": "user"}}}
+    item.update(current_node="b", update_time=200)
+    assert import_export(export(), "new.json", path)["messages"] == 1
+    assert import_export(old, "old.json", path)["messages"] == 0
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT title,project_id FROM conversations").fetchall() == [("custom", None)]
+        assert db.execute("SELECT content FROM visible_messages").fetchall() == [("second",)]
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone() == (2,)
 
 
 def test_stream_import_skips_attachments_and_keeps_memories_separate(tmp_path):

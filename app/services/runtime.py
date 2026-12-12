@@ -11,7 +11,9 @@ from .attachments import get_attachment, relevant_text
 from .billing import check_budget, record_usage
 from .chat_engine import active_chat_settings
 from .codex_worker import CodexWorker, configured_worker_mode
+from .conversation_history import earlier_summary, recent_history
 from .context_budget import (
+    estimate_tokens,
     bounded_core_memories,
     bounded_excerpts,
     bounded_history,
@@ -40,28 +42,6 @@ class RuntimeResult:
     worker_thread_id: str | None = None
     context_stats: dict | None = None
     usage: dict[str, Any] | None = None
-
-
-def _load_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:
-    with database() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, role, content,
-                   CASE WHEN json_valid(metadata_json) THEN
-                     json_extract(metadata_json, '$.context_stats.history_start') END AS previous_start
-            FROM visible_messages
-            WHERE conversation_id = ? AND role IN ('user', 'assistant')
-            ORDER BY created_at DESC, id DESC LIMIT ?
-            """,
-            (conversation_id, limit),
-        ).fetchall()
-    # Grow from the previous prefix. When it falls out of the window, leave
-    # space for two more turns instead of shifting the prefix on every turn.
-    if len(rows) == limit and rows[1]["previous_start"]:
-        anchor = rows[1]["previous_start"]
-        size = next((i + 1 for i, row in enumerate(rows) if row["id"] == anchor), limit - 5)
-        rows = rows[:size]
-    return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
 
 def append_user_message(conversation_id: str, content: str, attachments: list[dict] | None = None) -> dict[str, Any]:
@@ -180,7 +160,7 @@ async def run_turn(
         saved_content += '\n\n[附件：' + '、'.join(item['name'] for item in attachments) + ']'
     append_user_message(conversation_id, saved_content, attachments)
 
-    history = _load_history(conversation_id)
+    history = recent_history(conversation_id)
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     recalled_memories = bounded_memories(
@@ -221,9 +201,17 @@ async def run_turn(
     )
     references = "\n\n[本轮参考资料]\n" + "\n\n".join(supplements) if supplements else ""
     context_stats["history_start"] = history[0]["id"]
+    history, stats = bounded_history(history, system, references)
+    spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
+    summary, sources = earlier_summary(conversation_id, history[0]["id"], content, spare)
+    context_stats.update(summary_count=len(sources), summary_sources=sources)
+    if summary:
+        references += summary
+        summary_tokens = estimate_tokens(summary)
+        stats["estimated_text_tokens"] += summary_tokens
+        stats["reference_tokens"] += summary_tokens
     for item in history:
         del item["id"]
-    history, stats = bounded_history(history, system, references)
     context_stats.update(stats)
     history[-1]["content"] += references
     if images:

@@ -109,7 +109,7 @@ def _fts_query(text: str) -> str:
     return " OR ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in unique[:24])
 
 
-def _short_terms(text: str) -> list[str]:
+def short_terms(text: str) -> list[str]:
     """Extract 2-char Chinese bigrams and 2+ char ASCII tokens for fallback scoring."""
     lowered = text.lower()
     terms: list[str] = re.findall(r"[a-z0-9_]{2,}", lowered)
@@ -169,7 +169,7 @@ def retrieve_active_memories(
                     break
 
         if len(selected) < limit:
-            terms = _short_terms(query)
+            terms = short_terms(query)
             if terms:
                 # A single shared bigram is weak evidence in a longer question.
                 minimum = 1 if len(terms) <= 2 else 2

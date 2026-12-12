@@ -86,6 +86,27 @@ def _load_export(payload: bytes | BinaryIO, filename: str) -> Iterator[dict[str,
         yield from _read_conversations(stream)
 
 
+def _project_for_import(connection, item, project_cache, created_at, updated_at):
+    key = item.get("conversation_template_id")
+    if not isinstance(key, str) or not key.startswith("g-p-"):
+        return None
+    if key in project_cache:
+        return project_cache[key]
+    existing = connection.execute("SELECT id FROM projects WHERE external_id=?", (key,)).fetchone()
+    if existing:
+        project_id = existing["id"]
+    else:
+        project_id = str(uuid.uuid4())
+        name = str(item.get("project_name") or f"导入项目 · {key[-6:]}")
+        connection.execute(
+            """INSERT INTO projects(id, external_id, name, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (project_id, key, name, created_at, updated_at),
+        )
+    project_cache[key] = project_id
+    return project_id
+
+
 def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path | None = None) -> dict[str, int]:
     conversations = _load_export(payload, filename)
     now = time.time()
@@ -98,52 +119,43 @@ def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path 
         for item in conversations:
             if not isinstance(item, dict):
                 continue
-            external_id = str(item.get("id") or item.get("conversation_id") or uuid.uuid4())
+            external_id = str(item.get("id") or item.get("conversation_id") or "")
+            if not external_id:
+                raise ValueError("导出中缺少对话 ID，无法可靠合并")
             title = item.get("title") or "未命名对话"
             created_at = _parse_timestamp(item.get("create_time"), now)
-            updated_at = _parse_timestamp(item.get("update_time"), created_at)
-
-            project_id: str | None = None
-            template_id = item.get("conversation_template_id")
-            if isinstance(template_id, str) and template_id.startswith("g-p-"):
-                project_id = project_cache.get(template_id)
-                if project_id is None:
-                    existing_proj = connection.execute(
-                        "SELECT id FROM projects WHERE external_id = ?", (template_id,)
-                    ).fetchone()
-                    if existing_proj:
-                        project_id = existing_proj["id"]
-                    else:
-                        project_id = str(uuid.uuid4())
-                        default_name = f"项目 · {str(title).strip()[:16] or template_id[-6:]}"
-                        connection.execute(
-                            """
-                            INSERT INTO projects(id, external_id, name, instructions, created_at, updated_at)
-                            VALUES (?, ?, ?, '', ?, ?)
-                            """,
-                            (project_id, template_id, default_name, created_at, updated_at),
-                        )
-                    project_cache[template_id] = project_id
+            source_time = _parse_timestamp(item.get("update_time"), 0)
+            updated_at = source_time or created_at
 
             existing = connection.execute(
-                "SELECT id FROM conversations WHERE source = ? AND external_id = ?",
-                ("chatgpt", external_id),
+                "SELECT id, source_updated_at FROM conversations WHERE source='chatgpt' AND external_id=?",
+                (external_id,),
             ).fetchone()
-            conversation_id = existing["id"] if existing else str(uuid.uuid4())
-            connection.execute(
-                """
-                INSERT INTO conversations(id, source, external_id, title, project_id, created_at, updated_at, imported_at)
-                VALUES (?, 'chatgpt', ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source, external_id) DO UPDATE SET
-                    title = excluded.title,
-                    project_id = COALESCE(conversations.project_id, excluded.project_id),
-                    updated_at = MAX(conversations.updated_at, excluded.updated_at)
-                """,
-                (conversation_id, external_id, title, project_id, created_at, updated_at, now),
-            )
-            if not existing:
+            previous_time = (existing["source_updated_at"] or 0) if existing else 0
+            stale = source_time < previous_time
+            if existing:
+                conversation_id = existing["id"]
+                if source_time > previous_time:
+                    connection.execute(
+                        "UPDATE conversations SET updated_at=MAX(updated_at,?), source_updated_at=? WHERE id=?",
+                        (source_time, source_time, conversation_id),
+                    )
+            else:
+                project_id = _project_for_import(connection, item, project_cache, created_at, updated_at)
+                conversation_id = str(uuid.uuid4())
+                connection.execute(
+                    """INSERT INTO conversations(id, source, external_id, title, project_id,
+                                                  created_at, updated_at, imported_at, source_updated_at)
+                       VALUES (?, 'chatgpt', ?, ?, ?, ?, ?, ?, ?)""",
+                    (conversation_id, external_id, title, project_id, created_at, updated_at, now, source_time),
+                )
                 imported_conversations += 1
 
+            known = {row["external_id"]: row for row in connection.execute(
+                """SELECT m.id, m.external_id, b.node_id, b.selected FROM messages m
+                   LEFT JOIN chatgpt_message_branches b ON b.message_id=m.id
+                   WHERE m.conversation_id=? AND m.external_id IS NOT NULL""", (conversation_id,)
+            )} if existing else {}
             raw_mapping = item.get("mapping")
             mapping = raw_mapping if isinstance(raw_mapping, dict) else {}
             selected_nodes = set()
@@ -155,11 +167,20 @@ def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path 
                 selected_nodes.add(current_node)
                 node_entry = mapping[current_node]
                 current_node = node_entry.get("parent") if isinstance(node_entry, dict) else None
+            branches = []
             for node_id, node in mapping.items():
                 if not isinstance(node, dict):
                     continue
                 message = node.get("message")
                 if not isinstance(message, dict):
+                    continue
+                message_external_id = str(message.get("id") or node.get("id") or node_id)
+                previous = known.get(message_external_id)
+                selected = int(not stale and node_id in selected_nodes)
+                if previous:
+                    skipped_messages += 1
+                    if not stale and has_selection and (previous["node_id"], previous["selected"]) != (node_id, selected):
+                        branches.append((previous["id"], node_id, selected))
                     continue
                 content = _text_from_content(message.get("content"))
                 if not content:
@@ -169,7 +190,7 @@ def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path 
                 role = str(role).lower()
                 if role not in {"system", "user", "assistant", "tool"}:
                     role = "unknown"
-                message_external_id = str(message.get("id") or node.get("id") or uuid.uuid4())
+                message_id = str(uuid.uuid4())
                 result = connection.execute(
                     """
                     INSERT OR IGNORE INTO messages(
@@ -178,7 +199,7 @@ def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path 
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        str(uuid.uuid4()),
+                        message_id,
                         conversation_id,
                         message_external_id,
                         node.get("parent"),
@@ -188,19 +209,19 @@ def import_export(payload: bytes | BinaryIO, filename: str, database_path: Path 
                         json.dumps(message.get("metadata") or {}, ensure_ascii=False),
                     ),
                 )
-                if result.rowcount:
-                    imported_messages += 1
-                else:
+                if not result.rowcount:
                     skipped_messages += 1
-                if has_selection:
-                    connection.execute(
-                        """INSERT INTO chatgpt_message_branches(message_id, node_id, selected)
-                           SELECT id, ?, ? FROM messages
-                           WHERE conversation_id = ? AND external_id = ?
-                           ON CONFLICT(message_id) DO UPDATE SET
-                               node_id = excluded.node_id, selected = excluded.selected""",
-                        (node_id, int(node_id in selected_nodes), conversation_id, message_external_id),
-                    )
+                    continue
+                imported_messages += 1
+                if has_selection or stale:
+                    branches.append((message_id, node_id, selected))
+            if branches:
+                connection.executemany(
+                    """INSERT INTO chatgpt_message_branches(message_id, node_id, selected)
+                       VALUES (?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET
+                       node_id = excluded.node_id, selected = excluded.selected""",
+                    branches,
+                )
 
     return {
         "conversations": imported_conversations,

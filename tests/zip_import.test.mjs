@@ -26,7 +26,8 @@ with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as z:
     );
     const bytes = fs.readFileSync(zipPath);
     const fakeFile = new Blob([bytes]);
-    const extracted = await extractConversationsFromZip(fakeFile);
+    const extracted = [];
+    for await (const part of extractConversationsFromZip(fakeFile)) extracted.push(part);
     assert.deepEqual(extracted.map((item) => item.name), ["conversations-000.json", "conversations-001.json"]);
     assert.deepEqual(JSON.parse(await extracted[0].blob.text()), [{ id: "a" }]);
     assert.deepEqual(JSON.parse(await extracted[1].blob.text()), [{ id: "b" }]);

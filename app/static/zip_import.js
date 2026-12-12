@@ -83,7 +83,7 @@ async function locateCentralDirectory(file) {
  * Random-access ZIP/ZIP64 reader: extracts only conversations*.json entries
  * without reading or uploading gigabytes of media attachments.
  */
-export async function extractConversationsFromZip(file) {
+export async function* extractConversationsFromZip(file) {
   const { cdOffset, cdSize } = await locateCentralDirectory(file);
   const { buffer, view } = await sliceView(file, cdOffset, cdOffset + cdSize);
 
@@ -125,7 +125,6 @@ export async function extractConversationsFromZip(file) {
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
 
-  const extracted = [];
   for (const entry of entries) {
     const { view: lh } = await sliceView(file, entry.localHeaderOffset, entry.localHeaderOffset + 30);
     if (lh.byteLength < 30 || lh.getUint32(0, true) !== LOCAL_HEADER_SIG) {
@@ -146,7 +145,22 @@ export async function extractConversationsFromZip(file) {
     } else {
       throw new Error(`不支持的 ZIP 压缩方式（${entry.method}），请改用本地命令导入`);
     }
-    extracted.push({ name: entry.shortName, blob });
+    yield { name: entry.shortName, blob, total: entries.length };
   }
-  return extracted;
+}
+
+export async function importChatGPT(file, api, label) {
+  const items = file.name.toLowerCase().endsWith(".zip")
+    ? extractConversationsFromZip(file)
+    : [{ name: file.name, blob: file, total: 1 }];
+  const totals = { conversations: 0, messages: 0, duplicates: 0 };
+  let index = 0;
+  for await (const { name, blob, total } of items) {
+    label.textContent = `正在合并 ${++index}/${total}…`;
+    const form = new FormData();
+    form.append("file", blob, name);
+    const result = await api("/api/import/chatgpt", { method: "POST", body: form });
+    for (const key of Object.keys(totals)) totals[key] += result[key];
+  }
+  return totals;
 }

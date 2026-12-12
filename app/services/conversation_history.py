@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from pathlib import Path
 
 from ..db import database
+from .context_budget import estimate_tokens
+from .memory import short_terms
 
 
 def runtime_counts(database_path: Path | None = None) -> dict[str, int]:
@@ -142,3 +145,63 @@ def message_page(
             message["metadata"] = {}
         messages.append(message)
     return messages
+
+
+def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:
+    with database() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, role, content,
+                   CASE WHEN json_valid(metadata_json) THEN
+                     json_extract(metadata_json, '$.context_stats.history_start') END AS previous_start
+            FROM visible_messages
+            WHERE conversation_id = ? AND role IN ('user', 'assistant')
+            ORDER BY created_at DESC, id DESC LIMIT ?
+            """,
+            (conversation_id, limit),
+        ).fetchall()
+    # Grow from the previous prefix. When it falls out of the window, leave
+    # space for two more turns instead of shifting the prefix on every turn.
+    if len(rows) == limit and rows[1]["previous_start"]:
+        anchor = rows[1]["previous_start"]
+        size = next((i + 1 for i, row in enumerate(rows) if row["id"] == anchor), limit - 5)
+        rows = rows[:size]
+    return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+
+def earlier_summary(conversation_id: str, before: str, query: str, spare: int) -> tuple[str, list[str]]:
+    """Extract relevant earlier user statements without a second model call."""
+    if spare < 48:
+        return "", []
+    with database() as db:
+        rows = db.execute(
+            """SELECT id, substr(content,1,600) AS text FROM visible_messages
+               WHERE conversation_id=? AND role='user' AND (created_at,id) <
+                   (SELECT created_at,id FROM messages WHERE id=?)
+               ORDER BY created_at DESC,id DESC LIMIT 48""",
+            (conversation_id, before),
+        ).fetchall()
+    terms = short_terms(query)
+    ranked = []
+    seen = {query.strip()}
+    for row in rows:
+        for sentence in re.split(r"(?<=[。！？!?])|\n", row["text"]):
+            text = sentence.strip()
+            if len(text) < 6 or text in seen:
+                continue
+            seen.add(text)
+            lower = text.lower()
+            score = sum(term in lower for term in terms)
+            if score or re.search("决定|约定|下一步|待办|以后|记住|改成|确定用", text):
+                ranked.append((score, row["id"], text[:180]))
+    # Prefer newer evidence on ties. Keep the source text separate from reviewed facts.
+    result = "\n\n[本窗口早期用户原话节选，仅供参考，以最新消息为准]"
+    sources = []
+    for _, source, text in sorted(ranked, key=lambda item: -item[0]):
+        candidate = result + "\n- " + text
+        if estimate_tokens(candidate) <= min(spare, 384):
+            result = candidate
+            sources.append(source)
+            if len(sources) == 3:
+                break
+    return (result, sources) if sources else ("", [])
