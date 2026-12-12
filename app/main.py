@@ -6,14 +6,15 @@ from dataclasses import replace
 from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .config import ROOT, get_settings
-from .db import initialize
+from .db import database, initialize
 from .memory_routes import router as memory_router
+from .push_routes import deliver, router as push_router
 from .models import (
     BillingUpdate,
     ChatEngineUpdate,
@@ -91,6 +92,7 @@ def require_app_token(authorization: str | None = Header(default=None)) -> None:
 
 api_dependencies = [Depends(require_app_token)]
 app.include_router(memory_router, dependencies=api_dependencies)
+app.include_router(push_router, dependencies=api_dependencies)
 
 
 def _display_model(provider: str, model: str) -> str:
@@ -325,6 +327,15 @@ def create_conversation(payload: ConversationCreate) -> dict[str, object]:
     return create_conversation_record(payload.title, project_id=payload.project_id)
 
 
+@app.get("/api/conversations/{conversation_id}", dependencies=api_dependencies)
+def get_conversation(conversation_id: str):
+    with database() as db:
+        row = db.execute("SELECT id,title,project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "对话不存在")
+    return dict(row)
+
+
 @app.patch("/api/conversations/{conversation_id}", dependencies=api_dependencies)
 def update_conversation(
     conversation_id: str, payload: ConversationUpdate
@@ -382,16 +393,16 @@ async def modify_message(chat_id: str, message_id: str, request: Request, payloa
 
 
 @app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
-async def generate_pending(conversation_id: str):
-    return await _chat_reply(conversation_id, None)
+async def generate_pending(conversation_id: str, tasks: BackgroundTasks):
+    return await _chat_reply(tasks, conversation_id, None)
 
 
 @app.post("/api/chat", dependencies=api_dependencies)
-async def chat(payload: ChatRequest) -> dict[str, object]:
-    return await _chat_reply(payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
+async def chat(payload: ChatRequest, tasks: BackgroundTasks) -> dict[str, object]:
+    return await _chat_reply(tasks, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
 
 
-async def _chat_reply(conversation_id, message, channel="home", attachment_ids=None):
+async def _chat_reply(tasks, conversation_id, message, channel="home", attachment_ids=None):
     try:
         result = await run_turn(conversation_id, message, channel, attachment_ids)
     except ValueError as error:
@@ -400,6 +411,8 @@ async def _chat_reply(conversation_id, message, channel="home", attachment_ids=N
         raise HTTPException(status_code=404, detail="conversation not found") from error
     except Exception as error:
         raise _provider_error(error) from error
+    if channel == "home":
+        tasks.add_task(deliver, conversation_id)
     return {
         "message": result.message,
         "user_message_id": result.user_message_id,
@@ -477,6 +490,11 @@ def put_theme(payload: ThemeDocument) -> dict[str, object]:
 
 STATIC = ROOT / "app" / "static"
 app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> FileResponse:
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/", include_in_schema=False)

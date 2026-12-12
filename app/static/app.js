@@ -1,3 +1,4 @@
+import { initNotifications } from "./notifications.js?v=1";
 import { initProviderPanel } from "./provider_panel.js?v=31";
 import { initThemeAndPersonality } from "./theme_personality.js?v=22";
 import { importChatGPT } from "./zip_import.js?v=28";
@@ -58,7 +59,7 @@ async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { ...requestOptions, headers });
   if (response.status === 401) {
-    const token = prompt("请输入 Casper Memory 应用令牌");
+    const token = prompt("请输入 Casper 小家的应用令牌");
     if (token) {
       state.token = token;
       localStorage.setItem("casper-app-token", token);
@@ -843,7 +844,7 @@ $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showMod
 $("#chatOptions").addEventListener("click", () => $("#chatSheet").showModal());
 for (const sheet of document.querySelectorAll(".action-sheet")) {
   sheet.addEventListener("click", event => {
-    if (event.target === sheet || event.target.closest("button")) sheet.close();
+    if (event.target === sheet || event.target.closest(".dialog-head button, .sheet-items button")) sheet.close();
   });
 }
 $("#chatSearch").addEventListener("input", event => {
@@ -908,6 +909,17 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("dialog[open]")) closeSidebar();
 });
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/assets/sw.js?v=16");
+async function openNotificationChat(id) {
+  const conversation = await api("/api/conversations/" + encodeURIComponent(id));
+  await selectConversation(conversation);
+}
 
-Promise.all([loadTheme(), loadProjects(), refreshHealth(), loadConversations(true)]).catch((error) => toast(error.message));
+initNotifications({ $, api, toast, openNotificationChat });
+const linkedChat = new URLSearchParams(location.search).get("chat");
+Promise.all([loadTheme(), loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
+  .then(async () => {
+    if (linkedChat) {
+      history.replaceState(null, "", location.pathname);
+      await openNotificationChat(linkedChat);
+    }
+  }).catch(error => toast(error.message));

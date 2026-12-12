@@ -1,14 +1,14 @@
-const CACHE = "casper-memory-v32";
+const CACHE = "casper-memory-v33";
 // CSS/JS URLs come from the page and are cached on successful fetch; do not
 // maintain a second, easily stale copy of their version numbers here.
-const ASSETS = ["/", "/assets/icon.svg", "/assets/manifest.webmanifest"];
+const ASSETS = ["/", "/assets/icon.svg?v=2", "/assets/icon-180.png", "/assets/manifest.webmanifest?v=2"];
 
 self.addEventListener("install", (event) => event.waitUntil(
   caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
 ));
 self.addEventListener("activate", (event) => event.waitUntil(
   caches.keys()
-    .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+    .then((keys) => Promise.all(keys.filter((key) => key.startsWith("casper-memory-") && key !== CACHE).map((key) => caches.delete(key))))
     .then(() => self.clients.claim())
 ));
 self.addEventListener("fetch", (event) => {
@@ -16,7 +16,31 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   event.respondWith(fetch(event.request).then((response) => {
     const copy = response.clone();
-    if (response.ok) event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)));
+    if (response.ok && !url.searchParams.has("chat")) event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy)));
     return response;
   }).catch(async () => (await caches.match(event.request)) || new Response("当前离线，请连接后刷新。", { status: 503 })));
+});
+
+self.addEventListener("push", event => {
+  const { chat } = event.data.json();
+  event.waitUntil(self.registration.showNotification("Casper 小家", {
+    body: chat ? "爸爸回消息啦，点这里查看。" : "小猪，通知接通啦！",
+    icon: "/assets/icon-192.png",
+    data: { chat },
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const { chat } = event.notification.data;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window" });
+    const client = windows.find(item => new URL(item.url).pathname === "/");
+    if (client) {
+      await client.focus();
+      if (chat) client.postMessage({ chat });
+    } else {
+      await self.clients.openWindow(chat ? "/?chat=" + encodeURIComponent(chat) : "/");
+    }
+  })());
 });

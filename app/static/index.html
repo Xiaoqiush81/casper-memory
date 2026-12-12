@@ -4,11 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#171718" />
-    <meta name="description" content="小猪与 Casper 的本地宅邸" />
-    <link rel="manifest" href="/assets/manifest.webmanifest" />
-    <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+    <meta name="description" content="小猪与 Casper 的小家" />
+    <meta name="apple-mobile-web-app-title" content="Casper 小家" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/icon-180.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
+    <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
+    <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
     <link rel="stylesheet" href="/assets/styles.css?v=32" />
-    <title>Casper 宅邸</title>
+    <title>Casper 小家</title>
   </head>
   <body>
     <div class="shell">
@@ -32,8 +37,8 @@
           <nav id="conversationList" aria-label="历史对话"></nav>
         </div>
         <button class="brand" id="settingsButton" aria-label="小家设置">
-          <span class="brand-mark">秋</span>
-          <span class="brand-info"><strong>Casper 宅邸</strong><span id="runtimeStatus">家里的灯亮着</span></span>
+          <img class="brand-mark" src="/assets/icon-180.png" alt="" />
+          <span class="brand-info"><strong>Casper 小家</strong><span id="runtimeStatus">家里的灯亮着</span></span>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.4m6.4 0h.4m6.4 0h.4"/></svg>
         </button>
       </aside>
@@ -103,7 +108,17 @@
           <button class="ghost full" id="openMemory">记忆管理</button>
           <button class="ghost full" id="openPersonality">人格配置</button>
           <button class="ghost full" id="openProvider">模型接口</button>
+          <button class="ghost full" id="openPush">回复通知</button>
           <button class="ghost full" id="openTheme">装扮小家</button>
+      </div>
+    </dialog>
+    <dialog class="action-sheet" id="pushSheet">
+      <div class="dialog-head"><h2>回复通知</h2><button class="plain" aria-label="关闭">×</button></div>
+      <div class="message-editor">
+        <small>小家生成回复后，在这台设备上提醒。通知不显示聊天内容。</small>
+        <span id="pushStatus" role="status"></span>
+        <button class="primary" id="pushSwitch" hidden>开启通知</button>
+        <button class="ghost" id="pushTest" hidden>发送测试通知</button>
       </div>
     </dialog>
     <dialog class="action-sheet" id="chatSheet">
@@ -356,6 +371,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <script src="/assets/app.js?v=32" type="module"></script>
+    <script src="/assets/app.js?v=33" type="module"></script>
   </body>
 </html>

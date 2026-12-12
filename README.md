@@ -4,6 +4,12 @@
 
 架构与职责边界见 [docs/architecture.md](docs/architecture.md)，数据表职责见 [docs/data-model.md](docs/data-model.md)。
 
+## iPhone 主屏幕与回复通知
+
+用 Safari 打开 [Casper 小家](https://casper-home.kew-casper.workers.dev/)，通过「分享 → 添加到主屏幕」安装。若有「作为网页 App 打开」，保持开启。iOS 16.4 及以上从主屏幕图标启动，进入侧栏底部的「Casper 小家 → 回复通知」，点「开启通知」并允许，再发一条测试通知。
+
+通知按设备订阅。小家的即时回复和手动生成成功后都会通知所有已订阅的设备。通知只提示有回复，点按可打开对应对话。电脑端需要运行并联网，手机不用常开网页。关闭通知可在同一个面板操作。重装服务时保留本地数据库和 `data/webpush.pem`（首次订阅时生成的签名私钥），不要提交到仓库。
+
 ## 当前能力
 
 - 本地 PWA 聊天界面，适配桌面和手机

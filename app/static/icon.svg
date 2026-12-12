@@ -1,13 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#f09975"/>
-      <stop offset="0.58" stop-color="#d47677"/>
-      <stop offset="1" stop-color="#77b8af"/>
+    <linearGradient id="sky" x2="0.24" y2="1">
+      <stop stop-color="#85e8eb"/><stop offset=".55" stop-color="#40bcb7"/><stop offset="1" stop-color="#148992"/>
     </linearGradient>
+    <linearGradient id="glow" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".58"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cream" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#fff0cf"/>
+    </linearGradient>
+    <linearGradient id="blush" x2="0" y2="1">
+      <stop stop-color="#ffd1ba"/><stop offset="1" stop-color="#ff997f"/>
+    </linearGradient>
+    <path id="star" d="M0-28Q3-3 26 0Q3 3 0 28Q-3 3-26 0Q-3-3 0-28" fill="#fff"/>
+    <path id="home" d="M84 213 219 101Q256 71 293 101L428 213Q451 238 419 251L402 253V355Q402 407 349 407H215L151 445Q135 452 139 430L145 402Q110 392 110 355V253L93 251Q61 238 84 213Z"/>
+    <g id="ear">
+      <path d="M156 292Q127 191 183 211Q221 224 229 249Z" fill="#ed7c69"/>
+      <path d="M168 265Q151 213 185 235L201 250Z" fill="#bb574f"/>
+    </g>
   </defs>
-  <rect width="512" height="512" rx="150" fill="#171718"/>
-  <circle cx="256" cy="256" r="166" fill="url(#g)"/>
-  <path d="M322 174c-18-15-41-23-68-23-65 0-111 45-111 106 0 62 45 106 111 106 28 0 53-8 72-25l-30-39c-11 9-23 14-39 14-31 0-53-23-53-56 0-34 22-56 53-56 15 0 28 5 39 14z" fill="#171718"/>
+  <path fill="url(#sky)" d="M0 0h512v512H0z"/>
+  <ellipse cx="246" cy="28" rx="336" ry="228" fill="url(#glow)"/>
+  <path d="M0 403Q267 530 512 340V512H0Z" fill="#a2ffdb" opacity=".2"/>
+  <use href="#home" y="14" fill="#065966" opacity=".28"/>
+  <use href="#home" fill="url(#cream)"/>
+  <use href="#ear"/><use href="#ear" transform="translate(512) scale(-1 1)"/>
+  <path d="M139 338C139 188 373 188 373 338Q373 383 256 383Q139 383 139 338Z" fill="url(#blush)"/>
+  <g fill="#523838"><ellipse cx="194" cy="304" rx="12" ry="16"/><ellipse cx="318" cy="304" rx="12" ry="16"/></g>
+  <g fill="#ff826f"><ellipse cx="174" cy="333" rx="17" ry="9"/><ellipse cx="338" cy="333" rx="17" ry="9"/></g>
+  <rect x="213" y="311" width="86" height="52" rx="26" fill="#fff1da"/>
+  <g fill="#b75250"><ellipse cx="240" cy="337" rx="7" ry="11"/><ellipse cx="272" cy="337" rx="7" ry="11"/></g>
+  <path d="M256 204 224 174C200 148 237 124 256 151 275 124 312 148 288 174Z" fill="#ff8069"/>
+  <use href="#star" x="108" y="109"/><use href="#star" transform="translate(409 116) scale(.7)"/>
 </svg>
-
