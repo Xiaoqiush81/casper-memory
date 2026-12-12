@@ -8,36 +8,12 @@ import threading
 from pathlib import Path
 from typing import Any
 
-# Codex can accept newly released models before model/list starts advertising them.
-# Keep this narrow and remove entries once the live catalog catches up.
-_CATALOG_SUPPLEMENTS = [
-    {
-        "id": "gpt-6.2-sol",
-        "name": "GPT-6.2 Sol",
-        "default_reasoning_effort": "medium",
-        "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
-    },
-    {
-        "id": "gpt-6.2-astra",
-        "name": "GPT-6.2 Astra",
-        "default_reasoning_effort": "medium",
-        "reasoning_efforts": ["low", "medium", "high", "xhigh", "max"],
-    },
-]
+# Still usable through Codex exec although omitted from the default picker.
+_SHOW_HIDDEN = {"gpt-5.6-sol"}
 
 
 def list_codex_models() -> list[dict[str, Any]]:
-    live_models = _list_live_models()
-    discovered = live_models or _list_cached_models()
-    return _merge_models(_CATALOG_SUPPLEMENTS, discovered)
-
-
-def _merge_models(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: dict[str, dict[str, Any]] = {}
-    for group in groups:
-        for model in group:
-            merged.setdefault(model["id"], model)
-    return list(merged.values())
+    return _list_live_models() or _list_cached_models()
 
 
 def _list_live_models(timeout: float = 6.0) -> list[dict[str, Any]]:
@@ -80,7 +56,7 @@ def _list_live_models(timeout: float = 6.0) -> list[dict[str, Any]]:
             {
                 "id": 2,
                 "method": "model/list",
-                "params": {"includeHidden": False, "limit": 100},
+                "params": {"includeHidden": True, "limit": 100},
             },
         )
         for request in requests:
@@ -103,9 +79,9 @@ def _list_live_models(timeout: float = 6.0) -> list[dict[str, Any]]:
 def _visible_live_model(item: object) -> bool:
     return (
         isinstance(item, dict)
-        and not item.get("hidden", False)
         and isinstance(item.get("id"), str)
         and bool(item["id"])
+        and (not item.get("hidden") or item["id"] in _SHOW_HIDDEN)
     )
 
 
@@ -135,10 +111,12 @@ def _list_cached_models() -> list[dict[str, Any]]:
 
     models = []
     for item in payload.get("models", []):
-        if not isinstance(item, dict) or item.get("visibility") != "list":
+        if not isinstance(item, dict):
             continue
         slug = item.get("slug")
         if not isinstance(slug, str) or not slug:
+            continue
+        if item.get("visibility") != "list" and slug not in _SHOW_HIDDEN:
             continue
         efforts = [
             level["effort"]

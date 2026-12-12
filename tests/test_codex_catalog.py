@@ -18,6 +18,7 @@ def test_codex_catalog_uses_visible_cached_models(tmp_path, monkeypatch) -> None
                         {"effort": "medium"},
                     ],
                 },
+                {"slug": "gpt-5.6-sol", "visibility": "hide"},
                 {"slug": "hidden-model", "visibility": "hide"},
             ]
         }),
@@ -25,7 +26,9 @@ def test_codex_catalog_uses_visible_cached_models(tmp_path, monkeypatch) -> None
     )
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
 
-    assert codex_catalog.list_codex_models()[-1] == {
+    models = codex_catalog.list_codex_models()
+    assert [m["id"] for m in models] == ["visible-model", "gpt-5.6-sol"]
+    assert models[0] == {
         "id": "visible-model",
         "name": "Visible Model",
         "default_reasoning_effort": "medium",
@@ -48,18 +51,9 @@ def test_codex_catalog_prefers_live_account_models(monkeypatch) -> None:
     )
 
     models = codex_catalog.list_codex_models()
-    assert models[0]["id"] == "gpt-6.2-sol"
-    assert models[-1] == live[0]
+    assert models == live
 
 
-def test_codex_catalog_deduplicates_supplemented_live_models(monkeypatch) -> None:
-    monkeypatch.setattr(
-        codex_catalog,
-        "_list_live_models",
-        lambda: [{**codex_catalog._CATALOG_SUPPLEMENTS[0], "name": "duplicate"}],
-    )
-
-    models = codex_catalog.list_codex_models()
-
-    assert [model["id"] for model in models].count("gpt-6.2-sol") == 1
-    assert models[0]["name"] == "GPT-6.2 Sol"
+def test_only_requested_hidden_model_is_visible():
+    assert codex_catalog._visible_live_model({"id": "gpt-5.6-sol", "hidden": True})
+    assert not codex_catalog._visible_live_model({"id": "internal", "hidden": True})
