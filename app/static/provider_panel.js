@@ -1,3 +1,4 @@
+import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast } from "./ui.js";
 import { initBilling } from "./billing.js";
 
@@ -199,12 +200,13 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     codexModel.append(defaultModel, ...codexSettings.models.map((model) => {
       const option = document.createElement("option");
       option.value = model.id;
-      option.textContent = model.name === model.id ? model.name : `${model.name} · ${model.id}`;
+      option.textContent = model.name.toLowerCase() === model.id.toLowerCase() ? model.name : `${model.name} · ${model.id}`;
       return option;
     }));
     codexModel.value = codexSettings.model;
     const codexEffort = document.createElement("select");
     codexEffort.ariaLabel = "Codex 推理强度";
+    const effortNames = { none: "无", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大", ultra: "超强（Ultra）" };
     const renderCodexEfforts = () => {
       const selectedModel = codexSettings.models.find((model) => model.id === codexModel.value);
       const efforts = selectedModel?.reasoning_efforts || ["low", "medium", "high", "xhigh", "max"];
@@ -214,7 +216,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       codexEffort.replaceChildren(defaultEffort, ...efforts.map((effort) => {
         const option = document.createElement("option");
         option.value = effort;
-        option.textContent = `推理 ${effort}`;
+        option.textContent = effortNames[effort] || effort;
         return option;
       }));
       codexEffort.value = efforts.includes(codexSettings.reasoning_effort)
@@ -234,7 +236,13 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       toast("Codex 模型设置已保存");
       await Promise.all([loadProviderProfiles(), refreshHealth()]);
     });
-    codexConfig.append(codexModel, codexEffort, saveCodexConfig);
+    for (const field of [codexModel, codexEffort]) {
+      const label = document.createElement("label");
+      label.append(field.ariaLabel, field);
+      codexConfig.append(label);
+    }
+    codexConfig.append(saveCodexConfig);
+    enhanceChoices(codexConfig);
     const codexActions = document.createElement("div");
     codexActions.className = "provider-card-actions";
     const codexTest = document.createElement("button");

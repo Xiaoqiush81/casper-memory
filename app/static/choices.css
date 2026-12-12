@@ -1,0 +1,114 @@
+/* Shared field and option sheet. Theme variables remain the only palette. */
+.choice-field {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  cursor: pointer;
+  border-radius: clamp(10px, var(--radius), 16px);
+}
+.sheet-items .choice-field { width: 56%; }
+.billing-card label .choice-field { display: grid; margin-bottom: 0; }
+.choice-field > select {
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  pointer-events: none;
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+  font-size: 1rem;
+  color: var(--text);
+  padding: 10px 40px 10px 14px;
+  text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--panel) 64%, var(--panel-soft));
+  border: 1px solid color-mix(in srgb, var(--line) 75%, var(--muted));
+  border-radius: inherit;
+}
+.choice-field::after {
+  content: "";
+  position: absolute;
+  right: 17px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translateY(-72%) rotate(45deg);
+  border: solid var(--muted);
+  border-width: 0 1.8px 1.8px 0;
+}
+.choice-field:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
+#choiceDialog {
+  width: min(420px, calc(100% - 32px));
+  max-height: min(70dvh, 580px);
+  padding: 16px 12px 12px;
+  border-radius: clamp(16px, calc(var(--radius) + 6px), 28px);
+  overflow: hidden;
+}
+#choiceDialog[open] { display: flex; flex-direction: column; gap: 10px; }
+#choiceDialog:has(#choiceSearch:not([hidden])) { height: min(70dvh, 580px); }
+#choiceDialog::backdrop { background: rgb(12 10 16 / 35%); backdrop-filter: blur(3px); }
+#choiceDialog header { display: flex; align-items: center; justify-content: space-between; padding-inline: 8px 2px; }
+#choiceTitle { margin: 0; font-size: 1.1rem; font-weight: 650; }
+#choiceClose { background: var(--panel-soft); border-radius: 50%; width: 40px; height: 40px; }
+#choiceSearch {
+  flex: none;
+  background: var(--panel-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 16px;
+  padding: 11px 14px;
+  margin-inline: 4px;
+}
+#choiceList { overflow: auto; overscroll-behavior: contain; }
+#choiceList button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  text-align: left;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  background: transparent;
+  border: none;
+  border-radius: clamp(9px, var(--radius), 15px);
+  cursor: pointer;
+}
+#choiceList button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--teal) 17%, var(--panel));
+  font-weight: 600;
+}
+#choiceList button[aria-pressed="true"]::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 12px;
+  transform: translateY(-2px) rotate(45deg);
+  border: solid var(--teal);
+  border-width: 0 2px 2px 0;
+}
+#choiceList button:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
+#choiceEmpty { text-align: center; color: var(--muted); }
+@media (hover: hover) {
+  .choice-field:hover select { border-color: var(--teal); }
+  #choiceList button[aria-pressed="false"]:hover { background: var(--panel-soft); }
+}
+@media (max-width: 640px) {
+  #choiceDialog {
+    width: 100%;
+    margin: auto 0 0;
+    max-height: 74dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  #choiceDialog::before {
+    content: "";
+    align-self: center;
+    width: 36px;
+    border-top: 4px solid var(--line);
+    border-radius: 4px;
+  }
+   .choice-field > select { font-size: 16px; }
+}

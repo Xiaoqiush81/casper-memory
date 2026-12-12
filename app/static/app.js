@@ -1,8 +1,9 @@
+import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
 import { initChat } from "./chat.js?v=37";
 import { initMemoryPanel } from "./memory_panel.js";
 import { initNotifications } from "./notifications.js?v=1";
-import { initProviderPanel } from "./provider_panel.js?v=34";
+import { initProviderPanel } from "./provider_panel.js?v=38";
 import { initTheme } from "./theme.js";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
@@ -357,6 +358,7 @@ async function openNotificationChat(id) {
   await selectConversation(conversation);
 }
 
+enhanceChoices(document);
 initNotifications({ $, api, toast, openNotificationChat });
 const linkedChat = new URLSearchParams(location.search).get("chat");
 loadBilling().catch(error => toast(error.message));
