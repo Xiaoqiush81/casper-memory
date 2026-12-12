@@ -23,6 +23,19 @@
 - Codex 本地插件可按需读取主体状态、正式记忆和会话证据，并只能提交待审核候选记忆
 - 可选的监工模型 → Codex 工人 → 监工验收闭环；默认关闭且单轮最多派工一次
 
+## 可选的本机语义召回
+
+在项目虚拟环境运行 `python -m pip install -e ".[semantic]"`。从
+[Xenova/bge-small-zh-v1.5](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/main)
+下载 `tokenizer.json` 和 `onnx/model_quantized.onnx`，放入数据目录的
+`models/bge-small-zh-v1.5/`，后者重命名为 `model.onnx`。没有模型时仍可使用关键词检索。
+在 .env 中设置 `CASPER_SEMANTIC=0` 并重启相关进程可以关闭。模型不随 Git 分发。
+
+关键词无结果时才加载模型。每个进程独立运行单线程 CPU 推理，按重要度和更新时间取前 128 条已启用记忆，
+用标题与标题加正文的余弦相似度均值排序。首名至少 0.50 且领先至少 0.025 才补一条。
+每段输入最多 256 个分词，长文后部仍由全文检索覆盖。分数不是概率。
+向量只在进程内按标题和正文缓存，重启后重算。原始聊天、附件和待审记忆不进入向量检索。
+
 ## Codex 接入
 
 “模型接口”中的“本机 Codex”可直接作为 Runtime 的聊天引擎，不需要 API Key。它与 Codex 工人共用同一个底层 CLI 调用器，但聊天和施工权限保持独立；可用 `CASPER_CODEX_CHAT_MODEL` 指定聊天模型，留空则使用 Codex 当前默认模型。

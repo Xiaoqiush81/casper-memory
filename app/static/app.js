@@ -295,7 +295,8 @@ function addMessage(role, content, memories = [], model = "", target = elements.
   if (memories.length) {
     const used = document.createElement("div");
     used.className = "used-memory";
-    used.textContent = `本轮参考：${memories.map((item) => item.title).join("、")}`;
+    const source = stats?.semantic_recall ? "本轮参考（含语义召回）" : "本轮参考";
+    used.textContent = `${source}：${memories.map((item) => item.title).join("、")}`;
     article.append(used);
   }
   const usageText = formatUsage(usage);

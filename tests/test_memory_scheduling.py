@@ -18,6 +18,25 @@ def _setup_db(tmp_path, monkeypatch):
     return path
 
 
+def test_semantic_fallback_respects_review_and_core_exclusions(tmp_path, monkeypatch):
+    _setup_db(tmp_path, monkeypatch)
+    record = dict(title="草木", content="喜欢松树", kind="fact", importance=3, confidence=1)
+    memory_service.create_memory(dict(record, status="candidate"))
+    active = memory_service.create_memory(dict(record, status="active"))
+    calls = []
+
+    def match(query, rows):
+        calls.append(query)
+        assert [row["id"] for row in rows] == [active["id"]]
+        return dict(rows[0], semantic_score=0.6)
+
+    monkeypatch.setattr(memory_service, "semantic_match", match)
+    recall = memory_service.retrieve_active_memories
+    assert recall("松树") and not calls
+    assert recall("常青植物")[0]["semantic_score"] == 0.6
+    assert not recall("常青植物", exclude_ids={active["id"]})
+
+
 def test_short_term_noise_and_history_prefix(tmp_path, monkeypatch):
     _setup_db(tmp_path, monkeypatch)
     memory_service.create_memory(dict(title="龙胆", content="具有记忆功能", kind="project",

@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 from ..db import database
+from .semantic import semantic_match
 
 
 def list_memories(status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -188,6 +189,10 @@ def retrieve_active_memories(
                 for _, _, _, item in scored[: limit - len(selected)]:
                     seen.add(item["id"])
                     selected.append(item)
+                if not selected and limit > 0:
+                    match = semantic_match(query, candidates)
+                    if match and match["id"] not in excluded:
+                        selected.append(match)
 
         if selected:
             connection.executemany(

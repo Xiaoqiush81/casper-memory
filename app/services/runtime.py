@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -164,7 +165,7 @@ async def run_turn(
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     recalled_memories = bounded_memories(
-        retrieve_active_memories(content, limit=5, exclude_ids=core_ids)
+        await asyncio.to_thread(retrieve_active_memories, content, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
     cross_excerpts = bounded_excerpts([
@@ -172,6 +173,7 @@ async def run_turn(
         if item["content"].strip() not in known
     ])
     context_stats = dict(
+        semantic_recall=any("semantic_score" in item for item in recalled_memories),
         attachment_chars_available=0,
         attachment_chars_sent=0,
         images_sent=len(images),
