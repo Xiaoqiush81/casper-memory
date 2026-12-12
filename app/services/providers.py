@@ -11,7 +11,7 @@ import httpx
 
 from ..config import ROOT, Settings
 from .codex_runner import CodexRunner
-from .billing import record_usage
+from .billing import check_budget, record_usage
 from .attachments import image_data_url
 
 
@@ -249,11 +249,13 @@ async def generate_reply(
     history: list[dict[str, str]],
     system_context: str,
 ) -> ProviderReply:
+    check_budget(settings)
     return await get_provider(settings).generate(history, system_context)
 
 
 async def test_provider(settings: Settings) -> ProviderReply:
-    reply = await get_provider(settings).generate(
+    reply = await generate_reply(
+        settings,
         [{"role": "user", "content": "Reply with exactly: OK"}],
         "This is a connection test. Follow the user's instruction exactly.",
     )

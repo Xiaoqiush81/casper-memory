@@ -2,21 +2,37 @@
 import os
 
 
-def bounded_history(history: list[dict]) -> tuple[list[dict], dict]:
+def estimate_tokens(text: str) -> int:
+    """Offline approximation for mixed Chinese and ASCII, excluding image tokens."""
+    ascii_chars = len(text.encode("ascii", "ignore"))
+    return (ascii_chars + 3) // 4 + len(text) - ascii_chars
+
+
+def bounded_history(history: list[dict], system: str = "", supplements: str = "") -> tuple[list[dict], dict]:
     budget = int(os.getenv('CASPER_HISTORY_CHARS', '24000'))
+    token_budget = int(os.getenv("CASPER_TEXT_TOKENS", "8192"))
+    fixed = estimate_tokens(system) + estimate_tokens(supplements)
+    tokens = fixed
     total = sum(len(item['content']) for item in history)
     selected = []
     used = 0
     for item in reversed(history):
         size = len(item['content'])
         # Never silently cut the user's current question.
-        if selected and used + size > budget:
+        cost = estimate_tokens(item["content"]) + 4
+        if selected and (used + size > budget or tokens + cost > token_budget):
             break
         selected.append(dict(item))
+        tokens += cost
         used += size
     selected.reverse()
-    return selected, {'history_chars_available': total, 'history_chars_sent': used,
-                      'history_messages_omitted': len(history) - len(selected)}
+    return selected, {
+        "history_chars_available": total, "history_chars_sent": used,
+        "history_messages_omitted": len(history) - len(selected),
+        "text_token_budget": token_budget, "estimated_text_tokens": tokens,
+        "system_tokens": estimate_tokens(system), "reference_tokens": estimate_tokens(supplements),
+        "history_tokens": tokens - fixed,
+    }
 
 
 def _bounded_items(

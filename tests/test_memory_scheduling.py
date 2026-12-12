@@ -61,7 +61,10 @@ def test_four_layer_scheduling_and_two_char_chinese_recall(tmp_path, monkeypatch
     assert "日常叫用户小猪或猪咪" in sys1
     assert "冰美式咖啡" not in sys1
     assert "冰美式咖啡" not in hist1[-1]["content"]
-    assert result1.usage == {"input_tokens": 500, "output_tokens": 40, "cached_input_tokens": 350}
+    assert result1.usage == {
+        "input_tokens": 500, "output_tokens": 40, "cached_input_tokens": 350,
+        "requests": 1, "currency": "USD", "estimated_cost": None,
+    }
 
     # Turn 2: 2-char Chinese query ("咖啡") + cross-window task query ("Cloudflare")
     result2 = asyncio.run(runtime.run_turn(new_conv["id"], "我下午想喝咖啡，顺便继续看 Cloudflare Worker 的设置"))

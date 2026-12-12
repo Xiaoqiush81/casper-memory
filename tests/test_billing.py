@@ -25,6 +25,51 @@ def test_billing_records_estimated_cost_and_budget(tmp_path, monkeypatch):
     assert summary["input_tokens"] == 1_000_000
 
 
+def test_budget_period_and_stop(tmp_path, monkeypatch):
+    from app.db import database
+    path = tmp_path / "ledger.db"
+    initialize(path)
+    monkeypatch.setattr(billing, "database", lambda: database(path))
+    settings = replace(SETTINGS, provider="openai-compatible")
+    billing.record_usage(None, settings.provider, "gpt-5.6-sol", 1_000_000, 0, settings=settings)
+    billing.set_budget(4, stop_at_budget=True)
+    with pytest.raises(ValueError, match="预算"):
+        billing.check_budget(settings)
+    billing.check_budget(replace(settings, provider="codex-cli"))
+    with database(path) as db:
+        db.execute("UPDATE api_usage SET created_at=1")
+    assert billing.set_budget(4, monthly=True, stop_at_budget=True)["requests"] == 0
+    billing.check_budget(settings)
+    assert billing.set_budget(4)["requests"] == 1
+
+
+def test_multi_call_turn_cost_matches_ledger(tmp_path, monkeypatch):
+    import asyncio
+    from app.services import runtime, providers
+    from app.services.orchestration import SupervisedReply
+    from app.services.conversation_history import create_conversation
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    initialize(tmp_path / "casper.db")
+    settings = replace(SETTINGS, provider="openai-compatible")
+    monkeypatch.setattr(runtime, "active_chat_settings", lambda: settings)
+
+    async def generate(*args, on_reply, **kwargs):
+        reply = providers.ProviderReply("ok", settings.provider, "gpt-5.6-sol", 100, 20, 50)
+        on_reply(reply)
+        on_reply(reply)
+        return SupervisedReply(reply)
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    turn = asyncio.run(runtime.run_turn(create_conversation("test")["id"], "test"))
+    assert turn.usage["requests"] == 2
+    assert turn.usage["estimated_cost"] == pytest.approx(0.00124)
+    for group in ("conversation", "day", "model"):
+        row, = billing.billing_summary(group)["groups"]
+        assert row["estimated_cost_usd"] == turn.usage["estimated_cost"]
+        assert row["cached_input_tokens"] == 100
+
+
 def test_unknown_model_is_visible_as_unpriced(tmp_path, monkeypatch):
     path = tmp_path / "casper.db"
     initialize(path)

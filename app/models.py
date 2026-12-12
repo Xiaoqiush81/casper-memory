@@ -56,6 +56,8 @@ class MemoryUpdate(BaseModel):
 
 
 class BillingUpdate(BaseModel):
+    monthly: bool = False
+    stop_at_budget: bool = False
     budget_usd: float | None = Field(default=None, gt=0, le=1_000_000)
 
 

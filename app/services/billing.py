@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 import time
 import uuid
 from typing import Any
@@ -45,7 +46,7 @@ def record_usage(
     cached_tokens: int = 0,
     *,
     settings: Settings,
-) -> None:
+) -> float | None:
     if input_tokens <= 0 and output_tokens <= 0:
         return
     with database() as connection:
@@ -77,24 +78,45 @@ def record_usage(
                 time.time(),
             ),
         )
+    return cost
 
 
-def billing_summary() -> dict[str, Any]:
+def _budget_period(connection):
+    prefs = dict(connection.execute("SELECT key, value FROM runtime_preferences WHERE key LIKE 'api_budget_%'"))
+    monthly = prefs.get("api_budget_monthly") == "1"
+    start = datetime.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp() if monthly else 0
+    budget = float(prefs["api_budget_usd"]) if prefs.get("api_budget_usd") else None
+    return budget, monthly, start, prefs.get("api_budget_stop") == "1"
+
+
+def billing_summary(group: str | None = None) -> dict[str, Any]:
     with database() as connection:
-        row = connection.execute(
-            """SELECT COUNT(*) requests, COALESCE(SUM(input_tokens), 0) input_tokens,
+        budget, monthly, start, stop = _budget_period(connection)
+        totals = """COUNT(*) requests, COALESCE(SUM(input_tokens), 0) input_tokens,
                       COALESCE(SUM(output_tokens), 0) output_tokens,
                       COALESCE(SUM(cached_input_tokens), 0) cached_input_tokens,
                       COALESCE(SUM(CASE WHEN currency = 'USD' THEN estimated_cost_usd ELSE 0 END), 0) estimated_cost_usd,
                       COALESCE(SUM(CASE WHEN currency = 'CNY' THEN estimated_cost_usd ELSE 0 END), 0) estimated_cost_cny,
-                      SUM(CASE WHEN estimated_cost_usd IS NULL THEN 1 ELSE 0 END) unpriced_requests
-               FROM api_usage"""
+                      COUNT(*) - COUNT(estimated_cost_usd) unpriced_requests"""
+        row = connection.execute(
+            f"SELECT {totals} FROM api_usage WHERE created_at >= ?", (start,)
         ).fetchone()
-        budget_row = connection.execute(
-            "SELECT value FROM runtime_preferences WHERE key = 'api_budget_usd'"
-        ).fetchone()
-    budget = float(budget_row[0]) if budget_row and budget_row[0] else None
-    result = dict(row)
+        groups = []
+        if group:
+            key = {
+                "model": "model",
+                "day": "date(created_at, 'unixepoch', 'localtime')",
+                "conversation": "conversation_id",
+            }[group]
+            label = key if group != "conversation" else (
+                "COALESCE((SELECT title FROM conversations WHERE id=api_usage.conversation_id), '测试或已删除会话')"
+            )
+            groups = [dict(item) for item in connection.execute(
+                f"""SELECT {label} AS label, {totals} FROM api_usage
+                    WHERE created_at >= ? GROUP BY {key} ORDER BY MAX(created_at) DESC""", (start,)
+            )]
+    result = dict(row, groups=groups)
+    result.update(monthly=monthly, stop_at_budget=stop)
     result["model_prices"] = MODEL_PRICES
     result["budget_usd"] = budget
     result["remaining_usd"] = (
@@ -108,8 +130,26 @@ def billing_summary() -> dict[str, Any]:
     return result
 
 
-def set_budget(value: float | None) -> dict[str, Any]:
+def check_budget(settings: Settings) -> None:
+    if settings.provider not in {"openai-compatible", "openai-responses"} or settings.currency != "USD":
+        return
     with database() as connection:
+        budget, _, start, stop = _budget_period(connection)
+        if not stop or budget is None:
+            return
+        spent = connection.execute(
+            "SELECT TOTAL(estimated_cost_usd) FROM api_usage WHERE currency='USD' AND created_at >= ?", (start,)
+        ).fetchone()[0]
+    if spent >= budget:
+        raise ValueError("本地美元预算已用完，请在模型接口中调整预算。")
+
+
+def set_budget(value: float | None, monthly: bool = False, stop_at_budget: bool = False) -> dict[str, Any]:
+    with database() as connection:
+        connection.executemany(
+            "INSERT INTO runtime_preferences(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [("api_budget_monthly", str(int(monthly))), ("api_budget_stop", str(int(stop_at_budget)))],
+        )
         if value is None:
             connection.execute(
                 "DELETE FROM runtime_preferences WHERE key = 'api_budget_usd'"

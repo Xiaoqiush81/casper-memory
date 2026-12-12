@@ -37,6 +37,15 @@ def test_image_protocols_do_not_encode_images_as_text(monkeypatch):
     assert providers.api_history(history, responses=True)[0]['content'][1]['type'] == 'input_image'
 
 
+def test_text_budget_reserves_references_and_keeps_question(monkeypatch):
+    monkeypatch.setenv("CASPER_TEXT_TOKENS", "20")
+    history = [{"content": "上一轮"}, {"content": "现在呢"}]
+    assert len(bounded_history(history)[0]) == 2
+    selected, stats = bounded_history(history, "系统", "参考" * 10)
+    assert selected == history[-1:]
+    assert stats["estimated_text_tokens"] == 29
+
+
 def test_uploaded_text_is_not_resent_on_next_turn(tmp_path, monkeypatch):
     from app.db import database
     monkeypatch.setenv('CASPER_DATA_DIR', str(tmp_path))

@@ -8,7 +8,7 @@ from typing import Any
 
 from ..db import database
 from .attachments import get_attachment, relevant_text
-from .billing import record_usage
+from .billing import check_budget, record_usage
 from .chat_engine import active_chat_settings
 from .codex_worker import CodexWorker, configured_worker_mode
 from .context_budget import (
@@ -39,7 +39,7 @@ class RuntimeResult:
     worker_used: bool = False
     worker_thread_id: str | None = None
     context_stats: dict | None = None
-    usage: dict[str, int] | None = None
+    usage: dict[str, Any] | None = None
 
 
 def _load_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:
@@ -92,7 +92,7 @@ def _append_assistant_message(
     model: str,
     memory_ids: list[str],
     context_stats: dict | None = None,
-    usage: dict[str, int] | None = None,
+    usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = time.time()
     message = {
@@ -161,6 +161,7 @@ async def run_turn(
     attachment_ids: list[str] | None = None,
 ) -> RuntimeResult:
     settings = active_chat_settings()
+    check_budget(settings)
     attachments = [get_attachment(identifier) for identifier in dict.fromkeys(attachment_ids or [])]
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
     if images and settings.provider not in {'openai-compatible', 'openai-responses'}:
@@ -178,8 +179,7 @@ async def run_turn(
     cross_excerpts = bounded_excerpts(
         retrieve_cross_conversation_excerpts(content, conversation_id, limit=3)
     )
-    history, context_stats = bounded_history(_load_history(conversation_id))
-    context_stats.update(
+    context_stats = dict(
         attachment_chars_available=0,
         attachment_chars_sent=0,
         images_sent=len(images),
@@ -204,8 +204,13 @@ async def run_turn(
     cross_context = cross_conversation_context(cross_excerpts)
     if cross_context:
         supplements.append(cross_context)
-    if supplements:
-        history[-1]['content'] += '\n\n[本轮参考资料]\n' + '\n\n'.join(supplements)
+    system = build_system_context(
+        [], core_memories=core_memories, project_instructions=project_context(conversation_id)
+    )
+    references = "\n\n[本轮参考资料]\n" + "\n\n".join(supplements) if supplements else ""
+    history, stats = bounded_history(_load_history(conversation_id), system, references)
+    context_stats.update(stats)
+    history[-1]["content"] += references
     if images:
         history[-1]['images'] = images
 
@@ -215,29 +220,29 @@ async def run_turn(
         turn_usage["input_tokens"] += reply.input_tokens
         turn_usage["output_tokens"] += reply.output_tokens
         turn_usage["cached_input_tokens"] += reply.cached_input_tokens
-        record_usage(
+        cost = record_usage(
             conversation_id, reply.provider, reply.model, reply.input_tokens,
             reply.output_tokens, reply.cached_input_tokens, settings=settings,
         )
 
+        if reply.input_tokens or reply.output_tokens:
+            turn_usage["requests"] = turn_usage.get("requests", 0) + 1
+            turn_usage["currency"] = settings.currency
+            previous = turn_usage.get("estimated_cost", 0)
+            turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
+
     supervised = await generate_supervised_reply(
         settings,
         history,
-        build_system_context(
-            [],
-            core_memories=core_memories,
-            project_instructions=project_context(conversation_id),
-        ),
+        system,
         worker_mode=configured_worker_mode(channel),
         worker=CodexWorker(),
         on_reply=_track_reply,
     )
     reply = supervised.reply
     used_memories = [*core_memories, *recalled_memories]
-    if not (turn_usage["input_tokens"] or turn_usage["output_tokens"]):
-        turn_usage["input_tokens"] = reply.input_tokens
-        turn_usage["output_tokens"] = reply.output_tokens
-        turn_usage["cached_input_tokens"] = reply.cached_input_tokens
+    if not turn_usage.get("requests"):
+        _track_reply(reply)
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
     message = _append_assistant_message(
         conversation_id,

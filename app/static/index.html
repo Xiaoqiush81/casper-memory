@@ -7,7 +7,7 @@
     <meta name="description" content="小猪与 Casper 的本地宅邸" />
     <link rel="manifest" href="/assets/manifest.webmanifest" />
     <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=25" />
+    <link rel="stylesheet" href="/assets/styles.css?v=26" />
     <title>Casper 宅邸</title>
   </head>
   <body>
@@ -237,9 +237,14 @@
       </div>
       <div class="provider-panel">
         <section class="billing-card">
-          <div><strong>API 计费守门员</strong><span id="billingSummary">正在读取本地账本…</span></div>
-          <form id="billingForm"><label><span>赠金 / 预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20" /></label><button class="ghost" type="submit">保存额度</button></form>
-          <p>按 API 返回的 token 和官方标准价格本地估算；这里只统计经过本宅邸的调用。</p>
+          <div><strong>API 用量与预算</strong><span id="billingSummary">正在读取本地账本…</span></div>
+          <select id="billingGroup" aria-label="用量明细"><option value="">收起明细</option><option value="model">按模型</option><option value="conversation">按会话</option><option value="day">按日期</option></select>
+          <div id="billingRows" hidden></div>
+          <form id="billingForm">
+            <label><span>统计周期</span><select id="billingPeriod"><option value="all">全部累计</option><option value="month">本自然月</option></select></label>
+            <label><span>到达预算后</span><select id="billingStop"><option value="warn">只提醒</option><option value="stop">暂停美元请求</option></select></label>
+            <label><span>本地预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20" /></label><button class="ghost" type="submit">保存额度</button></form>
+          <p>仅按本站已定价用量估算，非官方余额。自然月按电脑本地时间计算。暂停在下次美元请求前生效，单次或并发请求仍可能超额。</p>
         </section>
         <div class="provider-list" id="providerList"></div>
         <form class="provider-form" id="providerForm">
@@ -315,6 +320,6 @@
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <script src="/assets/app.js?v=23" type="module"></script>
+    <script src="/assets/app.js?v=26" type="module"></script>
   </body>
 </html>

@@ -4,6 +4,7 @@ import json
 import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -129,13 +130,13 @@ def health() -> dict[str, object]:
 
 
 @app.get("/api/billing", dependencies=api_dependencies)
-def get_billing() -> dict[str, object]:
-    return billing_summary()
+def get_billing(group: Literal["day", "model", "conversation"] | None = None) -> dict[str, object]:
+    return billing_summary(group)
 
 
 @app.put("/api/billing", dependencies=api_dependencies)
 def put_billing(payload: BillingUpdate) -> dict[str, object]:
-    return set_budget(payload.budget_usd)
+    return set_budget(**payload.model_dump())
 
 
 @app.get("/api/provider", dependencies=api_dependencies)
