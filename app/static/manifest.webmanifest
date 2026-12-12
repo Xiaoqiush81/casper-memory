@@ -1,0 +1,18 @@
+{
+  "name": "Casper Memory",
+  "short_name": "Casper",
+  "description": "小猪与 Casper 的本地记忆运行时",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101011",
+  "theme_color": "#171718",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

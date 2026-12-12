@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "宅邸夜灯",
+  "tokens": {
+    "background": "#0d0d10",
+    "panel": "#17171b",
+    "panel_soft": "#222127",
+    "text": "#f7f2eb",
+    "muted": "#aaa5a0",
+    "accent": "#ee9877",
+    "accent_strong": "#ffb08d",
+    "secondary": "#78b8ae",
+    "user_bubble": "#e99b79",
+    "radius": 18
+  }
+}

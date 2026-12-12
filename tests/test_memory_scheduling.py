@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+
+from app.db import initialize
+from app.services import memory as memory_service
+from app.services import providers, runtime
+from app.services.conversation_history import create_conversation
+from app.services.orchestration import SupervisedReply
+from app.services.subject import update_subject_state
+
+
+def _setup_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    path = tmp_path / "casper.db"
+    initialize(path)
+    return path
+
+
+def test_four_layer_scheduling_and_two_char_chinese_recall(tmp_path, monkeypatch):
+    _setup_db(tmp_path, monkeypatch)
+    # L2 core memory (importance=5)
+    core = memory_service.create_memory({
+        "kind": "preference",
+        "title": "日常称呼",
+        "content": "日常叫用户小猪或猪咪，喜欢简洁直接的沟通。",
+        "status": "active",
+        "importance": 5,
+        "confidence": 1.0,
+    })
+    # L3 dynamic memory (importance=3, 2-char Chinese keyword "咖啡")
+    dynamic = memory_service.create_memory({
+        "kind": "fact",
+        "title": "饮品偏好",
+        "content": "小猪下午喜欢喝冰美式咖啡，不加糖。",
+        "status": "active",
+        "importance": 3,
+        "confidence": 0.9,
+    })
+
+    # Previous conversation for L4 cross-window recall
+    old_conv = create_conversation("宅邸部署计划")
+    runtime.append_user_message(old_conv["id"], "上次我们决定把 Cloudflare Worker 的超时阈值调到 30 秒。")
+    new_conv = create_conversation("新窗口")
+
+    captured: list[tuple[str, list[dict]]] = []
+
+    async def fake_generate(settings, history, system_context, **kwargs):
+        captured.append((system_context, history))
+        reply = providers.ProviderReply("收到咪", "demo", "demo", 500, 40, 350)
+        if kwargs.get("on_reply"):
+            kwargs["on_reply"](reply)
+        return SupervisedReply(reply)
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", fake_generate)
+
+    # Turn 1: generic greeting in a brand-new window still gets L1 + L2 core memory
+    result1 = asyncio.run(runtime.run_turn(new_conv["id"], "早安"))
+    sys1, hist1 = captured[0]
+    assert "日常叫用户小猪或猪咪" in sys1
+    assert "冰美式咖啡" not in sys1
+    assert "冰美式咖啡" not in hist1[-1]["content"]
+    assert result1.usage == {"input_tokens": 500, "output_tokens": 40, "cached_input_tokens": 350}
+
+    # Turn 2: 2-char Chinese query ("咖啡") + cross-window task query ("Cloudflare")
+    result2 = asyncio.run(runtime.run_turn(new_conv["id"], "我下午想喝咖啡，顺便继续看 Cloudflare Worker 的设置"))
+    sys2, hist2 = captured[1]
+    # Prompt cache stability: system prefix is byte-identical across turns when core memory is unchanged
+    assert sys2 == sys1
+    # L3 recalls 2-char Chinese memory without duplicating L2 core memory
+    assert "冰美式咖啡" in hist2[-1]["content"]
+    assert "日常称呼" not in hist2[-1]["content"]
+    # L4 recalls cross-window task snippet from old_conv
+    assert "宅邸部署计划" in hist2[-1]["content"]
+    assert "超时阈值调到 30 秒" in hist2[-1]["content"]
+    # L2 + L3 tracked cleanly without duplicates
+    ids = [m["id"] for m in result2.memories]
+    assert ids == [core["id"], dynamic["id"]]
+    assert result2.context_stats["cross_window_count"] == 1
+
+
+def test_memory_correction_invalidates_prefix_and_records_revision(tmp_path, monkeypatch):
+    db_path = _setup_db(tmp_path, monkeypatch)
+    core = memory_service.create_memory({
+        "kind": "fact",
+        "title": "作息",
+        "content": "平时晚上 11 点睡觉。",
+        "status": "active",
+        "importance": 5,
+        "confidence": 0.9,
+    })
+    conv = create_conversation("日常")
+    prefixes: list[str] = []
+
+    async def fake_generate(settings, history, system_context, **kwargs):
+        prefixes.append(system_context)
+        return SupervisedReply(providers.ProviderReply("ok", settings.provider, settings.model or "m"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", fake_generate)
+
+    # Turn 1 before correction
+    asyncio.run(runtime.run_turn(conv["id"], "你好"))
+    assert "11 点睡觉" in prefixes[0]
+
+    # Correction updates memory and records reason in memory_revisions
+    memory_service.update_memory(
+        core["id"],
+        {"content": "最近改成晚上 12 点半睡觉。"},
+        reason="用户纠正了最新作息",
+    )
+    update_subject_state("relationship.tone", "温柔、简洁、直接。", "用户偏好更直接的表达")
+
+    # Turn 2 after correction: prefix changes -> old prompt cache invalidates immediately
+    asyncio.run(runtime.run_turn(conv["id"], "再确认一下"))
+    assert prefixes[1] != prefixes[0]
+    assert "12 点半睡觉" in prefixes[1]
+    assert "11 点睡觉" not in prefixes[1]
+
+    # Both memory and subject revisions explain why it changed
+    with sqlite3.connect(db_path) as connection:
+        mem_rev = connection.execute(
+            "SELECT previous_json, reason FROM memory_revisions WHERE memory_id = ?",
+            (core["id"],),
+        ).fetchone()
+        subj_rev = connection.execute(
+            "SELECT reason FROM subject_state_revisions WHERE state_key = 'relationship.tone'"
+        ).fetchone()
+    assert mem_rev is not None and "11 点睡觉" in mem_rev[0] and mem_rev[1] == "用户纠正了最新作息"
+    assert subj_rev == ("用户偏好更直接的表达",)
+
+
+def test_switching_model_keeps_subject_and_core_memory_identical(tmp_path, monkeypatch):
+    _setup_db(tmp_path, monkeypatch)
+    memory_service.create_memory({
+        "kind": "preference",
+        "title": "关系边界",
+        "content": "换模型不换人，关系连续。",
+        "status": "active",
+        "importance": 5,
+        "confidence": 1.0,
+    })
+    conv = create_conversation("换模型测试")
+    prefixes: list[str] = []
+
+    async def fake_generate(settings, history, system_context, **kwargs):
+        prefixes.append(system_context)
+        return SupervisedReply(providers.ProviderReply("ok", settings.provider, settings.model or "m"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", fake_generate)
+    monkeypatch.setenv("CASPER_PROVIDER", "demo")
+    asyncio.run(runtime.run_turn(conv["id"], "hi"))
+    monkeypatch.setenv("CASPER_PROVIDER", "openai-responses")
+    monkeypatch.setenv("CASPER_MODEL", "gpt-5.6-sol")
+    asyncio.run(runtime.run_turn(conv["id"], "hi again"))
+
+    assert prefixes[0] == prefixes[1]
+    assert "换模型不换人" in prefixes[1]

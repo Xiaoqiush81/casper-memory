@@ -1,0 +1,159 @@
+# Casper Memory
+
+小猪与 Casper 共用的本地优先 AI 运行时。聊天记录、长期记忆和来源证据保存在本机 SQLite；模型只是可替换的生成引擎。
+
+架构与职责边界见 [docs/architecture.md](docs/architecture.md)，数据表职责见 [docs/data-model.md](docs/data-model.md)。
+
+## 当前能力
+
+- 本地 PWA 聊天界面，适配桌面和手机
+- SQLite + FTS5 保存会话、消息、候选/正式记忆和修订记录
+- 导入 ChatGPT 数据导出的 `conversations.json` 或完整 ZIP
+- 按关键词检索相关正式记忆，并显示本轮使用的记忆
+- 可在界面编辑、导入和导出独立人格 JSON，保存后自动留下主体状态修订记录
+- `demo` 模型用于无密钥验证
+- OpenAI Responses 与 OpenAI-compatible Chat Completions 两套可替换适配器
+- Runtime 可在本机 Codex 聊天与当前 API 档案之间切换；两边共用会话、人格和记忆
+- 界面可查看非敏感配置状态并做真实连接测试，测试不会写入聊天记录
+- “模型接口”可保存、编辑、切换和删除多个 API 档案（如 OpenAI、DeepSeek 或其他兼容服务）
+- 宅邸主题可实时预览、保存到运行时，并支持 JSON 导入导出；内置夜灯、奶油晨光和深海玻璃预设
+- API 密钥只从环境变量读取，不写入数据库或前端
+- 页面提交的档案密钥会用 Windows 当前账户 DPAPI 加密后写入忽略的 `.env`；后端永不把明文返回页面
+- Codex 本地插件可按需读取主体状态、正式记忆和会话证据，并只能提交待审核候选记忆
+- 可选的监工模型 → Codex 工人 → 监工验收闭环；默认关闭且单轮最多派工一次
+
+## Codex 接入
+
+“模型接口”中的“本机 Codex”可直接作为 Runtime 的聊天引擎，不需要 API Key。它与 Codex 工人共用同一个底层 CLI 调用器，但聊天和施工权限保持独立；可用 `CASPER_CODEX_CHAT_MODEL` 指定聊天模型，留空则使用 Codex 当前默认模型。
+
+Codex 通过本地 stdio MCP 子进程接入，不依赖网页服务或 ngrok 常驻。插件启动时使用本项目虚拟环境运行 `python -m app.mcp_server`，访问的仍是 `data/casper.db`。
+
+当前工具包括：
+
+- `get_home_context`：按任务读取主体状态与少量相关正式记忆
+- `search_reviewed_memories`：定向搜索已审核记忆
+- `list_recent_conversations` / `read_conversation`：按需查看原始会话证据
+- `propose_shared_runtime_memory`：仅在用户明确要求同步到 Runtime/宅邸时提交共享候选记忆，不能直接激活、覆盖或删除正式记忆
+
+插件源码位于 `D:\秋秋的codex\plugins\casper-home-memory`，由 D 盘本地 marketplace 安装。插件变更后需重新安装，并新建 Codex 任务以加载新的工具定义。
+
+普通的“记住这个”由 Codex 自己的本地记忆处理；Runtime 不自动镜像本地记忆。只有“同步到 Runtime”“放进宅邸共享记忆”这类明确指令才会调用共享候选工具，并继续经过人工审核。
+
+## 监工与 Codex 工人
+
+在 `.env` 中配置：
+
+```dotenv
+CASPER_CODEX_MODE=disabled
+CASPER_CODEX_WORKDIR=D:\path\to\trusted-workspace
+```
+
+`CASPER_CODEX_MODE` 可取 `disabled`、`read-only` 或 `workspace-write`。启用后，普通聊天由监工模型直接回复；只有可信的宅邸入口需要读文件、运行命令或验证技术结果时，才交给一次本地 `codex exec`，随后仍由监工模型审阅并最终回复。PigLink 来源不能派遣 Codex；班牌端只经过人格、记忆与模型回复链路。
+
+第一版不递归派工、不自动返工。Codex 失败会作为明确失败报告交回监工，不会伪装成施工成功。
+
+## 启动
+
+PowerShell：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m app
+```
+
+环境已经安装过以后，也可以直接运行：
+
+```powershell
+.\start.ps1
+```
+
+让服务在关闭终端后继续运行：
+
+```powershell
+.\start-background.ps1
+.\status.ps1
+```
+
+没有自有域名时，可使用 ngrok 账号附带的固定开发域名：
+
+```powershell
+.\start-ngrok.ps1
+.\status-ngrok.ps1
+.\stop-ngrok.ps1
+```
+
+首次使用前需要运行一次 `ngrok config add-authtoken <账号令牌>`。访问地址只代理本项目的 `8787` 端口，不会改变系统或模型 API 的代理出口。
+
+本机使用从 ngrok 官方下载页取得的独立客户端，放在 `tools/ngrok/ngrok.exe`；该二进制不进入 Git。
+
+正式远程入口是 <https://casper-home.kew-casper.workers.dev>。Cloudflare Worker 会把请求转发给固定 ngrok 源站并去掉免费版浏览器警告；Worker 源码和 Wrangler 配置保存在 `cloudflare/`。重新部署使用：
+
+```powershell
+npx --yes wrangler@latest deploy --config .\cloudflare\wrangler.jsonc
+```
+
+这条链路仍依赖本机 Runtime 与 ngrok 进程在线；Cloudflare 不会保存聊天或记忆数据。
+
+需要登录 Windows 后自动启动本地运行时与远程入口时：
+
+```powershell
+.\install-autostart.ps1
+```
+
+撤销使用 `.\remove-autostart.ps1`。ngrok 在进程存活时会自行重连；自启项不会改变浏览器、模型 API 或其他程序的代理设置。
+
+打开 <http://127.0.0.1:8787>。端口可通过 `.env` 中的 `CASPER_PORT` 修改。
+
+默认使用 `demo` 供应商。推荐运行配置脚本，密钥输入不会回显：
+
+```powershell
+.\configure-provider.ps1
+```
+
+使用 OpenAI 官方 Responses API 时，在 `.env` 中对应为：
+
+```dotenv
+CASPER_PROVIDER=openai-responses
+CASPER_MODEL=your-model-id
+CASPER_API_BASE=https://api.openai.com/v1
+CASPER_API_KEY=your-key
+```
+
+使用第三方或本地的 OpenAI-compatible Chat Completions 服务时，对应为：
+
+```dotenv
+CASPER_PROVIDER=openai-compatible
+CASPER_MODEL=your-model-id
+CASPER_API_BASE=https://api.openai.com/v1
+CASPER_API_KEY=your-key
+```
+
+修改后需重启后台服务。模型密钥不会通过状态接口或前端返回；“模型接口”页面只显示是否已配置，并用一条不入库的短请求验证连接。
+
+## 后台自动恢复
+
+运行 `install-autostart.ps1` 会安装隐藏的 Windows 任务 `CasperMemory-Recover`，替代旧的注册表登录启动项：进入 Windows 桌面时及之后每分钟执行一次短检查，先检查本地服务，再检查 ngrok；已有进程不会重复启动。任务以当前 Windows 用户运行，不保存账号密码，也不增加常驻轮询程序。
+
+意外退出后通常在下一次检查恢复；不保证修复进程卡死、账号授权失效或持续网络故障。睡眠、关机、注销期间不提供远程服务。
+
+需要长期停止时，先运行 `remove-autostart.ps1`，再运行两个 stop 脚本；否则恢复任务会把手工停止的进程重新启动。ngrok 日志位于 `data/runtime/ngrok.*.log`，上一轮保存在同名 `.previous` 文件。
+
+## 数据位置
+
+- `data/casper.db`：主数据库
+- `config/personality.json`：当前人格源文件；可用 `CASPER_PERSONALITY_PATH` 改成其他绝对或相对路径
+- `config/personality.default.json`：新建人格文件时使用的默认模板
+- `config/theme.json`：电脑和手机共用的当前宅邸主题
+- `config/theme.default.json`：初始主题模板
+- `data/imports/`：导入文件的本地副本（首版尚未自动保存）
+- `backups/`：未来的加密备份目录
+
+`data/`、`backups/` 和 `.env` 默认不进入 Git。
+
+修改 `.env` 中的人格路径后需要重启服务。界面里的“人格配置”支持 JSON 导入、导出和保存；保存会原子替换源文件，再同步到数据库。文件里删掉一项不会自动删除数据库中的既有主体状态，避免一次误删造成身份丢失。
+
+## 安全边界
+
+服务默认只监听 `127.0.0.1`。通过 ngrok 远程访问时仍由 `CASPER_APP_TOKEN` 做应用层鉴权；不要直接把端口暴露到公网。

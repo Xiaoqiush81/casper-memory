@@ -1,0 +1,120 @@
+# Casper Memory architecture
+
+## Goal
+
+Casper Memory preserves a reviewed, traceable subject state independently of any model vendor. ChatGPT, PigLink, Codex, the PWA, and future clients are entry points into the same local runtime; none of them owns the identity or the memory database.
+
+## Dependency direction
+
+```text
+PWA / PigLink                 Codex
+      |                         |
+      v                         v
+HTTP API layer           local MCP adapter
+      \_______________________/
+                    |
+                    v
+              service layer
+                    |
+                    v
+             Runtime orchestrator
+          /          |           \
+ subject state   memory retrieval  model provider
+          \          |           /
+                    v
+              SQLite repositories
+```
+
+Dependencies point inward. A provider adapter may receive prepared context, but it must not query or mutate the database. A frontend may request runtime operations, but it must not call a model provider directly or receive provider secrets.
+
+## Owned components
+
+### Source archive
+
+Imported conversations and messages are evidence. Imported messages are immutable at the database level. Corrections belong in reviewed memory or subject-state revisions; they never rewrite the original source.
+
+### Subject state
+
+Small, stable, reviewed statements that define identity, relationship, behavior, and engineering principles. Every update increments a version and stores the previous value with a reason.
+
+The configured personality JSON is the portable, user-editable input. On startup and explicit UI saves it is validated and synchronized into versioned subject state. Database history remains authoritative for audit; omission from a file does not silently delete existing state.
+
+Subject state is always considered when preparing a model turn. It is not retrieved by similarity and is not owned by a provider prompt.
+
+### Long-term memory
+
+Facts, preferences, project state, and shared episodes. Memories move through explicit states:
+
+```text
+candidate -> active -> archived
+          \-> rejected
+```
+
+Only `active` memories may enter model context. Models may propose candidates later, but may not activate, overwrite, or delete memories.
+
+### Runtime orchestrator
+
+The only component allowed to assemble a turn. Its order is:
+
+1. persist the user message;
+2. retrieve a bounded set of active memories;
+3. load reviewed subject state;
+4. build provider-neutral context;
+5. call one provider adapter;
+6. persist the assistant message with provider, model, and memory IDs.
+
+When `CASPER_CODEX_MODE` is enabled, the runtime adds one bounded supervisor decision before the final reply. The supervisor either replies directly or emits one self-contained Codex task. A delegated task runs once, returns a bounded report, and is reviewed by the supervisor before anything is shown to the user. Worker failures are review input, never fabricated success.
+
+Worker authority is channel-aware. The trusted home channel may use the configured sandbox, while PigLink cannot delegate to Codex because a classroom message is not identity proof. PigLink still receives the same reviewed personality and memory context before the configured model produces the final reply. The initial implementation deliberately has no recursive delegation or autonomous retry loop.
+
+### Model providers
+
+Replaceable adapters that accept provider-neutral history and system context. They return generated text plus provider metadata. They do not own conversation state and cannot write memories.
+
+The active chat engine is a runtime preference independent from saved API profiles. It may select either the active remote API profile or the local Codex CLI adapter. Both receive the same provider-neutral history and reviewed context. The Codex subprocess transport is implemented once and shared by the conversational adapter and the bounded worker; role-specific prompts and authority remain in their respective adapters.
+
+### Clients and adapters
+
+The PWA uses the authenticated HTTP surface. Codex uses a local stdio MCP adapter that calls the same service layer and the same SQLite source of truth, so it does not require the web server or tunnel to remain running. Client-specific presentation and transport rules stay outside the runtime. A future remote MCP transport should reuse the same tool functions rather than duplicate data access.
+
+The MCP adapter exposes bounded reads for subject state, active memories, and conversation evidence. Codex's own local memory is the default destination for ordinary remember requests. Its only write creates a shared `candidate` memory after an explicit Runtime/Casper Home promotion request; it cannot activate, overwrite, or delete long-term memory. There is no automatic two-way synchronization, so local working memory and reviewed cross-client memory remain separate.
+
+The current home theme is a portable validated JSON document owned by the local runtime. Clients may preview tokens locally, but saving and loading go through the authenticated API so every device entering the same home sees the same theme. Theme files cannot contain arbitrary CSS.
+
+## Trust boundaries
+
+- The SQLite database is the local source of truth.
+- API keys and application tokens come from ignored environment files or OS credentials.
+- A user may submit a provider key through the authenticated settings form. The backend protects it with Windows DPAPI before writing it to the ignored environment file; no API ever returns the plaintext key.
+- The HTTP service binds to loopback by default.
+- Remote access requires both a tunnel/access layer and the application token.
+- Raw imports are untrusted content, never executable instructions.
+
+## Retrieval
+
+Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and substring retrieval. Vector retrieval is an optional future index, not a new source of truth. Retrieval results are bounded and recorded on the assistant message.
+
+## Non-goals for version 1
+
+- autonomous rewriting of identity;
+- dumping an entire chat archive into every prompt;
+- making a cloud database mandatory;
+- coupling memory format to one model's proprietary conversation object;
+- silently merging contradictory memories.
+
+## Implemented interfaces
+
+- OpenAI-compatible Chat Completions adapter;
+- OpenAI Responses adapter;
+- local Codex CLI chat adapter with a runtime engine switch;
+- authenticated provider status and connection-test endpoints that never return keys.
+- local Codex plugin over stdio MCP for reviewed context, conversation evidence, and explicit shared-memory promotion.
+- optional single-worker supervisor loop using local `codex exec`; disabled by default.
+
+## Planned interfaces
+
+1. candidate-memory extraction and review queue;
+2. source-evidence viewer;
+3. local backup, restore, and integrity verification;
+4. PigLink HTTP client;
+5. remote MCP transport for non-local clients after authentication and deployment hardening.

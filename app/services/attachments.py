@@ -1,0 +1,85 @@
+"""Local, content-addressed uploads. Extract text once; send only on demand."""
+import base64
+import hashlib
+import re
+import time
+from pathlib import Path
+
+from ..config import get_settings
+from ..db import database
+
+TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+         '.webp': 'image/webp', '.txt': 'text/plain', '.md': 'text/markdown',
+         '.json': 'application/json', '.csv': 'text/csv'}
+MAX_UPLOAD_BYTES = 16 * 1024 * 1024
+
+
+def attachment_path(identifier: str) -> Path:
+    if not re.fullmatch(r'[a-f0-9]{64}', identifier):
+        raise ValueError('无效附件 ID')
+    return get_settings().data_dir / 'attachments' / identifier
+
+
+def save_attachment(stream, filename: str) -> dict:
+    name = Path(filename).name
+    media_type = TYPES.get(Path(name).suffix.lower())
+    if media_type is None:
+        raise ValueError('目前支持 PNG/JPEG/WebP 和 UTF-8 TXT/MD/JSON/CSV 文件')
+    content = stream.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise ValueError('单个附件最多 16 MB')
+    identifier = hashlib.sha256(content).hexdigest()
+    with database() as db:
+        existing = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
+    if existing is not None:
+        return {**dict(existing), 'reused': True}
+    text = None
+    if not media_type.startswith('image/'):
+        try:
+            text = content.decode('utf-8-sig')
+        except UnicodeDecodeError as error:
+            raise ValueError('文本文件请使用 UTF-8 编码') from error
+    path = attachment_path(identifier)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_bytes(content)
+    with database() as db:
+        result = db.execute(
+            'INSERT OR IGNORE INTO attachments VALUES (?, ?, ?, ?, ?, ?)',
+            (identifier, name, media_type, len(content), text, time.time()),
+        )
+        reused = result.rowcount == 0
+    return {**get_attachment(identifier), 'reused': reused}
+
+
+def get_attachment(identifier: str) -> dict:
+    attachment_path(identifier)
+    with database() as db:
+        row = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
+    if row is None:
+        raise ValueError('附件不存在，请重新上传')
+    return dict(row)
+
+
+def relevant_text(identifier: str, query: str, limit: int) -> tuple[str, int]:
+    with database() as db:
+        row = db.execute('SELECT extracted_text FROM attachments WHERE id = ?', (identifier,)).fetchone()
+    text = row['extracted_text'] or ''
+    if len(text) <= limit:
+        return text, len(text)
+    # Small fixed chunks work for prose, long lines, JSON, and CSV alike.
+    chunks = [text[i:i + 1200] for i in range(0, len(text), 1200)]
+    terms = re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]{2,}', query.lower())
+    terms = {part for term in terms for part in
+             ([term] if not re.search(r'[\u3400-\u9fff]', term) else
+              [term[i:i + 2] for i in range(len(term) - 1)])}
+    scores = [sum(term in chunk.lower() for term in terms) for chunk in chunks]
+    ranked = sorted(range(len(chunks)), key=lambda i: -scores[i])
+    chosen = sorted(ranked[:max(1, limit // 1200)])
+    return '\n[…片段分隔…]\n'.join(chunks[i] for i in chosen)[:limit], len(text)
+
+
+def image_data_url(identifier: str) -> str:
+    item = get_attachment(identifier)
+    data = base64.b64encode(attachment_path(identifier).read_bytes()).decode('ascii')
+    return f"data:{item['media_type']};base64,{data}"

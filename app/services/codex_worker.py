@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..config import ROOT
+from .codex_runner import CodexRunner
+
+
+@dataclass(frozen=True)
+class WorkerReport:
+    summary: str
+    thread_id: str | None = None
+
+
+class CodexWorker:
+    """Run one bounded Codex job in the configured local workspace."""
+
+    def __init__(
+        self,
+        *,
+        executable: str = "codex",
+        workdir: str | Path | None = None,
+        timeout: float = 900,
+    ) -> None:
+        configured = workdir or os.getenv("CASPER_CODEX_WORKDIR") or ROOT
+        self.workdir = Path(configured).resolve()
+        self.runner = CodexRunner(
+            executable=executable,
+            workdir=self.workdir,
+            timeout=timeout,
+        )
+
+    def run(self, task: str, sandbox: str) -> WorkerReport:
+        prompt = (
+            "Complete this bounded worker task. Keep changes minimal and architecture-aligned. "
+            "Find root causes before fixing, run proportionate tests, and return a concise "
+            "structured report (under 1500 chars; omit raw logs and full diffs) covering: "
+            "outcome, changed files, test results, and remaining risks. Do not invent successful "
+            "work.\n\nTask:\n"
+            + task.strip()
+        )
+        result = self.runner.run(prompt, sandbox=sandbox)
+        return WorkerReport(summary=result.content, thread_id=result.thread_id)
+
+
+def configured_worker_mode(channel: str) -> str:
+    mode = os.getenv("CASPER_CODEX_MODE", "disabled").strip().lower()
+    if mode not in {"disabled", "read-only", "workspace-write"}:
+        raise ValueError("CASPER_CODEX_MODE 必须是 disabled、read-only 或 workspace-write")
+    if channel == "piglink":
+        return "disabled"
+    return mode

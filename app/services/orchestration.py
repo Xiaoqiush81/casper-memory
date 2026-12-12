@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from ..config import Settings
+from .codex_worker import WorkerReport
+from .providers import ProviderReply, generate_reply
+
+
+class Worker(Protocol):
+    def run(self, task: str, sandbox: str) -> WorkerReport: ...
+
+
+@dataclass(frozen=True)
+class SupervisedReply:
+    reply: ProviderReply
+    worker_used: bool = False
+    worker_thread_id: str | None = None
+
+
+async def generate_supervised_reply(
+    settings: Settings,
+    history: list[dict[str, str]],
+    system_context: str,
+    *,
+    worker_mode: str,
+    worker: Worker,
+    on_reply: Callable[[ProviderReply], None] | None = None,
+) -> SupervisedReply:
+    async def generate(history, context):
+        reply = await generate_reply(settings, history, context)
+        if on_reply is not None:
+            on_reply(reply)
+        return reply
+
+    if worker_mode == "disabled":
+        return SupervisedReply(await generate(history, system_context))
+
+    supervisor_context = system_context + "\n\n" + _SUPERVISOR_PROTOCOL
+    decision_reply = await generate(history, supervisor_context)
+    decision = _parse_decision(decision_reply.content)
+    if decision is None or decision.action == "reply":
+        content = (
+            decision.reply if decision and decision.reply else decision_reply.content
+        )
+        return SupervisedReply(
+            ProviderReply(
+                content,
+                decision_reply.provider,
+                decision_reply.model,
+                decision_reply.input_tokens,
+                decision_reply.output_tokens,
+                decision_reply.cached_input_tokens,
+            )
+        )
+
+    try:
+        report = await asyncio.to_thread(worker.run, decision.task, worker_mode)
+        worker_section = f"WORKER REPORT:\n{_bounded_report(report.summary)}"
+        worker_thread_id = report.thread_id
+    except (OSError, RuntimeError, ValueError) as error:
+        worker_section = f"WORKER FAILURE:\n{type(error).__name__}: {error}"
+        worker_thread_id = None
+    final_history = [
+        *history,
+        {
+            "role": "user",
+            "content": (
+                "Codex worker has finished. Review its report, correct uncertainty, and answer "
+                "the original user directly in plain text in your normal voice (do not return "
+                "JSON or expose orchestration markup).\n\n"
+                f"{worker_section}"
+            ),
+        },
+    ]
+    # Keep the exact same system prompt prefix as the decision turn so prompt caching
+    # reuses the entire system context + conversation history.
+    final_reply = await generate(final_history, supervisor_context)
+    return SupervisedReply(final_reply, True, worker_thread_id)
+
+
+@dataclass(frozen=True)
+class _Decision:
+    action: str
+    reply: str = ""
+    task: str = ""
+
+
+def _parse_decision(text: str) -> _Decision | None:
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            candidate = "\n".join(lines[1:-1]).strip()
+    try:
+        payload = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    action = payload.get("action")
+    if action == "reply" and isinstance(payload.get("reply"), str):
+        return _Decision("reply", reply=payload["reply"].strip())
+    if action == "delegate" and isinstance(payload.get("task"), str):
+        task = payload["task"].strip()
+        if task and len(task) <= 20_000:
+            return _Decision("delegate", task=task)
+    return None
+
+
+def _bounded_report(report: str, limit: int | None = None) -> str:
+    cap = int(os.getenv("CASPER_WORKER_REPORT_CHARS", "4000")) if limit is None else limit
+    if len(report) <= cap:
+        return report
+    return report[:cap] + "\n[worker report truncated by runtime]"
+
+
+_SUPERVISOR_PROTOCOL = """You are the supervising conversational model. Decide whether this turn needs a local Codex worker. Use the worker only for bounded work that benefits from inspecting files, running commands, or producing verified technical output. Ordinary conversation, explanation, emotional support, and questions you can answer directly must not be delegated.
+
+Return exactly one JSON object and no markdown:
+{"action":"reply","reply":"your complete user-facing answer"}
+or
+{"action":"delegate","task":"a self-contained worker task with objective, constraints, and verification"}
+
+Delegate at most one task. The worker cannot ask the user questions. Never claim that delegated work succeeded before reviewing its report."""

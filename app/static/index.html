@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#171718" />
+    <meta name="description" content="小猪与 Casper 的本地宅邸" />
+    <link rel="manifest" href="/assets/manifest.webmanifest" />
+    <link rel="icon" href="/assets/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/assets/styles.css?v=25" />
+    <title>Casper 宅邸</title>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <div class="brand-mark">宅</div>
+          <div>
+            <strong>Casper 宅邸</strong>
+            <span id="runtimeStatus">家里的灯亮着</span>
+          </div>
+          <button class="icon-button sidebar-close mobile-only" id="closeSidebar" aria-label="关闭对话列表">×</button>
+        </div>
+        <button class="primary full" id="newChat">新对话</button>
+        <div class="projects-section">
+          <div class="projects-head">
+            <span>项目</span>
+            <button class="project-add" id="newProject" type="button" title="新建项目">＋ 新建</button>
+          </div>
+          <div class="project-list" id="projectList" aria-label="项目分类"></div>
+        </div>
+        <nav class="conversation-list" id="conversationList" aria-label="历史对话"></nav>
+        <div class="sidebar-actions">
+          <label class="file-button" id="importButton">
+            <span>导入 ChatGPT</span>
+            <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip" />
+          </label>
+          <button class="ghost full" id="openMemory">记忆管理</button>
+          <button class="ghost full" id="openPersonality">人格配置</button>
+          <button class="ghost full" id="openProvider">模型接口</button>
+          <button class="ghost full" id="openTheme">装扮小家</button>
+        </div>
+      </aside>
+      <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="关闭对话列表"></button>
+
+      <main class="chat-panel">
+        <header class="topbar">
+          <button class="icon-button menu-button mobile-only" id="menuButton" aria-label="打开对话列表"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+          <div class="chat-heading">
+            <div class="chat-title-row">
+              <h1 id="chatTitle">新对话</h1>
+              <button class="title-action" id="renameConversation" type="button" aria-label="重命名对话" title="重命名对话">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h4.2L19 9.2 14.8 5 4 15.8V20Zm2-3.4 8.8-8.8 1.4 1.4L7.4 18H6v-1.4ZM17 2.8a1.5 1.5 0 0 1 2.1 0l2.1 2.1a1.5 1.5 0 0 1 0 2.1l-1.1 1.1-4.2-4.2L17 2.8Z"/></svg>
+              </button>
+            </div>
+            <div class="chat-meta-row">
+              <p id="modelLabel">正在连接本地运行时</p>
+              <select class="project-select" id="conversationProject" aria-label="归属项目" title="移动到项目">
+                <option value="">未归类</option>
+              </select>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button class="pill billing-pill" id="billingIndicator" type="button">计费 $0.00</button>
+            <button class="pill" id="memoryIndicator" type="button">记忆 0</button>
+          </div>
+        </header>
+
+        <section class="messages" id="messages" aria-live="polite">
+          <div class="empty-state" id="emptyState">
+            <div class="orb">(ﾟωﾟ)</div>
+            <h2>今晚也回到这里惹</h2>
+            <p>聊天、记忆和共同生活都收在自己的小家里。模型只是随时可以更换的打工器官。</p>
+          </div>
+        </section>
+
+        <form class="composer" id="composer">
+          <div class="composer-box">
+            <div class="attachment-bar" id="attachmentBar">
+              <span id="pendingAttachments" aria-live="polite"></span>
+            </div>
+            <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发信息……" required></textarea>
+            <div class="composer-footer">
+              <button type="button" class="ghost composer-attach" id="attachButton">＋ 附件</button>
+              <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.json,.csv" multiple hidden />
+              <small class="composer-hint">最多 4 个、每个 16 MB；图片仅发本轮</small>
+              <button class="send-button" id="sendButton" type="submit" aria-label="发送">发送</button>
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+
+    <dialog id="memoryDialog">
+      <div class="dialog-head">
+        <div>
+          <h2>记忆管理</h2>
+          <p>模型只能读取已审核记忆；候选记忆不会偷偷夺舍。</p>
+        </div>
+        <button class="icon-button" id="closeMemory" aria-label="关闭">×</button>
+      </div>
+      <form id="memoryForm" class="memory-form">
+        <input id="memoryId" type="hidden" />
+        <input id="memoryTitle" placeholder="记忆标题" maxlength="160" required />
+        <textarea id="memoryContent" placeholder="记忆内容" maxlength="20000" required></textarea>
+        <div class="form-row">
+          <select id="memoryKind" aria-label="记忆类型">
+            <option value="fact">事实</option>
+            <option value="relationship">关系</option>
+            <option value="project">项目</option>
+            <option value="preference">偏好</option>
+            <option value="episode">共同经历</option>
+          </select>
+          <select id="memoryStatus" aria-label="记忆状态">
+            <option value="candidate">候选</option>
+            <option value="active">已审核启用</option>
+            <option value="archived">已归档</option>
+            <option value="rejected">已拒绝</option>
+          </select>
+          <select id="memoryImportance" aria-label="重要度">
+            <option value="5">★5 核心常驻（全窗口）</option>
+            <option value="4">★4 高重要度（按需）</option>
+            <option value="3" selected>★3 普通（按需）</option>
+            <option value="2">★2 较低（按需）</option>
+            <option value="1">★1 备忘（按需）</option>
+          </select>
+          <button class="primary" id="saveMemoryButton" type="submit">新建记忆</button>
+        </div>
+        <button class="ghost" id="cancelMemoryEdit" type="button" hidden>取消编辑</button>
+      </form>
+      <div class="memory-toolbar"><label>查看 <select id="memoryFilter"><option value="">全部记忆</option><option value="active">已启用</option><option value="candidate">候选</option><option value="archived">已删除 / 归档</option><option value="rejected">已拒绝</option></select></label></div>
+      <div class="memory-list" id="memoryList"></div>
+    </dialog>
+
+    <dialog id="themeDialog" class="theme-dialog">
+      <div class="dialog-head">
+        <div>
+          <span class="eyebrow">HOME STYLING</span>
+          <h2>装扮小家</h2>
+          <p>主题保存在本地运行时，电脑和手机会看到同一盏灯。</p>
+        </div>
+        <button class="icon-button" id="closeTheme" aria-label="关闭">×</button>
+      </div>
+      <form id="themeForm" class="theme-form">
+        <label class="theme-name"><span>主题名称</span><input id="themeName" maxlength="80" required /></label>
+        <div class="theme-section">
+          <span class="theme-section-title">一键预设</span>
+          <div class="theme-presets" aria-label="主题预设">
+            <button type="button" data-theme-preset="mansion"><i></i><span>宅邸夜灯</span></button>
+            <button type="button" data-theme-preset="cream"><i></i><span>奶油晨光</span></button>
+            <button type="button" data-theme-preset="ocean"><i></i><span>深海玻璃</span></button>
+            <button type="button" data-theme-preset="sakura"><i></i><span>樱雾奶霜</span></button>
+            <button type="button" data-theme-preset="forest"><i></i><span>苔藓书房</span></button>
+            <button type="button" data-theme-preset="minimal"><i></i><span>极简纯白</span></button>
+          </div>
+        </div>
+        <div class="theme-section">
+          <span class="theme-section-title">界面风格与排版</span>
+          <div class="theme-layout-grid">
+            <label>
+              <span>字体风格</span>
+              <select id="themeFontFamily">
+                <option value="sans">现代无衬线</option>
+                <option value="rounded">柔和圆体</option>
+                <option value="serif">温润书卷衬线</option>
+                <option value="mono">极客等宽体</option>
+              </select>
+            </label>
+            <label>
+              <span>气泡样式</span>
+              <select id="themeBubbleStyle">
+                <option value="classic">经典对话气泡</option>
+                <option value="soft">柔和渐变玻璃</option>
+                <option value="outline">极简轻描边</option>
+                <option value="flat">无框文档流</option>
+              </select>
+            </label>
+            <label>
+              <span>界面质感</span>
+              <select id="themeSurfaceStyle">
+                <option value="ambient">柔光氛围</option>
+                <option value="glass">通透磨砂玻璃</option>
+                <option value="solid">干净纯色</option>
+              </select>
+            </label>
+            <label>
+              <span>聊天区宽度</span>
+              <select id="themeChatWidth">
+                <option value="compact">精致窄栏（720px）</option>
+                <option value="standard">标准阅读（860px）</option>
+                <option value="wide">宽屏舒展（1040px）</option>
+              </select>
+            </label>
+            <label>
+              <span>排版疏密</span>
+              <select id="themeDensity">
+                <option value="compact">紧凑信息流</option>
+                <option value="comfortable">舒适默认</option>
+                <option value="spacious">宽松留白</option>
+              </select>
+            </label>
+          </div>
+          <div class="theme-sliders">
+            <label class="radius-control"><span>字号大小</span><input id="themeFontSize" type="range" min="13" max="19" step="1" /><output id="themeFontSizeValue">15px</output></label>
+            <label class="radius-control"><span>圆润程度</span><input id="themeRadius" type="range" min="8" max="32" step="1" /><output id="themeRadiusValue">18px</output></label>
+          </div>
+        </div>
+        <div class="theme-section">
+          <span class="theme-section-title">自定义配色</span>
+          <div class="theme-colors">
+            <label><input id="themeBackground" type="color" /><span>背景</span></label>
+            <label><input id="themePanel" type="color" /><span>房间</span></label>
+            <label><input id="themePanelSoft" type="color" /><span>卡片</span></label>
+            <label><input id="themeText" type="color" /><span>文字</span></label>
+            <label><input id="themeMuted" type="color" /><span>次要文字</span></label>
+            <label><input id="themeAccent" type="color" /><span>主色</span></label>
+            <label><input id="themeAccentStrong" type="color" /><span>高亮</span></label>
+            <label><input id="themeSecondary" type="color" /><span>副色</span></label>
+            <label><input id="themeUserBubble" type="color" /><span>小猪气泡</span></label>
+          </div>
+        </div>
+        <div class="theme-actions">
+          <label class="file-button compact">导入主题<input id="themeImport" type="file" accept=".json,application/json" /></label>
+          <button class="ghost" id="exportTheme" type="button">导出主题</button>
+          <button class="primary" type="submit">保存这套装扮</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="providerDialog">
+      <div class="dialog-head">
+        <div>
+          <h2>模型接口</h2>
+          <p>保存多套模型档案，随时切换当前使用的打工器官。</p>
+        </div>
+        <button class="icon-button" id="closeProvider" aria-label="关闭">×</button>
+      </div>
+      <div class="provider-panel">
+        <section class="billing-card">
+          <div><strong>API 计费守门员</strong><span id="billingSummary">正在读取本地账本…</span></div>
+          <form id="billingForm"><label><span>赠金 / 预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20" /></label><button class="ghost" type="submit">保存额度</button></form>
+          <p>按 API 返回的 token 和官方标准价格本地估算；这里只统计经过本宅邸的调用。</p>
+        </section>
+        <div class="provider-list" id="providerList"></div>
+        <form class="provider-form" id="providerForm">
+          <input id="providerProfileId" type="hidden" />
+          <label><span>档案名称</span><input id="providerProfileName" maxlength="80" placeholder="例如 DeepSeek 主力" required /></label>
+          <label><span>服务预设</span><select id="providerPreset"><option value="custom">其他 / 自定义（地址留空）</option><option value="deepseek">DeepSeek</option><option value="openai-credits">OpenAI API（Pro 赠送 credits）</option><option value="openai">OpenAI API（普通计费）</option></select></label>
+          <label><span>接口类型</span><select id="providerType"><option value="openai-compatible">OpenAI 兼容接口</option><option value="openai-responses">OpenAI Responses</option></select></label>
+          <label><span>模型</span><select id="providerModelSelect"><option value="__manual__">手动填写模型 ID…</option></select><input id="providerModelInput" maxlength="160" placeholder="模型 ID" autocomplete="off" required /></label>
+          <label><span>API 地址</span><input id="providerBaseInput" type="url" maxlength="500" placeholder="https://example.com/v1" required /></label>
+          <label><span>API Key</span><input id="providerKeyInput" type="password" maxlength="1000" autocomplete="new-password" placeholder="编辑时留空会保留原密钥" /></label>
+          <label><span>推理强度</span><select id="providerReasoningEffort"><option value="">供应商默认</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option></select></label>
+          <label><span>计费币种</span><select id="providerCurrency"><option value="USD">美元 USD</option><option value="CNY">人民币 CNY</option></select></label>
+          <label><span>输入单价 / 百万 token</span><input id="providerInputPrice" type="number" min="0" step="0.000001" placeholder="已知 OpenAI 模型可自动识别" /></label>
+          <label><span>缓存命中单价 / 百万 token</span><input id="providerCachedPrice" type="number" min="0" step="0.000001" placeholder="供应商缓存读取价格" /></label>
+          <label><span>输出单价 / 百万 token</span><input id="providerOutputPrice" type="number" min="0" step="0.000001" placeholder="供应商输出价格" /></label>
+          <p class="provider-preset-hint" id="providerPresetHint">自定义档案不会预填任何服务商地址。</p>
+          <p class="provider-model-status" id="providerModelStatus">填写 API 地址和密钥后自动获取模型；不支持列表接口时仍可手动输入。</p>
+          <p class="provider-note">密钥只在保存时发给后端，随后以 Windows 当前账户加密写入本机 <code>.env</code>；接口不会把原文返回页面。</p>
+          <div class="provider-actions">
+            <button class="ghost" id="resetProviderForm" type="button">新建档案</button>
+            <button class="ghost" id="refreshProviderModels" type="button">刷新模型</button>
+            <button class="primary" type="submit">保存并启用</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="personalityDialog">
+      <div class="dialog-head">
+        <div>
+          <h2>人格配置</h2>
+          <p>这是可迁移的人格源文件；保存时同步进带版本记录的主体状态库。</p>
+        </div>
+        <button class="icon-button" id="closePersonality" aria-label="关闭">×</button>
+      </div>
+      <form id="personalityForm" class="personality-form">
+        <label>
+          <span>当前文件</span>
+          <input id="personalityPath" readonly />
+        </label>
+        <label>
+          <span>JSON 内容</span>
+          <textarea id="personalityEditor" spellcheck="false" required></textarea>
+        </label>
+        <div class="personality-actions">
+          <label class="file-button compact">
+            导入 JSON
+            <input id="personalityImport" type="file" accept=".json,application/json" />
+          </label>
+          <button class="ghost" id="exportPersonality" type="button">导出 JSON</button>
+          <button class="primary" type="submit">保存并同步</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="projectDialog">
+      <div class="dialog-head">
+        <div>
+          <h2 id="projectDialogTitle">新建项目</h2>
+          <p>按主题把对话归类，也可以给项目写专属说明（类似 ChatGPT Projects）。</p>
+        </div>
+        <button class="icon-button" id="closeProject" aria-label="关闭">×</button>
+      </div>
+      <form id="projectForm" class="memory-form">
+        <input id="projectId" type="hidden" />
+        <input id="projectName" placeholder="项目名称（如：学习兔子洞、垃圾话兔子洞）" maxlength="80" required />
+        <textarea id="projectInstructions" placeholder="可选：这个项目的专属背景或约定（留空则不额外注入）" maxlength="10000"></textarea>
+        <div class="personality-actions">
+          <button class="ghost" id="deleteProjectButton" type="button" hidden>删除项目</button>
+          <button class="primary" id="saveProjectButton" type="submit">保存项目</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status"></div>
+    <script src="/assets/app.js?v=23" type="module"></script>
+  </body>
+</html>

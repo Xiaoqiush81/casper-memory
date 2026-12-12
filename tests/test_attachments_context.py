@@ -1,0 +1,55 @@
+import asyncio
+import io
+
+from app.db import initialize
+from app.services import attachments, runtime, providers
+from app.services.context_budget import bounded_history, bounded_memories
+from app.services.orchestration import SupervisedReply
+
+
+def test_local_file_reuse_and_relevant_excerpt(tmp_path, monkeypatch):
+    monkeypatch.setenv('CASPER_DATA_DIR', str(tmp_path))
+    initialize(tmp_path / 'casper.db')
+    content = ('ordinary text ' * 2000 + '\nFrutiger Aero design reference\n').encode()
+    first = attachments.save_attachment(io.BytesIO(content), 'notes.txt')
+    second = attachments.save_attachment(io.BytesIO(content), 'renamed.txt')
+    assert first['id'] == second['id'] and second['reused']
+    assert len(list((tmp_path / 'attachments').iterdir())) == 1
+    excerpt, total = attachments.relevant_text(first['id'], 'Frutiger Aero', 2400)
+    assert 'Frutiger Aero' in excerpt and len(excerpt) <= 2400 < total
+
+
+def test_history_budget_preserves_latest_and_source(monkeypatch):
+    monkeypatch.setenv('CASPER_HISTORY_CHARS', '100')
+    history = [{'role': 'user', 'content': 'a' * 80}, {'role': 'assistant', 'content': 'b' * 80},
+               {'role': 'user', 'content': 'current question'}]
+    selected, stats = bounded_history(history)
+    assert len(selected) == 2 and stats['history_messages_omitted'] == 1
+    selected[-1]['content'] += ' attachment excerpt'
+    assert history[-1]['content'] == 'current question'
+    assert len(bounded_memories([{'content': 'x' * 20000}])[0]['content']) < 1600
+
+
+def test_image_protocols_do_not_encode_images_as_text(monkeypatch):
+    monkeypatch.setattr(providers, 'image_data_url', lambda _: 'data:image/png;base64,example')
+    history = [{'role': 'user', 'content': 'look', 'images': ['image-id']}]
+    assert providers.api_history(history)[0]['content'][1]['type'] == 'image_url'
+    assert providers.api_history(history, responses=True)[0]['content'][1]['type'] == 'input_image'
+
+
+def test_uploaded_text_is_not_resent_on_next_turn(tmp_path, monkeypatch):
+    from app.db import database
+    monkeypatch.setenv('CASPER_DATA_DIR', str(tmp_path))
+    initialize(tmp_path / 'casper.db')
+    with database() as db:
+        db.execute("INSERT INTO conversations(id, source, external_id, title, created_at, updated_at, imported_at) VALUES ('c', 'local', NULL, 'test', 1, 1, 1)")
+    item = attachments.save_attachment(io.BytesIO(b'UNIQUE_FILE_BODY'), 'notes.txt')
+    captured = []
+    async def generate(settings, history, context, **kwargs):
+        captured.append(history)
+        return SupervisedReply(providers.ProviderReply('received', 'demo', 'demo'))
+    monkeypatch.setattr(runtime, 'generate_supervised_reply', generate)
+    asyncio.run(runtime.run_turn('c', 'read this', attachment_ids=[item['id']]))
+    asyncio.run(runtime.run_turn('c', 'next question'))
+    assert 'UNIQUE_FILE_BODY' in captured[0][-1]['content']
+    assert all('UNIQUE_FILE_BODY' not in message['content'] for message in captured[1])

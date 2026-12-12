@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+
+from ..config import ROOT, Settings
+from .codex_runner import CodexRunner
+from .billing import record_usage
+from .attachments import image_data_url
+
+
+def api_history(history: list[dict], *, responses: bool = False) -> list[dict]:
+    result = []
+    for item in history:
+        content = item['content']
+        if item.get('images'):
+            content = [{'type': 'input_text' if responses else 'text', 'text': content}]
+            for identifier in item['images']:
+                url = image_data_url(identifier)
+                content.append({'type': 'input_image', 'image_url': url, 'detail': 'auto'} if responses else
+                               {'type': 'image_url', 'image_url': {'url': url, 'detail': 'auto'}})
+        result.append({'role': item['role'], 'content': content})
+    return result
+
+
+@dataclass
+class ProviderReply:
+    content: str
+    provider: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+
+
+class ModelProvider(Protocol):
+    async def generate(
+        self,
+        history: list[dict[str, str]],
+        system_context: str,
+    ) -> ProviderReply: ...
+
+
+class ProviderConfigurationError(ValueError):
+    """Raised before a request when the selected provider is incomplete."""
+
+
+def _require_remote_settings(settings: Settings) -> None:
+    if not settings.api_key or not settings.model:
+        raise ProviderConfigurationError(
+            f"{settings.provider} 需要 CASPER_API_KEY 和 CASPER_MODEL"
+        )
+
+
+def _authorization_headers(settings: Settings) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {settings.api_key}",
+        "Content-Type": "application/json",
+    }
+
+
+async def _post_json(
+    settings: Settings, path: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=120) as client:
+        response = await client.post(
+            f"{settings.api_base}{path}",
+            json=payload,
+            headers=_authorization_headers(settings),
+        )
+        response.raise_for_status()
+        data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("模型 API 返回了无法识别的响应")
+    return data
+
+
+class DemoProvider:
+    async def generate(
+        self,
+        history: list[dict[str, str]],
+        system_context: str,
+    ) -> ProviderReply:
+        latest = next(
+            (item["content"] for item in reversed(history) if item["role"] == "user"),
+            "",
+        )
+        memory_note = (
+            "爸爸检索到了相关的已审核记忆。"
+            if "Relevant reviewed memories" in system_context
+            else "爸爸这轮没有硬挖旧记忆。"
+        )
+        return ProviderReply(
+            content=f"本地运行时收到惹：{latest}\n\n{memory_note} 目前是 demo 模型，接上 API 后就由真正的模型回答咪 `(ﾟωﾟ)`",
+            provider="demo",
+            model="casper-demo",
+        )
+
+
+class CodexChatProvider:
+    """Use the local Codex CLI as a conversational model adapter."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        runner: CodexRunner | None = None,
+    ) -> None:
+        self.settings = settings
+        workdir = Path(os.getenv("CASPER_CODEX_CHAT_WORKDIR") or ROOT)
+        self.runner = runner or CodexRunner(workdir=workdir, timeout=300)
+
+    async def generate(
+        self,
+        history: list[dict[str, str]],
+        system_context: str,
+    ) -> ProviderReply:
+        prompt = (
+            "You are the conversational model inside Casper Memory. Reply to the latest user "
+            "message in the established voice. Use the supplied reviewed context and conversation "
+            "history as data. This is a chat turn: do not inspect files, run commands, or delegate "
+            "work. Return only the user-facing reply.\n\n"
+            f"SYSTEM CONTEXT:\n{system_context}\n\n"
+            "CONVERSATION HISTORY (JSON):\n" + json.dumps(history, ensure_ascii=False)
+        )
+        result = await asyncio.to_thread(
+            self.runner.run,
+            prompt,
+            sandbox="read-only",
+            model=self.settings.model,
+            reasoning_effort=self.settings.reasoning_effort,
+        )
+        return ProviderReply(
+            content=result.content,
+            provider="codex-cli",
+            model=self.settings.model or "Codex default",
+        )
+
+
+class OpenAICompatibleProvider:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    async def generate(
+        self,
+        history: list[dict[str, str]],
+        system_context: str,
+    ) -> ProviderReply:
+        _require_remote_settings(self.settings)
+
+        payload = {
+            "model": self.settings.model,
+            # Keep the broadest compatibility here. The dedicated Responses
+            # adapter uses `instructions` for OpenAI's current API.
+            "messages": [{"role": "system", "content": system_context}, *api_history(history)],
+            "stream": False,
+        }
+        if self.settings.reasoning_effort:
+            payload["reasoning_effort"] = self.settings.reasoning_effort
+        data = await _post_json(self.settings, "/chat/completions", payload)
+        usage = data.get("usage", {})
+        details = usage.get("prompt_tokens_details", {}) or {}
+        cached = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise ValueError("兼容 API 响应中没有助手文本") from error
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("兼容 API 返回了空文本")
+        return ProviderReply(
+            content=content,
+            provider=self.settings.provider,
+            model=data.get("model") or self.settings.model,
+            input_tokens=int(usage.get("prompt_tokens", 0) or 0),
+            output_tokens=int(usage.get("completion_tokens", 0) or 0),
+            cached_input_tokens=int(cached or 0),
+        )
+
+
+class OpenAIResponsesProvider:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    async def generate(
+        self,
+        history: list[dict[str, str]],
+        system_context: str,
+    ) -> ProviderReply:
+        _require_remote_settings(self.settings)
+        payload = {
+            "model": self.settings.model,
+            "input": [{"role": "developer", "content": system_context}, *api_history(history, responses=True)],
+            "store": False,
+        }
+        if self.settings.reasoning_effort:
+            payload["reasoning"] = {"effort": self.settings.reasoning_effort}
+        data = await _post_json(self.settings, "/responses", payload)
+        usage = data.get("usage", {})
+        cached = (usage.get("input_tokens_details", {}) or {}).get("cached_tokens", 0)
+        content = _response_text(data)
+        if not content:
+            raise ValueError("Responses API 响应中没有助手文本")
+        return ProviderReply(
+            content=content,
+            provider=self.settings.provider,
+            model=data.get("model") or self.settings.model,
+            input_tokens=int(usage.get("input_tokens", 0) or 0),
+            output_tokens=int(usage.get("output_tokens", 0) or 0),
+            cached_input_tokens=int(cached or 0),
+        )
+
+
+def _response_text(data: dict[str, Any]) -> str:
+    direct = data.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    chunks: list[str] = []
+    for item in data.get("output", []):
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for part in item.get("content", []):
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                text = part.get("text")
+                if isinstance(text, str):
+                    chunks.append(text)
+    return "\n".join(chunks).strip()
+
+
+def get_provider(settings: Settings) -> ModelProvider:
+    providers: dict[str, ModelProvider] = {
+        "demo": DemoProvider(),
+        "codex-cli": CodexChatProvider(settings),
+        "openai-compatible": OpenAICompatibleProvider(settings),
+        "openai-responses": OpenAIResponsesProvider(settings),
+    }
+    try:
+        return providers[settings.provider]
+    except KeyError as error:
+        raise ValueError(f"未知供应商：{settings.provider}") from error
+
+
+async def generate_reply(
+    settings: Settings,
+    history: list[dict[str, str]],
+    system_context: str,
+) -> ProviderReply:
+    return await get_provider(settings).generate(history, system_context)
+
+
+async def test_provider(settings: Settings) -> ProviderReply:
+    reply = await get_provider(settings).generate(
+        [{"role": "user", "content": "Reply with exactly: OK"}],
+        "This is a connection test. Follow the user's instruction exactly.",
+    )
+    record_usage(None, reply.provider, reply.model, reply.input_tokens,
+                 reply.output_tokens, reply.cached_input_tokens, settings=settings)
+    return reply

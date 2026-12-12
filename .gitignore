@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.wrangler/
+.env
+.env.*
+!.env.example
+.ruff_cache/
+config/personality.json
+config/theme.json
+data/*
+!data/.gitkeep
+backups/*
+!backups/.gitkeep
+tools/ngrok/ngrok.exe

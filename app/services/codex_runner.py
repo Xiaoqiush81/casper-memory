@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class CodexResult:
+    content: str
+    thread_id: str | None = None
+
+
+class CodexRunner:
+    """Thin subprocess adapter shared by Codex chat and worker roles."""
+
+    def __init__(
+        self,
+        *,
+        executable: str = "codex",
+        workdir: str | Path,
+        timeout: float = 900,
+    ) -> None:
+        self.executable = executable
+        self.workdir = Path(workdir).resolve()
+        self.timeout = timeout
+
+    def run(
+        self,
+        prompt: str,
+        *,
+        sandbox: str,
+        model: str = "",
+        reasoning_effort: str = "",
+    ) -> CodexResult:
+        executable = shutil.which(self.executable)
+        if executable is None:
+            raise RuntimeError("未找到 Codex CLI")
+        if not self.workdir.is_dir():
+            raise RuntimeError(f"Codex 工作目录不存在：{self.workdir}")
+        if sandbox not in {"read-only", "workspace-write"}:
+            raise ValueError(f"不支持的 Codex sandbox：{sandbox}")
+
+        with tempfile.TemporaryDirectory(prefix="casper-codex-") as temp_dir:
+            output_path = Path(temp_dir) / "answer.txt"
+            command = [
+                executable,
+                "exec",
+                "--json",
+                "--sandbox",
+                sandbox,
+                "--skip-git-repo-check",
+                "--output-last-message",
+                str(output_path),
+            ]
+            if model:
+                command.extend(["--model", model])
+            if reasoning_effort:
+                command.extend([
+                    "--config",
+                    f'model_reasoning_effort="{reasoning_effort}"',
+                ])
+            command.append("-")
+            try:
+                result = subprocess.run(
+                    command,
+                    input=prompt,
+                    cwd=self.workdir,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=self.timeout,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise TimeoutError("Codex 执行超时") from error
+
+            events = _events(result.stdout)
+            if result.returncode != 0:
+                detail = _error(events) or result.stderr.strip() or "未知错误"
+                raise RuntimeError(f"Codex 执行失败：{detail}")
+            if not output_path.is_file():
+                raise RuntimeError("Codex 没有生成结果")
+            content = output_path.read_text(encoding="utf-8").strip()
+            if not content:
+                raise RuntimeError("Codex 返回了空结果")
+            return CodexResult(content, _thread_id(events))
+
+
+def _events(output: str) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for line in output.splitlines():
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            events.append(value)
+    return events
+
+
+def _thread_id(events: list[dict[str, object]]) -> str | None:
+    for event in events:
+        if event.get("type") == "thread.started":
+            value = event.get("thread_id") or event.get("threadId")
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def _error(events: list[dict[str, object]]) -> str | None:
+    for event in reversed(events):
+        if event.get("type") not in {"error", "turn.failed"}:
+            continue
+        value = event.get("message") or event.get("error")
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict) and isinstance(value.get("message"), str):
+            return value["message"]
+    return None
