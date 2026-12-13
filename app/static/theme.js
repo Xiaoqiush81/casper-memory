@@ -21,6 +21,15 @@ const DEFAULT_STYLE = {
 };
 
 const THEME_PRESETS = {
+  aero: {
+    name: "晴空物语",
+    tokens: {
+      ...DEFAULT_STYLE,
+      background: "#bcefff", panel: "#f4fcff", panel_soft: "#def4fd", text: "#063c62",
+      muted: "#315c76", accent: "#1da8ec", accent_strong: "#8cefff", secondary: "#076883",
+      user_bubble: "#b7f589", radius: 24, font_family: "rounded", surface_style: "aero",
+    },
+  },
   mansion: {
     name: "宅邸夜灯",
     tokens: {

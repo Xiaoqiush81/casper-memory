@@ -5,7 +5,7 @@ import { initChat } from "./chat.js?v=48";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=48";
-import { initTheme } from "./theme.js?v=49";
+import { initTheme } from "./theme.js?v=50";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
 
@@ -212,6 +212,7 @@ const { reloadMessages, syncMessages } = initChat({
   state, elements, loadConversations, createConversation, loadBilling, reviewCandidates,
 });
 initPersonality({ elements, closeSidebar });
+$(".orb").addEventListener("click", () => elements.input.focus());
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
 for (const id of ["#newChat", "#quickChat"]) {
@@ -318,6 +319,20 @@ for (const button of document.querySelectorAll("[data-open]")) {
   button.onclick = () => document.getElementById(button.dataset.open).click();
 }
 elements.sidebarBackdrop.addEventListener("click", closeSidebar);
+
+// Leave vertical scrolling and pinch gestures to the browser.
+let swipeStart;
+elements.sidebar.addEventListener("touchstart", event => {
+  swipeStart = event.touches.length === 1 && elements.sidebar.classList.contains("open")
+    ? event.touches[0] : null;
+}, { passive: true });
+elements.sidebar.addEventListener("touchend", event => {
+  if (!swipeStart) return;
+  const end = event.changedTouches[0];
+  const left = swipeStart.clientX - end.clientX;
+  if (left > 56 && left > 1.5 * Math.abs(end.clientY - swipeStart.clientY)) closeSidebar();
+  swipeStart = null;
+}, { passive: true });
 $("#importFile").addEventListener("change", (event) => {
   const [file] = event.target.files;
   if (file) mergeExport(file).catch((error) => toast(error.message));

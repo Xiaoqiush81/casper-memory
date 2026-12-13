@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0078da"/><stop offset=".28" stop-color="#30c5fa"/><stop offset=".56" stop-color="#cefbff"/><stop offset=".66" stop-color="white"/>
+    </linearGradient>
+    <radialGradient id="sun">
+      <stop stop-color="white"/><stop offset=".09" stop-color="#fff"/><stop offset=".22" stop-color="#fff" stop-opacity=".57"/><stop offset="1" stop-color="#ceffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2=".1" y2="1">
+      <stop stop-color="#fff"/><stop offset=".12" stop-color="#65eeee"/><stop offset=".64" stop-color="#0097dd"/><stop offset="1" stop-color="#0068c0"/>
+    </linearGradient>
+    <linearGradient id="hill" x2=".25" y2="1">
+      <stop stop-color="#f3ff8a"/><stop offset=".24" stop-color="#aadd17"/><stop offset=".69" stop-color="#4ab617"/><stop offset="1" stop-color="#008771"/>
+    </linearGradient>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <path id="cloud" fill="url(#mist)" d="M0 88q9-21 49-20Q55 34 90 44Q109-6 157 17Q184 24 188 52Q220 40 234 69Q276 61 300 90Z"/>
+    <g id="wind" fill="white" stroke="#82cfe1" stroke-width=".8">
+      <path d="M-2 0L-5 114H5L2 0Z"/>
+      <path id="blade" d="M0 0Q-11-12 0-92Q7-60 4-21Z"/>
+      <use xlink:href="#blade" transform="rotate(120)"/><use xlink:href="#blade" transform="rotate(240)"/>
+      <circle r="6"/>
+    </g>
+    <pattern id="wave" width="216" height="28" patternUnits="userSpaceOnUse">
+      <path fill="#fff" opacity=".6" d="M0 3l89 1-55 1zm125 8 66 2h-82zm-43 12 24-2 28 2zm-75-7h24l-7 2zm179 7h18l-9 2z"/>
+    </pattern>
+    <path id="glint" fill="white" d="M0-24Q1-2 20 0Q1 1 0 24Q-1 1-20 0Q-1-1 0-24"/>
+    <g id="flower" fill="white">
+      <ellipse id="petal" cy="-10" rx="4" ry="10"/>
+      <use xlink:href="#petal" transform="rotate(45)"/><use xlink:href="#petal" transform="rotate(90)"/><use xlink:href="#petal" transform="rotate(135)"/>
+      <use xlink:href="#petal" transform="rotate(180)"/><use xlink:href="#petal" transform="rotate(225)"/><use xlink:href="#petal" transform="rotate(270)"/><use xlink:href="#petal" transform="rotate(315)"/>
+      <circle r="6" fill="#ffbd00"/>
+    </g>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="637" cy="208" r="330" fill="url(#sun)"/>
+  <path fill="#fff" opacity=".18" d="M637 208L60 0H210ZM637 208L1000 0H1080ZM637 208L80 640H300ZM637 208L1110 600H1030Z"/>
+  <g opacity=".92">
+    <use xlink:href="#cloud" transform="translate(-90 133) scale(2.3)"/>
+    <use xlink:href="#cloud" transform="translate(266 292) scale(1.5 .9)"/>
+    <use xlink:href="#cloud" transform="translate(883 196) scale(1.6 1.1)"/>
+    <use xlink:href="#cloud" transform="translate(1080 45) scale(2.6)"/>
+    <use xlink:href="#cloud" transform="translate(330 413) scale(1.22)"/>
+    <use xlink:href="#cloud" transform="translate(927 380) scale(2 1.8)"/>
+  </g>
+  <g fill="none" stroke="#fff" opacity=".45">
+    <path d="M-20 230Q600 560 1650 25" stroke-width="3"/>
+    <path d="M-20 240Q530 540 1650 48"/>
+    <path d="M-20 210Q600 620 1650 20" stroke-width="16" opacity=".27"/>
+  </g>
+  <path fill="#76d9d9" d="M0 595Q340 450 816 626Q1300 425 1600 570V680H0"/>
+  <rect y="618" width="1600" height="382" fill="url(#water)"/>
+  <rect y="621" width="1600" height="300" fill="url(#wave)" opacity=".56"/>
+  <use xlink:href="#wind" transform="translate(967 535) scale(.78)"/>
+  <use xlink:href="#wind" transform="translate(1060 478) scale(1.12)"/>
+  <use xlink:href="#wind" transform="translate(915 578) scale(.46)"/>
+  <path fill="url(#hill)" d="M822 650Q1150 476 1600 478V691Q1280 638 822 650"/>
+  <path fill="url(#hill)" d="M0 476Q261 425 763 680L0 710Z"/>
+  <path fill="url(#hill)" d="M0 728Q220 602 650 771T1600 701V1000H0Z"/>
+  <path fill="url(#hill)" d="M1600 650Q1360 566 834 805T0 744V1000H1600Z"/>
+  <path fill="url(#mist)" opacity=".36" d="M0 788Q270 1060 1060 730Q380 1110 0 913"/>
+  <use xlink:href="#flower" transform="translate(586 795) rotate(8) scale(1.3)"/>
+  <use xlink:href="#flower" transform="translate(628 810) rotate(21) scale(.7)"/>
+  <use xlink:href="#flower" transform="translate(379 771) scale(1.7)"/>
+  <use xlink:href="#flower" transform="translate(1325 740) scale(1.2)"/>
+  <use xlink:href="#flower" transform="translate(1046 766) scale(.7)"/>
+  <use xlink:href="#glint" x="649" y="686"/>
+  <use xlink:href="#glint" transform="translate(826 706) scale(.6)"/>
+  <use xlink:href="#glint" transform="translate(862 675) scale(.35)"/>
+</svg>

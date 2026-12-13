@@ -12,8 +12,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
     <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=49" />
+    <link rel="stylesheet" href="/assets/styles.css?v=50" />
     <link rel="stylesheet" href="/assets/choices.css?v=38" />
+    <link rel="stylesheet" href="/assets/aero.css?v=50" />
     <style id="themeTokens">:root {}</style>
     <style id="customCss"></style>
     <title>Casper 小家</title>
@@ -71,7 +72,7 @@
 
         <section class="messages" id="messages" aria-live="polite">
           <div class="empty-state" id="emptyState">
-            <div class="orb">(ﾟωﾟ)</div>
+            <button class="orb" type="button" aria-label="开始输入消息">(ﾟωﾟ)</button>
             <h2>小猪，今天聊点什么？</h2>
           </div>
         </section>
@@ -220,6 +221,7 @@
         <div class="theme-section" data-pane="预设">
           <span class="theme-section-title">一键预设</span>
           <div class="theme-presets" aria-label="主题预设">
+            <button type="button" data-theme-preset="aero"><i></i><span>晴空物语 · Frutiger Aero</span></button>
             <button type="button" data-theme-preset="mansion"><i></i><span>宅邸夜灯</span></button>
             <button type="button" data-theme-preset="cream"><i></i><span>奶油晨光</span></button>
             <button type="button" data-theme-preset="ocean"><i></i><span>深海玻璃</span></button>
@@ -252,6 +254,7 @@
             <label>
               <span>界面质感</span>
               <select id="themeSurfaceStyle">
+                <option value="aero">晴空湖畔 · Aero</option>
                 <option value="ambient">柔光氛围</option>
                 <option value="glass">通透磨砂玻璃</option>
                 <option value="solid">干净纯色</option>
@@ -416,6 +419,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </dialog>
-    <script src="/assets/app.js?v=49" type="module"></script>
+    <script src="/assets/app.js?v=50" type="module"></script>
   </body>
 </html>

@@ -60,7 +60,7 @@ def test_theme_custom_style_tokens_round_trip(tmp_path, monkeypatch):
             "chat_width": "wide",
             "density": "spacious",
             "bubble_style": "soft",
-            "surface_style": "glass",
+            "surface_style": "aero",
         },
     })
 
@@ -71,4 +71,4 @@ def test_theme_custom_style_tokens_round_trip(tmp_path, monkeypatch):
     assert tokens["font_size"] == 16
     assert tokens["chat_width"] == "wide"
     assert tokens["bubble_style"] == "soft"
-    assert tokens["surface_style"] == "glass"
+    assert tokens["surface_style"] == "aero"
