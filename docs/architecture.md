@@ -147,8 +147,10 @@ Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and
 
 在 `app/plugins` 添加受信任的本地模块，在 `CONTEXT_PLUGINS` 注册并在 `.env` 的 `CASPER_CONTEXT_PLUGINS` 启用（逗号分隔，留空关闭，重启生效）。插件在本机进程内执行，无沙箱。注册顺序决定优先级。
 
-模块实现 `provide(conversation_id, before, query, spare, *, displaced)`，返回 `ContextPart("显示名称", 文本, 原消息ID列表)` 或 None。只读可见历史，before 是已保留的第一条原文，不包含该条。spare 是本轮剩余估算 Token，displaced 是本轮候选历史被裁掉的字符数。无需写统计字段或拼接分隔符。
+模块实现 `provide(conversation_id, before, query, spare, *, displaced, current)`，返回 `ContextPart("显示名称", 文本, 原消息ID列表)` 或 None。只读可见历史，before 是已保留的第一条原文，不包含该条。current 是本轮用户消息（合并发送时使用首条草稿 ID），只读。spare 是本轮剩余估算 Token，displaced 是本轮候选历史被裁掉的字符数。无需写统计字段或拼接分隔符。
 
 运行时先计入可用工具的提示，再安排附件、记忆、跨窗资料和最近对话。插件只用剩余空间。各部分的标签、估算量和来源统一记录在 `context_stats.parts`，错误记录异常类型。点击查看原文时重新核对可见范围。补查单独追加，其估算量不计入首轮预算。
 
 summary 优先找本窗口相关原话。未命中时从之前最多 96 条可见消息中整理最多 6 段决定、进展和待办。同名事项有明确用户改口时优先保留新决定。候选放不下且有明确查询时，已有本地向量模型可优先保留一条高置信度匹配。上限随裁剪量在 384–768 个估算 Token 之间变化。每轮从原文重取，不持久化摘要，不增加生成请求。隐含决定、别名、跨句更正可能漏掉。
+
+time 使用运行主机本地时区。遇到时间相关表达、跨日或距本窗上次互动至少 30 分钟时提供时钟和间隔。新窗口只在有时间需求或有较早的可见跨窗活动时注入。仅取允许范围内的消息时间戳，排除本轮、草稿和已删除消息。动态文字放在本轮用户消息的参考区，不写入历史或系统前缀。摘要优先，剩余空间不足时缩短或略去时间。设置 CASPER_CONTEXT_PLUGINS=summary 可关闭时间感知。

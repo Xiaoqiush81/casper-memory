@@ -40,7 +40,7 @@ def shared_scope(*, same_project=False):
     return "c.cross_recall AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
 
 
-def _scope(db, chat, before=None):
+def history_scope(db, chat, before=None):
     if before:
         return """m.conversation_id=:chat AND (m.created_at,m.id) <
             (SELECT created_at,id FROM messages WHERE id=:before AND conversation_id=:chat)""", {}
@@ -49,13 +49,13 @@ def _scope(db, chat, before=None):
     if not current:
         return "0", {}
     allowed = shared_scope(same_project=current["history_only"])
-    return f"m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
+    return f"c.id != :chat AND {allowed}", {"project": current["project_id"]}
 
 
 def opening_history(chat, known=()):
     """One recent substantive user passage per window, never stored as a fact."""
     with database() as db:
-        scope, params = _scope(db, chat)
+        scope, params = history_scope(db, chat)
         if not params:
             return []
         rows = db.execute(f"""
@@ -118,7 +118,7 @@ def search_history(query: str, chat: str, *, before: str | None = None,
     if not expr and not (len(term) == 2 and term.isalpha()):
         return opening_history(chat, known) if opening else []
     with database() as db:
-        scope, params = _scope(db, chat, before)
+        scope, params = history_scope(db, chat, before)
         if not before and not params:
             return []
         fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title"
@@ -163,7 +163,7 @@ def expand_sources(chat, ids):
     if not ids:
         return []
     with database() as db:
-        scope, params = _scope(db, chat)
+        scope, params = history_scope(db, chat)
         result = []
         for mid in dict.fromkeys(ids):
             row = db.execute(f"""SELECT m.id,m.role,m.content,m.conversation_id,m.created_at,

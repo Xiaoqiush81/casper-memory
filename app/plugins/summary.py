@@ -10,7 +10,7 @@ from ..services.semantic import semantic_match
 MARKER = re.compile("最终确定|最终用|改用|决定|约定|下一步|待办|以后|记住|改成|确定用|已完成|已修复|已验证|还需要|尚未|取消|改为")
 
 
-def provide(conversation_id: str, before: str, query: str, spare: int, *, displaced=0) -> ContextPart | None:
+def provide(conversation_id: str, before: str, query: str, spare: int, *, displaced=0, current=None) -> ContextPart | None:
     """Extract relevant earlier statements without a second model call."""
     spare = min(spare, 384 + min(384, displaced // 16))
     if spare < 48:

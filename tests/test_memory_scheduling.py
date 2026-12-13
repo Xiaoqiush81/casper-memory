@@ -472,3 +472,47 @@ def test_summary_revises_only_matching_user_decisions(tmp_path, monkeypatch):
     assert "蓝色" not in part.text and "绿色" in part.text and "奶油色" in part.text
     change_message(chat, final["id"], None)
     assert original["id"] in provide(chat, cursor, "", 384).sources
+
+
+def test_time_context_clock_scope_and_prefix(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from app.config import get_settings
+    from app.plugins import temporal
+    from app.services.conversation_history import recent_history, save_reply, update_conversation_record
+    from app.services.turn_context import prepare_context
+
+    path = _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "time")
+    chat = create_conversation()["id"]
+    peer = create_conversation()["id"]
+    prior = runtime.append_user_message(chat, "睡觉啦")
+    reply = save_reply(chat, "晚安", {}, [])
+    other = runtime.append_user_message(peer, "咪")
+    latest = runtime.append_user_message(chat, "咪")
+    now = datetime(2026, 12, 13, 9, 12)
+    with sqlite3.connect(path) as db:
+        for item, minutes in [(prior, 612), (reply, 610), (other, 20), (latest, 0)]:
+            db.execute("UPDATE messages SET created_at=? WHERE id=?",
+                       ((now - timedelta(minutes=minutes)).timestamp(), item["id"]))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return now
+
+    monkeypatch.setattr(temporal, "datetime", Clock)
+
+    def build():
+        return prepare_context(chat, "咪", recent_history(chat), [], [], get_settings())
+
+    first = build()
+    text = first.history[-1]["content"]
+    assert "周日" in text and "已跨日" in text and "10小时12分钟" in text
+    assert "其他可见窗口最近互动距今20分钟" in text
+    update_conversation_record(peer, cross_recall=False)
+    now += timedelta(minutes=1)
+    second = build()
+    assert first.system == second.system and first.history[:-1] == second.history[:-1]
+    assert "09:13" in second.history[-1]["content"] and "其他可见窗口" not in second.history[-1]["content"]
+    assert recent_history(chat)[-1]["content"] == "咪"
