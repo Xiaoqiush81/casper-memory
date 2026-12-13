@@ -1,7 +1,7 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=41";
-import { initMemoryPanel } from "./memory_panel.js?v=41";
+import { initChat } from "./chat.js?v=42";
+import { initMemoryPanel } from "./memory_panel.js?v=42";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=38";
 import { initTheme } from "./theme.js";
@@ -222,6 +222,7 @@ async function loadConversations(selectFirst = false, before = null) {
 
 async function selectConversation(conversation) {
   state.currentId = conversation.id;
+  $("#crossRecall").checked = Boolean(conversation.cross_recall ?? true);
   $("#extractOlder").hidden = true;
   $("#extractStatus").textContent = "";
   state.currentTitle = conversation.title;
@@ -300,8 +301,25 @@ for (const id of ["#newChat", "#quickChat"]) {
 $("#modelButton").addEventListener("click", () => openProvider().catch(error => toast(error.message)));
 $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
 $("#chatOptions").addEventListener("click", () => {
+  $("#recallOption").hidden = !state.currentId;
   $("#deleteConversation").hidden = !state.currentId;
   $("#chatSheet").showModal();
+});
+$("#crossRecall").addEventListener("change", async ({ target }) => {
+  const id = state.currentId;
+  const enabled = target.checked;
+  target.disabled = true;
+  try {
+    await api(`/api/conversations/${id}`, {
+      method: "PATCH", body: JSON.stringify({ cross_recall: enabled }),
+    });
+    loadConversations().catch(error => toast(error.message));
+  } catch (error) {
+    if (state.currentId === id) target.checked = !enabled;
+    toast(error.message);
+  } finally {
+    target.disabled = false;
+  }
 });
 $("#deleteConversation").addEventListener("click", async () => {
   const id = state.currentId;

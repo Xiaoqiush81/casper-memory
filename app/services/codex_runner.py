@@ -13,6 +13,7 @@ from typing import Literal
 class CodexResult:
     content: str
     thread_id: str | None = None
+    usage: dict[str, int] | None = None
 
 
 class CodexRunner:
@@ -99,7 +100,8 @@ class CodexRunner:
             content = output_path.read_text(encoding="utf-8").strip()
             if not content:
                 raise RuntimeError("Codex 返回了空结果")
-            return CodexResult(content, _thread_id(events))
+            usage = next((e.get("usage") for e in reversed(events) if e.get("type") == "turn.completed"), None)
+            return CodexResult(content, _thread_id(events), usage)
 
 
 def _events(output: str) -> list[dict[str, object]]:

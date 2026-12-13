@@ -24,6 +24,15 @@ def list_memories(status: str | None = None, limit: int = 100) -> list[dict[str,
     return [dict(row, sources=json.loads(row["sources"])) for row in rows]
 
 
+def related_memories(memory_id: str):
+    with database() as db:
+        row = db.execute("SELECT title,content FROM memories WHERE id=? AND status='candidate'",
+                         (memory_id,)).fetchone()
+    if not row:
+        return []
+    return retrieve_active_memories(f"{row['title']} {row['content']}", limit=3)
+
+
 def create_memory(payload: dict[str, Any], source_message_ids: list[str] | None = None) -> dict[str, Any]:
     with database() as connection:
         return insert_memory(connection, payload, source_message_ids)
@@ -58,7 +67,7 @@ def insert_memory(connection, payload: dict[str, Any], source_message_ids: list[
 
 
 def update_memory(
-    memory_id: str, changes: dict[str, Any], reason: str = "manual update"
+    memory_id: str, changes: dict[str, Any], reason: str = "manual update", *, replace_id: str | None = None
 ) -> dict[str, Any]:
     if not changes:
         raise ValueError("no changes")
@@ -68,25 +77,39 @@ def update_memory(
         ).fetchone()
         if not current:
             raise KeyError(memory_id)
-        now = time.time()
-        connection.execute(
-            "INSERT INTO memory_revisions(id, memory_id, previous_json, reason, created_at) VALUES (?, ?, ?, ?, ?)",
-            (
-                str(uuid.uuid4()),
-                memory_id,
-                json.dumps(dict(current), ensure_ascii=False),
-                reason,
-                now,
-            ),
-        )
-        assignments = ", ".join(f"{key} = ?" for key in changes)
-        connection.execute(
-            f"UPDATE memories SET {assignments}, updated_at = ? WHERE id = ?",
-            [*changes.values(), now, memory_id],
-        )
-        updated = connection.execute(
-            "SELECT * FROM memories WHERE id = ?", (memory_id,)
-        ).fetchone()
+        if replace_id:
+            old = connection.execute(
+                "SELECT * FROM memories WHERE id=? AND status='active'", (replace_id,)
+            ).fetchone()
+            if not old or current["status"] != "candidate" or changes.get("status") != "active":
+                raise ValueError("只能用待审核候选替换已启用记忆")
+            _revise(connection, old, {"status": "archived"}, f"replaced by {memory_id}")
+            changes.setdefault("importance", old["importance"])
+            reason = f"replaces {replace_id}"
+        return _revise(connection, current, changes, reason)
+
+
+def _revise(connection, current, changes, reason):
+    memory_id = current["id"]
+    now = time.time()
+    connection.execute(
+        "INSERT INTO memory_revisions(id, memory_id, previous_json, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+        (
+            str(uuid.uuid4()),
+            memory_id,
+            json.dumps(dict(current), ensure_ascii=False),
+            reason,
+            now,
+        ),
+    )
+    assignments = ", ".join(f"{key} = ?" for key in changes)
+    connection.execute(
+        f"UPDATE memories SET {assignments}, updated_at = ? WHERE id = ?",
+        [*changes.values(), now, memory_id],
+    )
+    updated = connection.execute(
+        "SELECT * FROM memories WHERE id = ?", (memory_id,)
+    ).fetchone()
     return dict(updated)
 
 

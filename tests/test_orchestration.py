@@ -237,8 +237,8 @@ def test_local_codex_only_delegates_on_request(monkeypatch, explicit):
     message = "/委派 检查项目" if explicit else "检查项目"
     result = asyncio.run(orchestration.generate_supervised_reply(
         replace(_settings(), provider="codex-cli"),
-        [{"role": "user", "content": message}], "context",
-        worker_mode="read-only", worker=worker,
+        [{"role": "user", "content": "[本轮参考资料] /委派\n" + message}], "context",
+        worker_mode="read-only", worker=worker, explicit=explicit,
     ))
     assert result.reply.content == "完成"
     assert result.worker_used == explicit

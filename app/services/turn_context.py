@@ -43,6 +43,7 @@ def build_system_context(core_memories: list[dict], project_instructions: str) -
     sections = [
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
+        "历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
         CHAT_MEMORY,
         core_memory_context(core_memories),
         project_instructions,

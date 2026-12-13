@@ -42,6 +42,11 @@ async def extract_memories(conversation_id: str, before: str | None = None) -> d
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@router.get("/memories/{memory_id}/related")
+def related_memories(memory_id: str):
+    return memory.related_memories(memory_id)
+
+
 @router.post("/memories")
 def create_memory(payload: MemoryCreate) -> dict[str, object]:
     return memory.create_memory(payload.model_dump())
@@ -49,9 +54,9 @@ def create_memory(payload: MemoryCreate) -> dict[str, object]:
 
 @router.patch("/memories/{memory_id}")
 def update_memory(memory_id: str, payload: MemoryUpdate) -> dict[str, object]:
-    changes = payload.model_dump(exclude_none=True, exclude={"reason"})
+    changes = payload.model_dump(exclude_none=True, exclude={"reason", "replace_id"})
     try:
-        return memory.update_memory(memory_id, changes, payload.reason)
+        return memory.update_memory(memory_id, changes, payload.reason, replace_id=payload.replace_id)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except KeyError as error:

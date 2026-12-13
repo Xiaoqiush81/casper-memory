@@ -148,9 +148,13 @@ class CodexChatProvider:
             model=self.settings.model,
             reasoning_effort=self.settings.reasoning_effort,
         )
+        usage = result.usage or {}
         return ProviderReply(
             content=result.content,
             provider="codex-cli",
+            input_tokens=usage.get("input_tokens", 0),
+            cached_input_tokens=usage.get("cached_input_tokens", 0),
+            output_tokens=usage.get("output_tokens", 0),
             model=self.settings.model or "Codex default",
         )
 

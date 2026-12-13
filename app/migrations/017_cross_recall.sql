@@ -1,0 +1,1 @@
+ALTER TABLE conversations ADD COLUMN cross_recall INTEGER NOT NULL DEFAULT 1;

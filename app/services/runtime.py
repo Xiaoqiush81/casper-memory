@@ -111,10 +111,15 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
         context.system,
         worker_mode=configured_worker_mode(channel),
         worker=CodexWorker(),
+        explicit=content.lstrip().startswith("/委派"),
         on_reply=_track_reply,
         lookup=context.lookup,
     )
     reply = supervised.reply
+    if supervised.worker_usage:
+        context.stats["worker_usage"] = supervised.worker_usage
+    if reply.provider == "codex-cli":
+        turn_usage["provider"] = reply.provider
     if not turn_usage.get("requests"):
         _track_reply(reply)
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None

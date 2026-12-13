@@ -72,14 +72,36 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
         const activate = document.createElement("button");
         activate.className = "ghost";
         activate.textContent = "审核并启用";
-        activate.addEventListener("click", async () => {
+        async function approve(old) {
+          if (old && !confirm(`启用「${memory.title}」并归档「${old.title}」？会沿用旧记忆的重要度。`)) return;
           await api(`/api/memories/${memory.id}`, {
             method: "PATCH",
-            body: JSON.stringify({ status: "active", reason: "approved in memory manager" }),
+            body: JSON.stringify({ status: "active", replace_id: old?.id, reason: "approved in memory manager" }),
           });
           await Promise.all([loadMemories(), refreshHealth()]);
-        });
-        actions.append(activate);
+        }
+        activate.onclick = () => approve().catch(error => toast(error.message));
+        const compare = document.createElement("button");
+        compare.className = "ghost";
+        compare.textContent = "对照旧记忆";
+        compare.onclick = async () => {
+          try {
+            const matches = await api(`/api/memories/${memory.id}/related`);
+            if (!matches.length) return toast("没找到相关的已启用记忆");
+            compare.remove();
+            for (const old of matches) {
+              const text = document.createElement("p");
+              text.textContent = `已启用 · ${old.title}（★${old.importance}）
+${old.content}`;
+              const replace = document.createElement("button");
+              replace.className = "ghost";
+              replace.textContent = "用本条候选替换它";
+              replace.onclick = () => approve(old).catch(error => toast(error.message));
+              card.append(text, replace);
+            }
+          } catch (error) { toast(error.message); }
+        };
+        actions.append(activate, compare);
       }
       const edit = document.createElement("button");
       edit.className = "ghost"; edit.textContent = "编辑";

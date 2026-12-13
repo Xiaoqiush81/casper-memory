@@ -67,6 +67,7 @@ def update_conversation_record(
     title: str | None = None,
     project_id: str | None = None,
     update_project: bool = False,
+    cross_recall: bool | None = None,
     database_path: Path | None = None,
 ) -> dict[str, object]:
     assignments: list[str] = []
@@ -80,10 +81,14 @@ def update_conversation_record(
     if update_project:
         assignments.append("project_id = ?")
         params.append(project_id or None)
+    if cross_recall is not None:
+        assignments.append("cross_recall = ?")
+        params.append(cross_recall)
     if not assignments:
         raise ValueError("没有需要更新的字段")
-    assignments.append("updated_at = ?")
-    params.append(time.time())
+    if title is not None or update_project:
+        assignments.append("updated_at = ?")
+        params.append(time.time())
     params.append(conversation_id)
     with database(database_path) as connection:
         result = connection.execute(

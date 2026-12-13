@@ -154,7 +154,7 @@ def create_conversation(payload: ConversationCreate) -> dict[str, object]:
 @app.get("/api/conversations/{conversation_id}", dependencies=api_dependencies)
 def get_conversation(conversation_id: str):
     with database() as db:
-        row = db.execute("SELECT id,title,project_id FROM active_conversations WHERE id=?", (conversation_id,)).fetchone()
+        row = db.execute("SELECT id,title,project_id,cross_recall FROM active_conversations WHERE id=?", (conversation_id,)).fetchone()
     if not row:
         raise HTTPException(404, "对话不存在")
     return dict(row)
@@ -179,6 +179,7 @@ def update_conversation(
         return update_conversation_record(
             conversation_id,
             title=payload.title,
+            cross_recall=payload.cross_recall,
             project_id=payload.project_id,
             update_project="project_id" in payload.model_fields_set,
         )

@@ -321,6 +321,10 @@ def test_global_recall_opening_and_two_way_project_isolation(tmp_path, monkeypat
                            [{"role": "user", "content": "我的生日是哪天？"}, {}])
     assert "生日" in followup and "网名" in followup
     assert opening_history(chat)
+    from app.services.conversation_history import update_conversation_record
+    update_conversation_record(peer, cross_recall=False)
+    assert not opening_history(chat) and not search_history("龙胆", chat)
+    update_conversation_record(peer, cross_recall=True)
     runtime.append_user_message(peer, "又聊到龙胆。")
     assert search_history("第一次聊到龙胆是什么时候？", chat)[0]["id"] == origin["id"]
     reply = save_reply(chat, "木星计划下周完成", {"context_stats":{"cross_sources":[origin["id"]]}}, [])
@@ -365,3 +369,17 @@ def test_chat_proposal_is_sourced_and_review_only(tmp_path, monkeypatch):
         assert {row[0] for row in db.execute("SELECT message_id FROM memory_sources")} == {
             first["id"], other.user_message_id
         }
+
+
+def test_review_replaces_only_selected_memory(tmp_path, monkeypatch):
+    path = _setup_db(tmp_path, monkeypatch)
+    base = dict(kind="preference", title="手账颜色", confidence=0.9)
+    old = memory_service.create_memory(dict(base, content="手账用蓝色", importance=5, status="active"))
+    new = memory_service.create_memory(dict(base, content="手账用绿色", importance=3, status="candidate"))
+    monkeypatch.setattr(memory_service, "semantic_match", lambda *args: None)
+    assert memory_service.related_memories(new["id"])[0]["id"] == old["id"]
+    updated = memory_service.update_memory(new["id"], {"status": "active"}, replace_id=old["id"])
+    assert updated["importance"] == 5
+    assert [m["id"] for m in memory_service.list_memories("active")] == [new["id"]]
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM memory_revisions").fetchone()[0] == 2

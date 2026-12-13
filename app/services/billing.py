@@ -47,7 +47,7 @@ def record_usage(
     *,
     settings: Settings,
 ) -> float | None:
-    if input_tokens <= 0 and output_tokens <= 0:
+    if provider == "codex-cli" or (input_tokens <= 0 and output_tokens <= 0):
         return
     with database() as connection:
         rates = (settings.input_price, settings.cached_input_price, settings.output_price)

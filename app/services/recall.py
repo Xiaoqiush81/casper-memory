@@ -44,7 +44,7 @@ def _scope(db, chat, before=None):
     allowed = "c.project_id IS :project" if current["history_only"] else (
         "NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
     )
-    return f"m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
+    return f"c.cross_recall AND m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
 
 
 def opening_history(chat, known=()):
@@ -57,9 +57,9 @@ def opening_history(chat, known=()):
             SELECT m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title,
                    c.project_id IS :project AS nearby,substr(m.content,1,240) AS content
             FROM active_conversations c JOIN visible_messages m ON c.id=m.conversation_id
-            WHERE {scope} AND m.role='user' AND length(trim(m.content))>=6
+            WHERE {scope} AND m.created_at >= :since AND m.role='user' AND length(trim(m.content))>=6
             ORDER BY m.created_at DESC LIMIT 80
-        """, dict(params, chat=chat))
+        """, dict(params, chat=chat, since=time.time() - 7 * 86400))
         now = time.time()
         # Rank plans and decisions among recent messages, without turning them into facts.
         ranked = []

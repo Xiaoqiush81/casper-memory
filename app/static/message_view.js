@@ -27,7 +27,7 @@ function formatUsage(usage) {
   const cacheNote = cached > 0 && input > 0
     ? `（缓存命中 ${cached.toLocaleString()} · ${Math.round((cached / input) * 100)}%）`
     : "";
-  const cost = usage.estimated_cost == null ? "费用未知" : `${usage.currency} ${usage.estimated_cost.toFixed(6)}`;
+  const cost = usage.provider === "codex-cli" ? "Codex 额度" : usage.estimated_cost == null ? "费用未知" : `${usage.currency} ${usage.estimated_cost.toFixed(6)}`;
   return `${cost} · Token：输入 ${input.toLocaleString()}${cacheNote} · 输出 ${output.toLocaleString()}`;
 }
 
@@ -96,6 +96,12 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
       article.append(review);
     }
     if (stats) sourceDetails(stats, article, state.currentId);
+    if (stats?.worker_usage) {
+      const worker = document.createElement("div");
+      worker.className = "used-memory";
+      worker.textContent = "委派 · " + formatUsage({ ...stats.worker_usage, provider: "codex-cli" });
+      article.append(worker);
+    }
     const usageText = formatUsage(usage);
     if (usageText) {
       const badge = document.createElement("div");
@@ -106,7 +112,7 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
         const summary = document.createElement("summary");
         summary.textContent = usageText;
         const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
-        details.append(summary, `基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条 · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查和监工追加内容。用量来自 ${usage.requests} 次模型回报。`);
+        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条 · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
         badge.replaceChildren(details);
       }
       article.append(badge);

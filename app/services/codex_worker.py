@@ -12,6 +12,7 @@ from .codex_runner import CodexRunner
 class WorkerReport:
     summary: str
     thread_id: str | None = None
+    usage: dict[str, int] | None = None
 
 
 class CodexWorker:
@@ -40,7 +41,7 @@ class CodexWorker:
             "If unavailable, say so. Do not guess links.\nQuery: " + query
         )
         result = self.runner.run(prompt, sandbox="read-only", search="required")
-        return WorkerReport(result.content, result.thread_id)
+        return WorkerReport(result.content, result.thread_id, result.usage)
 
     def run(self, task: str, sandbox: str) -> WorkerReport:
         prompt = (
@@ -52,7 +53,7 @@ class CodexWorker:
             + task.strip()
         )
         result = self.runner.run(prompt, sandbox=sandbox)
-        return WorkerReport(summary=result.content, thread_id=result.thread_id)
+        return WorkerReport(result.content, result.thread_id, result.usage)
 
 
 def configured_worker_mode(channel: str) -> str:

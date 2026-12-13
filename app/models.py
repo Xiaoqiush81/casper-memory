@@ -23,6 +23,7 @@ class ConversationCreate(BaseModel):
 
 
 class ConversationUpdate(BaseModel):
+    cross_recall: bool | None = None
     title: str | None = Field(default=None, min_length=1, max_length=120)
     project_id: str | None = None
 
@@ -49,6 +50,7 @@ class MemoryCreate(BaseModel):
 
 
 class MemoryUpdate(BaseModel):
+    replace_id: str | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     content: str | None = Field(default=None, min_length=1, max_length=20_000)
     kind: str | None = Field(default=None, max_length=40)
