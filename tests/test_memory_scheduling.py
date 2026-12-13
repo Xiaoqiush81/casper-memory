@@ -13,6 +13,7 @@ from app.services.subject import update_subject_state
 
 def _setup_db(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "personality.json"))
     path = tmp_path / "casper.db"
     initialize(path)
     return path
@@ -383,3 +384,38 @@ def test_review_replaces_only_selected_memory(tmp_path, monkeypatch):
     assert [m["id"] for m in memory_service.list_memories("active")] == [new["id"]]
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT count(*) FROM memory_revisions").fetchone()[0] == 2
+
+
+def test_long_decision_and_automatic_scope(tmp_path, monkeypatch):
+    from app.services import codex_memory
+    from app.services.conversation_history import earlier_summary, update_conversation_record
+    from app.services.recall import search_history
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    peer = create_conversation()["id"]
+    runtime.append_user_message(chat, "记录。" * 3100 + "我们决定蓝色花盆交给翠团子。" + "记录。" * 200)
+    cursor = runtime.append_user_message(chat, "继续")["id"]
+    assert "翠团子" in earlier_summary(chat, cursor, "", 384)[0]
+    assert "翠团子" in search_history("蓝色花盆", peer)[0]["content"]
+    update_conversation_record(chat, cross_recall=False)
+    assert chat not in {c["id"] for c in codex_memory.recent_conversations()}
+    assert not search_history("蓝色花盆", peer)
+    assert search_history("蓝色花盆", chat, before=cursor)
+
+
+def test_invalid_candidate_marker_preserves_text():
+    from app.services.memory_extraction import split_candidate
+    body = "格式说明\nMEMORY_CANDIDATE: 示例\n正文仍在这里"
+    assert split_candidate(body, []) == (body, None)
+
+
+def test_specific_topic_beats_generic_project(tmp_path, monkeypatch):
+    from app.services.recall import search_history
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    peer = create_conversation()["id"]
+    runtime.append_user_message(peer, "这里讨论缓存命中和成本。")
+    runtime.append_user_message(peer, "记忆库的布局需要调整。")
+    assert "缓存命中" in search_history("记忆库的缓存命中率怎么样", chat)[0]["content"]

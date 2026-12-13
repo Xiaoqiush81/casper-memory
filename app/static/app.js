@@ -1,9 +1,9 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=42";
+import { initChat } from "./chat.js?v=43";
 import { initMemoryPanel } from "./memory_panel.js?v=42";
 import { initNotifications } from "./notifications.js?v=2";
-import { initProviderPanel } from "./provider_panel.js?v=38";
+import { initProviderPanel } from "./provider_panel.js?v=43";
 import { initTheme } from "./theme.js";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";

@@ -37,7 +37,7 @@ Imported conversations and messages are evidence. Imported messages are immutabl
 
 Small, stable, reviewed statements that define identity, relationship, behavior, and engineering principles. Every update increments a version and stores the previous value with a reason.
 
-The configured personality JSON is the portable, user-editable input. On startup and explicit UI saves it is validated and synchronized into versioned subject state. Database history remains authoritative for audit; omission from a file does not silently delete existing state.
+The configured personality JSON is the portable, user-editable input. On startup and explicit UI saves it is validated and synchronized into versioned subject state. Omitted keys leave the active projection and remain in revision history. Duplicate keys fail validation before the file is replaced. Single-key edits use the same save path.
 
 Subject state is always considered when preparing a model turn. It is not retrieved by similarity and is not owned by a provider prompt.
 
@@ -54,16 +54,11 @@ Only `active` memories may enter model context. Models may propose candidates la
 
 ### Runtime orchestrator
 
-The only component allowed to assemble a turn. Its order is:
+The runtime owns one turn, including pending messages, the selected engine, channel authority, context budget, usage accounting, and the saved answer. A turn may involve several model calls. The raw request determines explicit delegation before reference text is attached.
 
-1. persist the user message;
-2. retrieve a bounded set of active memories;
-3. load reviewed subject state;
-4. build provider-neutral context;
-5. call one provider adapter;
-6. persist the assistant message with provider, model, and memory IDs.
-
-When `CASPER_CODEX_MODE` is enabled, the runtime adds one bounded supervisor decision before the final reply. The supervisor either replies directly or emits one self-contained Codex task. A delegated task runs once, returns a bounded report, and is reviewed by the supervisor before anything is shown to the user. Worker failures are review input, never fabricated success.
+- `runtime.py` coordinates persistence and call accounting. `turn_context.py` assembles the first request. `context_budget.py` estimates text size. `orchestration.py` schedules at most one history lookup and one worker and prepares follow-up requests.
+- With tools enabled, local Codex normally uses its own tools. Explicit local delegation and the enabled API supervisor path can ask a Codex worker for a bounded report. The conversational model reviews the report. A failed worker returns uncertainty, not a success claim.
+- Memory services own evidence, visibility, retrieval, revisions and candidate review. They return source-linked material. Their results do not select tools or authorize actions. The API and CLI adapters translate model-specific requests and responses.
 
 Worker authority is channel-aware. The trusted home channel may use the configured sandbox, while PigLink cannot delegate to Codex because a classroom message is not identity proof. PigLink still receives the same reviewed personality and memory context before the configured model produces the final reply. The initial implementation deliberately has no recursive delegation or autonomous retry loop.
 
@@ -77,7 +72,7 @@ The active chat engine is a runtime preference independent from saved API profil
 
 The PWA uses the authenticated HTTP surface. Codex uses a local stdio MCP adapter that calls the same service layer and the same SQLite source of truth, so it does not require the web server or tunnel to remain running. Client-specific presentation and transport rules stay outside the runtime. A future remote MCP transport should reuse the same tool functions rather than duplicate data access.
 
-The MCP adapter exposes bounded reads for subject state, active memories, and conversation evidence. Codex's own local memory is the default destination for ordinary remember requests. Its only write creates a shared `candidate` memory after an explicit Runtime/Casper Home promotion request; it cannot activate, overwrite, or delete long-term memory. There is no automatic two-way synchronization, so local working memory and reviewed cross-client memory remain separate.
+The MCP adapter exposes bounded reads for subject state, active memories, and conversation evidence. Projectless MCP listing and direct reads follow the same cross-window and project visibility rules as a global chat. Codex's own local memory is the default destination for ordinary remember requests. Its only write creates a shared `candidate` memory after an explicit Runtime/Casper Home promotion request; it cannot activate, overwrite, or delete long-term memory. There is no automatic two-way synchronization, so local working memory and reviewed cross-client memory remain separate.
 
 The current home theme is a portable validated JSON document owned by the local runtime. Clients may preview tokens locally, but saving and loading go through the authenticated API so every device entering the same home sees the same theme. Theme files cannot contain arbitrary CSS.
 
@@ -92,7 +87,7 @@ The current home theme is a portable validated JSON document owned by the local 
 
 ## Retrieval
 
-Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and substring retrieval. Vector retrieval is an optional future index, not a new source of truth. Retrieval results are bounded and recorded on the assistant message.
+Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and substring retrieval. Reviewed memories can also use local semantic matching. Raw messages still use text retrieval. Retrieval results are bounded and recorded on the assistant message.
 
 ## Non-goals for version 1
 
@@ -110,14 +105,13 @@ Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and
 - authenticated provider status and connection-test endpoints that never return keys.
 - local Codex plugin over stdio MCP for reviewed context, conversation evidence, and explicit shared-memory promotion.
 - optional single-worker supervisor loop using local `codex exec`; disabled by default.
+- candidate-memory extraction and review, plus a source-evidence viewer.
 
 ## Planned interfaces
 
-1. candidate-memory extraction and review queue;
-2. source-evidence viewer;
-3. local backup, restore, and integrity verification;
-4. PigLink HTTP client;
-5. remote MCP transport for non-local clients after authentication and deployment hardening.
+1. local backup, restore, and integrity verification;
+2. PigLink HTTP client;
+3. remote MCP transport for non-local clients after authentication and deployment hardening.
 
 ## 聊天和外观的修改入口
 
@@ -137,3 +131,14 @@ Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and
 - 对话的 cross_recall 控制该窗口能否被其他窗口引用，范围覆盖近况、主动检索和来源展开。本窗历史和已审核的全局记忆独立保留。近况只取过去七天，明确检索不限日期。
 - 候选可按需对照最多三条相关记忆。用户确认替换后，同一事务内归档旧记忆、启用候选并继承重要度，两条分别保留来源和修订记录。
 - 基础文本估算只反映小家组装的内容。Codex CLI 用量来自 turn.completed，委派单列，不计入 API 账单。
+
+### 长对话与可选能力的职责约定（设计目标）
+
+| 决策 | 归属 |
+| --- | --- |
+| 谁能读哪些记录、哪些结论已审核、旧证据是否仍有效 | 记忆服务。自动召回与主动点开原文分别定义范围。 |
+| 哪些内容进入本轮、补查和工具返回后还剩多少空间 | Runtime 每次发给模型前统一核算。当前只有文本软预算，不能当作模型实际窗口上限。 |
+| 怎样调用模型、怎样拿到实际用量、怎样运行原生工具 | 适配器和 Codex。保留执行模式限制，已有原生工具无需在插件层复制。 |
+| 如何把一段已结束的历史写成摘要 | 将来的可选能力。输入是获准的原文范围，输出是带来源的派生内容。关掉后仍可用原文检索和最近对话。 |
+
+摘要的触发依据是预算压力和重要信息是否被挤出。优先缩短冗长的工具结果和低相关参考，保留当前问题与近期必要对话。缓存命中率只辅助判断成本和前缀变化。单条当前消息本身超限时需明确提示或按用户意图分段，不能指望压缩历史解决。摘要不覆盖原文，不自动晋升为长期事实；来源被修改、删除或不再可见时，旧摘要不能继续被自动使用。

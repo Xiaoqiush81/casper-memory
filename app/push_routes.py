@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 from py_vapid import Vapid
+from pydantic import BaseModel
 from pywebpush import WebPushException, webpush
 from requests import RequestException
 
@@ -77,9 +77,9 @@ def deliver(chat: str | None, endpoint: str | None = None) -> int:
             code = getattr(error.response, "status_code", None)
             if code in (404, 410):
                 unsubscribe(Device(endpoint=address))
-            logging.warning("Web Push rejected (%s)", code)
+            logging.getLogger(__name__).warning("Web Push rejected (%s)", code)
         except (RequestException, ValueError, OSError) as error:
-            logging.warning("Web Push unavailable (%s)", type(error).__name__)
+            logging.getLogger(__name__).warning("Web Push unavailable (%s)", type(error).__name__)
     return sent
 
 

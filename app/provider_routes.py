@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import json
+import logging
+import sqlite3
+import traceback
 from dataclasses import replace
 from typing import Literal
 
@@ -68,13 +72,43 @@ def provider_status() -> dict[str, object]:
     }
 
 
-def provider_error(error: Exception) -> HTTPException:
-    # HTTP 401 on the frontend is reserved for the local app token.
-    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 401:
-        expired = "expired" in error.response.text.lower()
-        reason = "API Key 已过期" if expired else "API Key 验证失败"
-        return HTTPException(422, f"模型服务返回 401，{reason}。请在「模型接口」编辑档案，更新密钥并保存。")
-    return HTTPException(502, str(error))
+def provider_error(error: Exception, stage="连接测试") -> HTTPException:
+    stage = getattr(error, "__notes__", [stage])[-1]
+    status = 502
+    if isinstance(error, httpx.HTTPStatusError):
+        code = error.response.status_code
+        # Only a local app-token failure should reopen the login prompt.
+        if code == 401:
+            status = 422
+        reason = {
+            400: "请求参数被拒绝，检查模型和推理设置",
+            401: "API Key 已过期" if "expired" in error.response.text.lower() else "API Key 验证失败",
+            403: "没有访问权限，检查模型授权",
+            404: "接口或模型不存在，检查 API 地址和模型名",
+            413: "请求过大，减少附件或本轮内容",
+            429: "请求受限，检查额度和调用频率",
+        }.get(code, "上游服务异常" if code >= 500 else "请求未被接受")
+        message = f"模型服务返回 HTTP {code}，{reason}"
+    elif isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        status, message = 504, f"等待超时（{type(error).__name__}），尚未确认执行结果"
+    elif isinstance(error, httpx.RequestError):
+        message = f"未能完成网络请求（{type(error).__name__}），请检查接口地址和网络"
+    elif isinstance(error, json.JSONDecodeError):
+        message = "上游没有返回有效 JSON，请检查接口地址和协议"
+    elif isinstance(error, sqlite3.Error):
+        status, message = 500, f"本地数据库操作失败（{getattr(error, 'sqlite_errorname', type(error).__name__)}）"
+    elif isinstance(error, ValueError):
+        status, message = 400, str(error)
+    elif isinstance(error, RuntimeError) and str(error).startswith("Codex"):
+        message = str(error).split("：", 1)[0]
+    else:
+        status, message = 500, f"内部错误（{type(error).__name__}）"
+    frames = traceback.extract_tb(error.__traceback__)
+    if frames:
+        frame = frames[-1]
+        logging.getLogger(__name__).warning("%s %s %s:%d %s", stage, type(error).__name__,
+                                            frame.filename, frame.lineno, frame.name)
+    return HTTPException(status, f"【{stage}】{message}")
 
 
 @router.post("/provider/test")
@@ -124,7 +158,7 @@ async def get_provider_models(payload: ProviderModelsRequest) -> dict[str, objec
             status_code=404, detail="provider profile not found"
         ) from error
     except Exception as error:
-        raise provider_error(error) from error
+        raise provider_error(error, "获取模型列表") from error
     return {"models": models}
 
 

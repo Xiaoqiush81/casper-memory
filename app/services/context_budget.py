@@ -19,10 +19,10 @@ def reference_budget(history, system):
     return max(0, text_budget() - fixed - min(recent, 4096))
 
 
-def bounded_history(history: list[dict], system: str = "", supplements: str = "") -> tuple[list[dict], dict]:
+def bounded_history(history: list[dict], system: str = "", supplements: str = "", *, reserved_tokens: int = 0) -> tuple[list[dict], dict]:
     budget = int(os.getenv('CASPER_HISTORY_CHARS', '24000'))
     token_budget = text_budget()
-    fixed = estimate_tokens(system) + estimate_tokens(supplements)
+    fixed = estimate_tokens(system) + estimate_tokens(supplements) + reserved_tokens
     tokens = fixed
     total = sum(len(item['content']) for item in history)
     selected = []
@@ -44,6 +44,34 @@ def bounded_history(history: list[dict], system: str = "", supplements: str = ""
         "system_tokens": estimate_tokens(system), "reference_tokens": estimate_tokens(supplements),
         "history_tokens": tokens - fixed,
     }
+
+
+def followup_history(history, system, result, *, request=None, previous=()):
+    """Reserve the current question and latest result before older evidence."""
+    prefix = [{"role": "assistant", "content": request}] if request else []
+    question = estimate_tokens(history[-1]["content"]) + 4 if history else 0
+    room = text_budget() - estimate_tokens(system) - question - 4
+    room -= sum(estimate_tokens(m["content"]) + 4 for m in prefix)
+    if room < 64:
+        raise ValueError("补查或复核空间不足，当前问题已保留。若已委派，请先检查任务结果，避免重复执行。")
+    if estimate_tokens(result) > room:
+        note = "\n[结果已节选，未展示的内容不能当作已核实]"
+        limit = room - estimate_tokens(note) - 1
+        lo, hi = 0, len(result)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if estimate_tokens(result[:mid]) <= limit:
+                lo = mid
+            else:
+                hi = mid - 1
+        result = result[:lo] + note
+    remaining = room - estimate_tokens(result)
+    if sum(estimate_tokens(m["content"]) + 4 for m in previous) <= remaining:
+        prefix = [*previous, *prefix]
+    extra = [*prefix, {"role": "user", "content": result}]
+    reserved = sum(estimate_tokens(m["content"]) + 4 for m in extra)
+    retained, _ = bounded_history(history, system, reserved_tokens=reserved)
+    return retained + extra
 
 
 def _bounded_items(

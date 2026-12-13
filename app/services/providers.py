@@ -77,7 +77,7 @@ async def _post_json(
         response.raise_for_status()
         data = response.json()
     if not isinstance(data, dict):
-        raise ValueError("模型 API 返回了无法识别的响应")
+        raise ProviderConfigurationError("模型 API 返回了无法识别的响应，请核对接口协议")
     return data
 
 

@@ -1,7 +1,7 @@
 """HTTP endpoints for importing, proposing and reviewing memories."""
 import zipfile
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 from ijson.common import JSONError
 from starlette.concurrency import run_in_threadpool
 
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api")
 
 
 @router.post("/import/chatgpt")
-async def import_chatgpt(file: UploadFile = File(...)) -> dict[str, object]:
+async def import_chatgpt(file: UploadFile) -> dict[str, object]:
     filename = file.filename or "conversations.json"
     if not filename.lower().endswith((".json", ".zip")):
         raise HTTPException(status_code=400, detail="仅支持 ChatGPT JSON 或 ZIP 导出包")

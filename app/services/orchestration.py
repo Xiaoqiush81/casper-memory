@@ -9,7 +9,7 @@ from typing import Protocol
 
 from ..config import Settings
 from .codex_worker import WorkerReport
-from .context_budget import bounded_history
+from .context_budget import bounded_history, followup_history
 from .providers import CodexChatProvider, ProviderReply, generate_reply
 
 
@@ -62,6 +62,7 @@ async def generate_supervised_reply(
             "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
             "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，优先用具体专名。"
         )
+    history, _ = bounded_history(history, supervisor_context)
     extra = []
     decision_reply = await generate(history, supervisor_context)
     request = decision_reply.content.strip()
@@ -69,9 +70,9 @@ async def generate_supervised_reply(
         query = request.removeprefix("SEARCH_HISTORY:").strip()[:100]
         evidence = await asyncio.to_thread(lookup, query)
         result = f"已完成历史查询，不再查询，请回答原问题。\n{evidence}"
-        history, _ = bounded_history(history, supervisor_context, request + result)
-        extra = [{"role": "assistant", "content": request}, {"role": "user", "content": result}]
-        decision_reply = await generate(history + extra, supervisor_context)
+        followup = followup_history(history, supervisor_context, result, request=request)
+        extra = followup[-2:]
+        decision_reply = await generate(followup, supervisor_context)
     if not delegate:
         return SupervisedReply(decision_reply)
 
@@ -114,10 +115,8 @@ async def generate_supervised_reply(
         "the original user directly in plain text in your normal voice (do not return "
         "JSON or expose orchestration markup).\n\n" + worker_section
     )
-    # Keep the original question even when lookup evidence follows it.
-    retained, _ = bounded_history(history, supervisor_context,
-                                  review + "".join(m["content"] for m in extra))
-    final_reply = await generate([*retained, *extra, {"role": "user", "content": review}], supervisor_context)
+    final_history = followup_history(history, supervisor_context, review, previous=extra)
+    final_reply = await generate(final_history, supervisor_context)
     return SupervisedReply(final_reply, True, worker_thread_id, worker_usage)
 
 

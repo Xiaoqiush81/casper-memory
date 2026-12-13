@@ -40,5 +40,9 @@ def test_provider_profiles_keep_secret_out_of_sqlite(tmp_path, monkeypatch):
         ).fetchone())
     assert "api_key" not in stored
 
+    import pytest
+    with pytest.raises(ValueError, match="新站点"):
+        provider_profiles.update_profile(created["id"], {"api_base": "https://other.invalid/v1"})
+    assert provider_profiles.runtime_settings(created["id"]).api_base == runtime.api_base
     provider_profiles.delete_profile(created["id"])
     assert "CASPER_PROVIDER_KEY_" not in env_path.read_text(encoding="utf-8")

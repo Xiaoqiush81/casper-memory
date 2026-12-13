@@ -105,6 +105,10 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     const profileId = $("#providerProfileId").value;
     const apiKey = $("#providerKeyInput").value;
     const apiBase = $("#providerBaseInput").value.trim();
+    if (profileId && !apiKey && apiBase !== $("#providerBaseInput").dataset.savedBase) {
+      status.textContent = "地址已修改，请填入对应密钥再拉取模型，避免显示原站点的模型。";
+      return;
+    }
     if (!profileId && (!apiKey || !apiBase)) {
       if (!silent) status.textContent = "请先填写 API 地址和 API Key。";
       return;
@@ -141,6 +145,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     $("#providerModelInput").value = profile.model;
     setProviderModels([profile.model], profile.model);
     $("#providerBaseInput").value = profile.api_base;
+    $("#providerBaseInput").dataset.savedBase = profile.api_base;
     $("#providerKeyInput").value = "";
     $("#providerKeyInput").required = false;
     $("#providerReasoningEffort").value = profile.reasoning_effort || "";

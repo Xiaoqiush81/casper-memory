@@ -58,6 +58,15 @@ async def run_turn(
         return await _generate(conversation_id, content, channel, attachment_ids)
 
 
+@contextmanager
+def _stage(name):
+    try:
+        yield
+    except Exception as error:
+        error.add_note(name)
+        raise
+
+
 async def _generate(conversation_id, content, channel, attachment_ids) -> RuntimeResult:
     settings = active_chat_settings()
     check_budget(settings)
@@ -85,9 +94,10 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     else:
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
-    context = await asyncio.to_thread(
-        prepare_context, conversation_id, content, history, attachments, images, settings
-    )
+    with _stage("组装上下文"):
+        context = await asyncio.to_thread(
+            prepare_context, conversation_id, content, history, attachments, images, settings
+        )
     turn_usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
 
     def _track_reply(reply) -> None:
@@ -105,16 +115,17 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
             previous = turn_usage.get("estimated_cost", 0)
             turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
 
-    supervised = await generate_supervised_reply(
-        settings,
-        context.history,
-        context.system,
-        worker_mode=configured_worker_mode(channel),
-        worker=CodexWorker(),
-        explicit=content.lstrip().startswith("/委派"),
-        on_reply=_track_reply,
-        lookup=context.lookup,
-    )
+    with _stage("模型回复"):
+        supervised = await generate_supervised_reply(
+            settings,
+            context.history,
+            context.system,
+            worker_mode=configured_worker_mode(channel),
+            worker=CodexWorker(),
+            explicit=content.lstrip().startswith("/委派"),
+            on_reply=_track_reply,
+            lookup=context.lookup,
+        )
     reply = supervised.reply
     if supervised.worker_usage:
         context.stats["worker_usage"] = supervised.worker_usage
@@ -123,14 +134,15 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     if not turn_usage.get("requests"):
         _track_reply(reply)
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
-    answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
-    message = save_reply(conversation_id, answer, {
-        "provider": reply.provider,
-        "model": reply.model,
-        "memory_ids": [item["id"] for item in context.memories],
-        "context_stats": context.stats,
-        "usage": usage_payload,
-    }, drafts, candidate)
+    with _stage("保存回复"):
+        answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
+        message = save_reply(conversation_id, answer, {
+            "provider": reply.provider,
+            "model": reply.model,
+            "memory_ids": [item["id"] for item in context.memories],
+            "context_stats": context.stats,
+            "usage": usage_payload,
+        }, drafts, candidate)
     return RuntimeResult(
         message=message,
         user_message_id=user_id,

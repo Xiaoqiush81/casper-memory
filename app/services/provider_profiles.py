@@ -155,6 +155,11 @@ def create_profile(payload: dict[str, Any]) -> dict[str, Any]:
     return {**profile, "has_api_key": True}
 
 
+def _origin(url: str):
+    parts = urlparse(url)
+    return parts.scheme, parts.hostname, parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+
+
 def update_profile(profile_id: str, changes: dict[str, Any]) -> dict[str, Any]:
     api_key = changes.pop("api_key", None)
     if "api_base" in changes:
@@ -165,14 +170,17 @@ def update_profile(profile_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         ).fetchone()
         if not current:
             raise KeyError(profile_id)
+        if ("api_base" in changes and not (api_key or "").strip()
+                and _origin(changes["api_base"]) != _origin(current["api_base"])):
+            raise ValueError("接口地址已换站，请填写新站点的 API Key，原档案未修改")
         if changes:
             assignments = ", ".join(f"{key} = ?" for key in changes)
             connection.execute(
                 f"UPDATE provider_profiles SET {assignments}, updated_at = ? WHERE id = ?",
                 [*changes.values(), time.time(), profile_id],
             )
-    if api_key is not None:
-        _write_env_value(_secret_name(profile_id), _protect(api_key))
+        if api_key is not None:
+            _write_env_value(_secret_name(profile_id), _protect(api_key))
     return next(item for item in list_profiles() if item["id"] == profile_id)
 
 

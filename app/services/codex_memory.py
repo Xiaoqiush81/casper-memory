@@ -4,6 +4,7 @@ from typing import Any
 
 from ..db import database
 from .memory import create_memory, retrieve_active_memories
+from .recall import shared_scope
 from .subject import list_subject_state
 
 
@@ -23,11 +24,12 @@ def search_memories(query: str, limit: int = 10) -> list[dict[str, Any]]:
 def recent_conversations(limit: int = 10) -> list[dict[str, Any]]:
     with database() as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT c.id, c.source, c.title, c.created_at, c.updated_at,
                    COUNT(m.id) AS message_count
             FROM active_conversations c
             LEFT JOIN visible_messages m ON m.conversation_id = c.id
+            WHERE {shared_scope()}
             GROUP BY c.id
             ORDER BY c.updated_at DESC
             LIMIT ?
@@ -40,7 +42,8 @@ def recent_conversations(limit: int = 10) -> list[dict[str, Any]]:
 def conversation_messages(conversation_id: str, limit: int = 100) -> dict[str, Any]:
     with database() as connection:
         conversation = connection.execute(
-            "SELECT id, source, title, created_at, updated_at FROM active_conversations WHERE id = ?",
+            f"""SELECT id, source, title, created_at, updated_at FROM active_conversations c
+                WHERE id=? AND {shared_scope()}""",
             (conversation_id,),
         ).fetchone()
         if not conversation:

@@ -82,7 +82,7 @@ def split_candidate(reply: str, messages: list[dict]):
     try:
         item = Candidate.model_validate_json(data.strip())
     except ValueError:
-        return answer.rstrip(), None
+        return reply, None
     for message in messages:
         if item.content.strip() and item.content in message["content"]:
             return answer.rstrip(), (item, message["id"])

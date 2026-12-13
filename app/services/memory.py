@@ -119,18 +119,25 @@ def archive_memory(memory_id: str) -> dict[str, Any]:
     )
 
 
-def fts_query(text: str) -> str:
+def fts_terms(text: str) -> list[str]:
     lowered = text.lower()
     if re.fullmatch(r"[a-z0-9_]+(?:-[a-z0-9_]+)+", lowered):
-        return f'"{lowered}"'
-    terms = re.findall(r"[a-z0-9_]{3,}", lowered)
+        return [lowered]
+    terms = dict.fromkeys(re.findall(r"[a-z0-9_]{3,}", lowered))
     for sequence in re.findall(r"[\u3400-\u9fff]{3,}", lowered):
-        terms.extend(sequence[index:index + 3] for index in range(len(sequence) - 2))
-    unique: list[str] = []
-    for term in terms:
-        if term not in unique:
-            unique.append(term)
-    return " OR ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in unique[:24])
+        for index in range(len(sequence) - 2):
+            if len(terms) >= 24:
+                return list(terms)[:24]
+            terms[sequence[index:index + 3]] = None
+    return list(terms)[:24]
+
+
+def fts_expression(terms: list[str]) -> str:
+    return " OR ".join(f'"{term}"' for term in terms)
+
+
+def fts_query(text: str) -> str:
+    return fts_expression(fts_terms(text))
 
 
 def short_terms(text: str) -> list[str]:

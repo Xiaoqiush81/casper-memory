@@ -264,7 +264,7 @@ def earlier_summary(conversation_id: str, before: str, query: str, spare: int) -
     """Extract relevant earlier user statements without a second model call."""
     if spare < 48:
         return "", []
-    matches = search_history(query, conversation_id, before=before)
+    matches = search_history(query, conversation_id, before=before) if query else []
     while matches:
         snippet = "\n\n" + history_context(matches, conversation_id)
         if estimate_tokens(snippet) <= min(spare, 384):
@@ -273,7 +273,7 @@ def earlier_summary(conversation_id: str, before: str, query: str, spare: int) -
     # No usable direct match. Keep recent decisions for vague follow-ups.
     with database() as db:
         rows = db.execute(
-            """SELECT id, substr(content,1,600) AS text FROM visible_messages
+            """SELECT id, content AS text FROM visible_messages
                WHERE conversation_id=? AND role='user' AND (created_at,id) <
                    (SELECT created_at,id FROM messages WHERE id=?)
                ORDER BY created_at DESC,id DESC LIMIT 48""",
@@ -282,15 +282,23 @@ def earlier_summary(conversation_id: str, before: str, query: str, spare: int) -
     terms = short_terms(query)
     ranked = []
     seen = {query.strip()}
+    decision = re.compile("决定|约定|下一步|待办|以后|记住|改成|确定用")
     for row in rows:
-        for sentence in re.split(r"(?<=[。！？!?])|\n", row["text"]):
+        body = row["text"]
+        # A decision may occur anywhere in a long message. Keep its surrounding clause.
+        last = max((m.start() for m in decision.finditer(body, 600)), default=None)
+        fragments = re.split(r"(?<=[。！？!?])|\n", body[:600])
+        if last is not None:
+            start = max(last - 30, body.rfind("。", last - 30, last) + 1)
+            fragments.insert(0, body[start:last + 145].split("。", 1)[0])
+        for sentence in fragments:
             text = sentence.strip()
             if len(text) < 6 or text in seen:
                 continue
             seen.add(text)
             lower = text.lower()
             score = sum(term in lower for term in terms)
-            if score or re.search("决定|约定|下一步|待办|以后|记住|改成|确定用", text):
+            if score or decision.search(text):
                 ranked.append((score, row["id"], text[:180]))
     # Prefer newer evidence on ties. Keep the source text separate from reviewed facts.
     result = "\n\n[本窗口早期用户原话节选，仅供参考，以最新消息为准]"

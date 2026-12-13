@@ -29,17 +29,18 @@ class Encoder:
             str(directory / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
 
+        self.document = lru_cache(maxsize=_MAX_DOCUMENTS)(self._document)
+
     def encode(self, text):
         tokens = self.tokenizer.encode(text)
-        inputs = dict(input_ids=tokens.ids, attention_mask=tokens.attention_mask,
-                      token_type_ids=tokens.type_ids)
+        inputs = {"input_ids": tokens.ids, "attention_mask": tokens.attention_mask,
+                  "token_type_ids": tokens.type_ids}
         feeds = {i.name: self.np.array([inputs[i.name]], dtype=self.np.int64)
                  for i in self.session.get_inputs()}
         vector = self.session.run(None, feeds)[0][0, 0]
         return vector / self.np.linalg.norm(vector)
 
-    @lru_cache(maxsize=_MAX_DOCUMENTS)
-    def document(self, title, content):
+    def _document(self, title, content):
         return (self.encode(title) + self.encode(title + "。" + content)) / 2
 
     def match(self, query, rows):

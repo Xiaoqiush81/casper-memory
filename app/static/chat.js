@@ -158,7 +158,16 @@ export function initChat({ state, elements, loadConversations, createConversatio
     const message = elements.input.value.trim();
     if (!generate && !message) return;
     if (generate && (message || state.attachments.length)) return toast("请先发送输入框里的内容，再开始生成");
-    if (!state.currentId) await createConversation();
+    if (!state.currentId) {
+      elements.send.disabled = true;
+      try {
+        await createConversation();
+      } catch (error) {
+        return toast(`新建对话失败 · ${error.message}`);
+      } finally {
+        elements.send.disabled = false;
+      }
+    }
     const conversationId = state.currentId;
     const queue = !generate && (state.manual || state.pending);
     const attachments = [...state.attachments];
@@ -210,7 +219,8 @@ export function initChat({ state, elements, loadConversations, createConversatio
       if (result.context_stats && state.currentId === conversationId) {
         const stats = result.context_stats;
         const cross = stats.cross_window_count ? `、跨窗 ${stats.cross_window_count} 段` : "";
-        toast(`本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字${cross}`);
+        const warning = stats.estimated_text_tokens > stats.text_token_budget ? "已超文本预算，当前问题已完整保留。 " : "";
+        toast(`${warning}本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字${cross}`);
       }
     } catch (error) {
       toast(error.message);

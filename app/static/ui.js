@@ -13,7 +13,9 @@ export async function api(path, options = {}) {
   const send = ({ token }) => {
     if (token) headers.set("Authorization", "Bearer " + token);
     else headers.delete("Authorization");
-    return fetch(path, { ...requestOptions, headers });
+    return fetch(path, { ...requestOptions, headers }).catch(error => {
+      throw new Error(`【连接小家】${path.split("?")[0]} · ${error.message}，请检查网络和本机服务`);
+    });
   };
 
   let sent = session;
@@ -39,7 +41,10 @@ export async function api(path, options = {}) {
   }
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail || `请求失败：${response.status}`);
+    const reason = Array.isArray(detail.detail)
+      ? detail.detail.map(item => `${item.loc.slice(1).join(".")} · ${item.msg}`).join("，")
+      : detail.detail;
+    throw new Error(reason || `【请求失败】${path.split("?")[0]} · HTTP ${response.status}`);
   }
   return responseType === "blob" ? response.blob() : response.json();
 }

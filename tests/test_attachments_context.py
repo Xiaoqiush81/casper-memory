@@ -65,3 +65,12 @@ def test_uploaded_text_is_not_resent_on_next_turn(tmp_path, monkeypatch):
     asyncio.run(runtime.run_turn('c', 'next question'))
     assert 'UNIQUE_FILE_BODY' in captured[0][-1]['content']
     assert all('UNIQUE_FILE_BODY' not in message['content'] for message in captured[1])
+
+
+def test_review_budget_preserves_question_and_caps_report(monkeypatch):
+    from app.services.context_budget import estimate_tokens, followup_history
+    monkeypatch.setenv("CASPER_TEXT_TOKENS", "300")
+    question = {"role": "user", "content": "问题" * 80}
+    items = followup_history([question], "系统", "报告" * 600)
+    assert items[0] == question and "节选" in items[-1]["content"]
+    assert 2 + sum(estimate_tokens(m["content"]) + 4 for m in items) <= 300

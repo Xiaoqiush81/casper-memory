@@ -115,10 +115,10 @@ def test_retrieval_splits_chinese_query_into_trigrams(tmp_path, monkeypatch):
 
 
 def test_subject_state_updates_create_revision(tmp_path, monkeypatch):
-    path = tmp_path / "test.db"
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "persona.json"))
+    path = tmp_path / "casper.db"
     initialize(path)
-    monkeypatch.setattr(subject_service, "database", lambda: __import__("app.db", fromlist=["database"]).database(path))
-
     updated = subject_service.update_subject_state(
         "relationship.tone",
         "自然、严格而且会陪小猪把事情做完。",
@@ -192,3 +192,21 @@ def test_imported_messages_are_immutable(tmp_path):
     with sqlite3.connect(path) as connection:
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             connection.execute("UPDATE messages SET content = '篡改' WHERE external_id = 'immutable-message'")
+
+
+def test_personality_validation_and_removal(tmp_path, monkeypatch):
+    import pytest
+    from app.services.personality import load_personality_file, save_personality_file
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "personality.json"))
+    initialize()
+    doc = load_personality_file()
+    removed = doc.entries.pop()
+    save_personality_file(doc)
+    assert removed.key not in {e["key"] for e in subject_service.list_subject_state()}
+    saved = load_personality_file()
+    doc.entries.append(doc.entries[0])
+    with pytest.raises(ValueError, match="重复"):
+        save_personality_file(doc)
+    assert load_personality_file() == saved

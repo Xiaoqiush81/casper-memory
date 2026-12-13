@@ -246,12 +246,10 @@ async def chat(payload: ChatRequest, tasks: BackgroundTasks) -> dict[str, object
 async def _chat_reply(tasks, conversation_id, message, channel="home", attachment_ids=None):
     try:
         result = await run_turn(conversation_id, message, channel, attachment_ids)
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from error
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="conversation not found") from error
     except Exception as error:
-        raise provider_error(error) from error
+        if isinstance(error, KeyError) and not hasattr(error, "__notes__"):
+            raise HTTPException(404, "【读取对话】对话或附件不存在") from error
+        raise provider_error(error, "准备消息") from error
     if channel == "home":
         tasks.add_task(deliver, conversation_id)
     return {

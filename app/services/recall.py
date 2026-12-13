@@ -7,7 +7,7 @@ from datetime import datetime
 
 from ..db import database
 from .context_budget import bounded_excerpts
-from .memory import fts_query
+from .memory import fts_expression, fts_terms
 
 
 def topic_query(text: str, history=()) -> str:
@@ -31,20 +31,25 @@ def topic_query(text: str, history=()) -> str:
     return re.sub(r"(?:是哪天|是什么|怎么样|吗|呢|啊)$", "", text).strip()
 
 
+def shared_scope(*, same_project=False):
+    """SQL visibility of a source conversation c, also used by projectless MCP."""
+    if os.getenv("CASPER_CROSS_WINDOW_RECALL", "1").strip().lower() in {"0", "false", "off"}:
+        return "0"
+    if same_project:
+        return "c.cross_recall AND c.project_id IS :project"
+    return "c.cross_recall AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
+
+
 def _scope(db, chat, before=None):
     if before:
         return """m.conversation_id=:chat AND (m.created_at,m.id) <
             (SELECT created_at,id FROM messages WHERE id=:before AND conversation_id=:chat)""", {}
-    if os.getenv("CASPER_CROSS_WINDOW_RECALL", "1").strip().lower() in {"0", "false", "off"}:
-        return "0", {}
     current = db.execute("""SELECT c.project_id,p.history_only FROM active_conversations c
         LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?""", (chat,)).fetchone()
     if not current:
         return "0", {}
-    allowed = "c.project_id IS :project" if current["history_only"] else (
-        "NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
-    )
-    return f"c.cross_recall AND m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
+    allowed = shared_scope(same_project=current["history_only"])
+    return f"m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
 
 
 def opening_history(chat, known=()):
@@ -89,13 +94,27 @@ def _distinct(rows, seen, windows, limit):
     return result
 
 
+def _excerpt(text, phrase, terms):
+    """FTS ranks rows. Slice near the match without scoring every possible snippet."""
+    if len(text) <= 160:
+        return text
+    lower = text.lower()
+    index = lower.find(phrase.lower())
+    if index < 0:
+        index = next((pos for t in terms if (pos := lower.find(t)) >= 0), 0)
+    start = max(0, index - 48)
+    end = start + 160
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
 def search_history(query: str, chat: str, *, before: str | None = None,
-                   opening: bool = False, known=(), exclude=()) -> list[dict]:
+                   opening: bool = False, known=()) -> list[dict]:
     earliest = re.search(r"(?:第一次|最早)(?:提到|说到|聊到|谈到|聊起|提起|讨论)(.+)", query)
     term = topic_query(earliest[1] if earliest else query)
     if earliest:
         term = re.split(r"的时候|是什么时候|是在哪|是何时|是哪天|[，,]", term)[0].strip()
-    expr = fts_query(term)
+    terms = fts_terms(term)
+    expr = fts_expression(terms)
     if not expr and not (len(term) == 2 and term.isalpha()):
         return opening_history(chat, known) if opening else []
     with database() as db:
@@ -109,9 +128,13 @@ def search_history(query: str, chat: str, *, before: str | None = None,
         if expr:
             # Exact phrases outrank partial trigrams. Prefer nearby windows for ties.
             phrase = re.split(r"[的，,。\s]", term, maxsplit=1)[0]
+            # In “项目的指标” prefer the specific metric over the project name.
+            focus = term.rpartition("的")[2].removesuffix("率")
+            if "的" in term and re.fullmatch(r"[一-鿿]{3,10}", focus):
+                phrase = focus
             params["phrase"] = phrase if len(phrase) >= 3 else term
             order = "m.created_at ASC" if earliest else f"rank * (1 + 0.25 * ({same})),m.created_at DESC"
-            sql = f"""SELECT {fields},snippet(messages_fts,0,'','','…',75) AS content
+            sql = f"""SELECT {fields},m.content
                 FROM messages_fts JOIN messages source ON source.rowid=messages_fts.rowid
                 JOIN visible_messages m ON m.id=source.id
                 JOIN active_conversations c ON c.id=m.conversation_id
@@ -123,8 +146,15 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                 FROM visible_messages m JOIN active_conversations c ON c.id=m.conversation_id
                 WHERE {scope} AND m.role IN ('user','assistant') AND instr(m.content,:term)>0
                 ORDER BY {order} LIMIT 40"""
-        candidates = (r for r in db.execute(sql, params) if r["id"] not in exclude)
-        hits = _distinct(candidates, {query, *known}, None if before else set(), 3)
+
+        def excerpts():
+            for row in db.execute(sql, params):
+                item = dict(row)
+                if expr:
+                    item["content"] = _excerpt(item["content"], params["phrase"], terms)
+                yield item
+
+        hits = _distinct(excerpts(), {query, *known}, None if before else set(), 3)
     return hits if before else bounded_excerpts(hits)
 
 

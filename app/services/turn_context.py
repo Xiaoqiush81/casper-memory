@@ -80,7 +80,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         while items and not include(render(items)):
             items.pop()
 
-    remaining -= estimate_tokens("\n\n[本轮参考资料]\n")
+    boundary = "\n\n[当前用户消息，请只回应这一条]\n"
+    remaining -= estimate_tokens("[本轮参考资料]\n" + boundary)
     attachment_chars = 0
     text_files = [item for item in attachments if not item["media_type"].startswith("image/")]
     sent = 0
@@ -112,13 +113,13 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     }
 
     references = "[本轮参考资料]\n" + "\n\n".join(supplements) if supplements else ""
-    boundary = "\n\n[当前用户消息，请只回应这一条]\n"
     history, stats = bounded_history(history, system, references + boundary if references else "")
     spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
     if not references:
         spare -= estimate_tokens(boundary)
     cursor = history[0]["id"]
-    summary, sources = earlier_summary(conversation_id, cursor, query, spare)
+    # For "继续", an inferred topic can drown out the latest explicit decision.
+    summary, sources = earlier_summary(conversation_id, cursor, query if topic_query(content) else "", spare)
     context_stats["history_start"] = cursor
     context_stats.update(summary_count=len(sources), summary_sources=sources)
     if summary:
@@ -136,9 +137,9 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
 
     def lookup(query: str) -> str:
         check_budget(settings)
-        prior = set(sources + context_stats["cross_sources"])
-        local = search_history(query, conversation_id, before=cursor, known=known, exclude=prior)
-        peers = search_history(query, conversation_id, known=known, exclude=prior)
+        # A different query may need another passage of the same long message.
+        local = search_history(query, conversation_id, before=cursor, known=known)
+        peers = search_history(query, conversation_id, known=known)
         hits = (local + peers)[:3]
         evidence = {r["id"]: r for r in expand_sources(conversation_id, [m["id"] for m in hits])}
         hits = [{**evidence[m["id"]], **m} for m in hits if m["id"] in evidence]
