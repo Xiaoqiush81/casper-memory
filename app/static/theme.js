@@ -69,9 +69,9 @@ const THEME_PRESETS = {
     name: "极简纯白",
     tokens: {
       ...DEFAULT_STYLE,
-      background: "#ffffff", panel: "#f7f7f8", panel_soft: "#efefef", text: "#18181b",
+      background: "#ffffff", panel: "#ffffff", panel_soft: "#f2f2f2", text: "#151515",
       muted: "#71717a", accent: "#18181b", accent_strong: "#3f3f46", secondary: "#0f766e",
-      user_bubble: "#27272a", radius: 14, surface_style: "solid", bubble_style: "flat",
+      user_bubble: "#efefef", radius: 24, font_size: 16, surface_style: "solid", bubble_style: "flat",
     },
   },
 };
