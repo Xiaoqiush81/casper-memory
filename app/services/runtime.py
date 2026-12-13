@@ -16,7 +16,7 @@ from .conversation_history import (
     save_reply,
 )
 from .memory_extraction import split_candidate
-from .orchestration import generate_supervised_reply
+from .orchestration import capability_prompt, generate_supervised_reply
 from .turn_context import prepare_context
 
 
@@ -94,9 +94,12 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     else:
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
+    mode = configured_worker_mode(channel)
+    explicit = content.lstrip().startswith("/委派")
     with _stage("组装上下文"):
         context = await asyncio.to_thread(
-            prepare_context, conversation_id, content, history, attachments, images, settings
+            prepare_context, conversation_id, content, history, attachments, images, settings,
+            capability_prompt(settings.provider, mode, explicit),
         )
     turn_usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
 
@@ -120,9 +123,9 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
             settings,
             context.history,
             context.system,
-            worker_mode=configured_worker_mode(channel),
+            worker_mode=mode,
             worker=CodexWorker(),
-            explicit=content.lstrip().startswith("/委派"),
+            explicit=explicit,
             on_reply=_track_reply,
             lookup=context.lookup,
         )

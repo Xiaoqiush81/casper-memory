@@ -1,6 +1,6 @@
 import { $, api, toast, historyButton } from "./ui.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=44";
+import { initMessageView, renderContent } from "./message_view.js?v=45";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
@@ -218,10 +218,11 @@ export function initChat({ state, elements, loadConversations, createConversatio
       if (result.usage) loadBilling().catch(error => toast(error.message));
       if (result.context_stats && state.currentId === conversationId) {
         const stats = result.context_stats;
-        const cross = stats.cross_window_count ? `、跨窗 ${stats.cross_window_count} 段` : "";
-        const failed = Object.keys(stats.plugin_errors || {});
+        const parts = stats.parts || [];
+        const failed = parts.filter(p => p.error).map(p => p.label);
+        const sources = parts.reduce((n, p) => n + (p.sources?.length || 0), 0);
         const warning = failed.length ? `已跳过异常插件 ${failed.join("、")}。 ` : stats.estimated_text_tokens > stats.text_token_budget ? "已超文本预算，当前问题已完整保留。 " : "";
-        toast(`${warning}本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字${cross}`);
+        toast(`${warning}本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字、历史参考 ${sources} 段`);
       }
     } catch (error) {
       toast(error.message);

@@ -190,8 +190,9 @@ def reply_sources(chat, reply):
         row = db.execute("""SELECT metadata_json FROM visible_messages
             WHERE id=? AND conversation_id=? AND role='assistant'""", (reply, chat)).fetchone()
     stats = json.loads(row[0]).get("context_stats", {}) if row else {}
-    ids = [mid for key in ("opening_sources", "cross_sources", "summary_sources", "lookup_sources")
-           for mid in stats.get(key, [])]
+    ids = [mid for part in stats.get("parts", []) for mid in part.get("sources", [])]
+    # Earlier replies stored each source list at the top level.
+    ids.extend(mid for key, values in stats.items() if key.endswith("_sources") for mid in values)
     return expand_sources(chat, ids)
 
 

@@ -33,10 +33,18 @@ function formatUsage(usage) {
 
 function sourceDetails(stats, article, chat) {
   const parts = [];
-  if (stats.opening_count) parts.push(`开场近况 ${stats.opening_count} 段`);
-  if (stats.summary_count) parts.push(`本窗早期 ${stats.summary_count} 段`);
-  if (stats.cross_window_count) parts.push(`跨窗 ${stats.cross_window_count} 段`);
-  if (stats.lookup_sources?.length) parts.push(`主动补查 ${stats.lookup_sources.length} 段`);
+  for (const part of stats.parts || []) {
+    if (part.error) {
+      const notice = document.createElement("small");
+      notice.textContent = `已跳过 ${part.label}（${part.error}）`;
+      article.append(notice);
+    } else if (part.sources.length) {
+      parts.push(`${part.label} ${part.sources.length} 段`);
+    }
+  }
+  if (!stats.parts && Object.entries(stats).some(([k, v]) => k.endsWith("_sources") && v?.length)) {
+    parts.push("历史参考");
+  }
   if (!parts.length) return;
   const details = document.createElement("details");
   details.className = "used-memory recall-sources";
@@ -112,7 +120,10 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
         const summary = document.createElement("summary");
         summary.textContent = usageText;
         const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
-        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条（约 ${stats.summary_tokens || 0} Token） · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
+        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
+        for (const part of stats.parts || []) {
+          if (!part.error) details.append(` · ${part.label} 约 ${part.tokens} Token`);
+        }
         badge.replaceChildren(details);
       }
       article.append(badge);

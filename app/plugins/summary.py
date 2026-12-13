@@ -3,22 +3,28 @@ import re
 from collections import deque
 
 from ..db import database
-from ..services.context_budget import estimate_tokens
+from ..services.context_budget import ContextPart, estimate_tokens
 from ..services.recall import history_context, search_history
+from ..services.semantic import semantic_match
 
-MARKER = re.compile("决定|约定|下一步|待办|以后|记住|改成|确定用|已完成|已修复|已验证|还需要|尚未|取消|改为")
+MARKER = re.compile("最终确定|最终用|改用|决定|约定|下一步|待办|以后|记住|改成|确定用|已完成|已修复|已验证|还需要|尚未|取消|改为")
 
 
-def provide(conversation_id: str, before: str, query: str, spare: int) -> tuple[str, list[str]]:
+def provide(conversation_id: str, before: str, query: str, spare: int, *, displaced=0) -> ContextPart | None:
     """Extract relevant earlier statements without a second model call."""
+    spare = min(spare, 384 + min(384, displaced // 16))
     if spare < 48:
-        return "", []
+        return None
     matches = search_history(query, conversation_id, before=before) if query else []
     while matches:
-        snippet = "\n\n" + history_context(matches, conversation_id)
+        snippet = history_context(matches, conversation_id)
         if estimate_tokens(snippet) <= spare:
-            return snippet, [item["id"] for item in matches]
+            return ContextPart("早期原话", snippet, [item["id"] for item in matches])
         matches.pop()
+    return _timeline(conversation_id, before, query, spare)
+
+
+def _timeline(conversation_id, before, query, spare):
     with database() as db:
         rows = db.execute(
             """SELECT id, role, content FROM visible_messages
@@ -29,6 +35,7 @@ def provide(conversation_id: str, before: str, query: str, spare: int) -> tuple[
         )
         candidates = []
         seen = {query.strip()}
+        replaced = set()
         for row in rows:
             body = row["content"]
             # Keep bounded fragments around markers, even deep inside a single paragraph.
@@ -36,26 +43,46 @@ def provide(conversation_id: str, before: str, query: str, spare: int) -> tuple[
             for pos in reversed(positions):
                 start = max(0, pos - 48)
                 start = max(start, body.rfind("。", start, pos) + 1, body.rfind("\n", start, pos) + 1)
-                text = re.split(r"[。！？!?\n]", body[start:pos + 132], maxsplit=1)[0].strip()
+                text = re.split(r"(?<=[。！？!?\n])", body[start:pos + 132], maxsplit=1)[0].strip().rstrip("。")
                 if len(text) < 6 or text in seen:
                     continue
+                # Collapse only explicit user revisions of the same named subject.
+                if row["role"] == "user":
+                    change = re.fullmatch(r"([\w· ]{2,24}?)(最终确定|最终用|改用|改成|改为|决定用|确定用)([^，,]+)", text)
+                    if change and not text.endswith(("吗", "吧", "呢", "？", "?")):
+                        subject = change[1].strip()
+                        if subject in replaced:
+                            continue
+                        if change[2].startswith(("改", "最终")):
+                            replaced.add(subject)
                 seen.add(text)
                 role = "用户" if row["role"] == "user" else "助手"
                 candidates.append((row["id"], f"\n- {role}：{text}"))
             if len(candidates) >= 12:
                 break
 
-    heading = "\n\n[本窗口早期摘录，按时间排列，仅作历史参考，以最新消息为准]"
+    # When literal search misses, give one confident offline match first choice of space.
+    preferred = None
+    if query and len(candidates) > 1 and (len(candidates) > 6 or sum(estimate_tokens(line) for _, line in candidates) + 48 > spare):
+        match = semantic_match(query, [{"title": line.split("：", 1)[1], "content": "", "index": i}
+                                       for i, (_, line) in enumerate(candidates)])
+        if match:
+            preferred = match["index"]
+    heading = "[本窗口进展摘要，按时间排列；区分旧计划和最新决定，助手说法不代表用户确认]"
     left = spare - estimate_tokens(heading)
     selected = []
-    for source, line in candidates:
-        cost = estimate_tokens(line)
+    order = list(range(len(candidates)))
+    if preferred is not None:
+        order.insert(0, order.pop(preferred))
+    for index in order:
+        cost = estimate_tokens(candidates[index][1])
         if cost <= left:
-            selected.append((source, line))
+            selected.append(index)
             left -= cost
             if len(selected) == 6:
                 break
     if not selected:
-        return "", []
-    selected.reverse()
-    return heading + "".join(line for _, line in selected), [s for s, _ in selected]
+        return None
+    selected.sort(reverse=True)
+    return ContextPart("进展摘要", heading + "".join(candidates[i][1] for i in selected),
+                       [candidates[i][0] for i in selected])

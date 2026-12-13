@@ -65,9 +65,9 @@ def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
     runtime.append_user_message(create_conversation("two")["id"], "决定使用其他配色。")
     runtime.append_user_message(chat, "决定使用奶油晨光配色。")
     current = runtime.append_user_message(chat, "配色怎么定的？")
-    assert earlier_summary(chat, current["id"], "配色", 0) == ("", [])
-    text, sources = earlier_summary(chat, current["id"], "配色", 200)
-    assert len(sources) == 1 and "奶油晨光" in text and "其他配色" not in text
+    assert earlier_summary(chat, current["id"], "配色", 0) is None
+    part = earlier_summary(chat, current["id"], "配色", 200)
+    assert len(part.sources) == 1 and "奶油晨光" in part.text and "其他配色" not in part.text
 
 
 def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
@@ -81,8 +81,7 @@ def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
     first = runtime.append_user_message(chat, "背景" * 500 + "星河暗号是蓝莓。")
     for i in range(55):
         runtime.append_user_message(chat, f"无关的对话内容 {i}")
-    text, ids = earlier_summary(chat, first["id"], "星河暗号", 384)
-    assert not ids
+    assert earlier_summary(chat, first["id"], "星河暗号", 384) is None
     peer = create_conversation()["id"]
     runtime.append_user_message(peer, "上次决定下一步整理相册。")
     other = create_conversation(project_id=create_project("独立", history_only=True)["id"])["id"]
@@ -99,10 +98,10 @@ def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestration, "generate_reply", generate)
     result = asyncio.run(runtime.run_turn(chat, "那个口令呢？"))
     assert len(calls) == 2 and "蓝莓" in calls[1] and "苹果" not in calls[1]
-    assert result.context_stats["lookup_sources"] == [first["id"]]
+    assert result.context_stats["parts"][-1]["sources"] == [first["id"]]
     assert result.usage["requests"] == 2 and result.usage["input_tokens"] == 40
-    text, ids = earlier_summary(chat, result.message["id"], "星河暗号", 384)
-    assert "蓝莓" in text and first["id"] in ids
+    part = earlier_summary(chat, result.message["id"], "星河暗号", 384)
+    assert "蓝莓" in part.text and first["id"] in part.sources
 
 
 def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
@@ -188,7 +187,7 @@ def test_four_layer_scheduling_and_two_char_chinese_recall(tmp_path, monkeypatch
     # L2 + L3 tracked cleanly without duplicates
     ids = [m["id"] for m in result2.memories]
     assert ids == [core["id"], dynamic["id"]]
-    assert result2.context_stats["cross_window_count"] == 1
+    assert any(p["label"] == "跨窗" and len(p["sources"]) == 1 for p in result2.context_stats["parts"])
 
 
 def test_memory_correction_invalidates_prefix_and_records_revision(tmp_path, monkeypatch):
@@ -397,7 +396,7 @@ def test_long_decision_and_automatic_scope(tmp_path, monkeypatch):
     peer = create_conversation()["id"]
     runtime.append_user_message(chat, "记录。" * 3100 + "我们决定蓝色花盆交给翠团子。" + "记录。" * 200)
     cursor = runtime.append_user_message(chat, "继续")["id"]
-    assert "翠团子" in earlier_summary(chat, cursor, "", 384)[0]
+    assert "翠团子" in earlier_summary(chat, cursor, "", 384).text
     assert "翠团子" in search_history("蓝色花盆", peer)[0]["content"]
     update_conversation_record(chat, cross_recall=False)
     assert chat not in {c["id"] for c in codex_memory.recent_conversations()}
@@ -442,14 +441,34 @@ def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, mon
     ctx = build()
     text = ctx.history[-1]["content"]
     assert "薄荷绿" in text and "助手：已完成首页改色" in text
-    assert text.endswith("继续") and ctx.stats["summary_tokens"] > 0
+    assert text.endswith("继续") and ctx.stats["parts"][-1]["tokens"] > 0
     change_message(chat, old["id"], "决定使用淡紫色。")
     text = build().history[-1]["content"]
     assert "淡紫色" in text and "薄荷绿" not in text
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "")
     assert build().history[-1]["content"] == "继续"
-    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "broken,summary")
-    monkeypatch.setattr(plugins, "CONTEXT_PLUGINS", {"broken": ".missing", "summary": ".summary"})
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "broken,renamed")
+    monkeypatch.setattr(plugins, "CONTEXT_PLUGINS", {"broken": ".missing", "renamed": ".summary"})
     ctx = build()
-    assert ctx.stats["plugin_errors"] == {"broken": "ModuleNotFoundError"}
+    assert {"label": "broken", "error": "ModuleNotFoundError"} in ctx.stats["parts"]
     assert "淡紫色" in ctx.history[-1]["content"]
+    from app.services.recall import reply_sources
+    reply = save_reply(chat, "收到", {"context_stats": ctx.stats}, [])
+    assert old["id"] in {row["id"] for row in reply_sources(chat, reply["id"])}
+
+
+def test_summary_revises_only_matching_user_decisions(tmp_path, monkeypatch):
+    from app.plugins.summary import provide
+    from app.services.conversation_history import change_message
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    original = runtime.append_user_message(chat, "首页决定用蓝色。")
+    side = runtime.append_user_message(chat, "侧栏决定用绿色。")
+    final = runtime.append_user_message(chat, "首页改为奶油色。")
+    cursor = runtime.append_user_message(chat, "继续")["id"]
+    part = provide(chat, cursor, "", 384)
+    assert part.sources == [side["id"], final["id"]]
+    assert "蓝色" not in part.text and "绿色" in part.text and "奶油色" in part.text
+    change_message(chat, final["id"], None)
+    assert original["id"] in provide(chat, cursor, "", 384).sources

@@ -9,7 +9,7 @@ from typing import Protocol
 
 from ..config import Settings
 from .codex_worker import WorkerReport
-from .context_budget import bounded_history, followup_history
+from .context_budget import followup_history
 from .providers import CodexChatProvider, ProviderReply, generate_reply
 
 
@@ -27,6 +27,23 @@ class SupervisedReply:
     worker_usage: dict[str, int] | None = None
 
 
+def delegates(provider, mode, explicit):
+    return mode != "disabled" and (provider != "codex-cli" or explicit)
+
+
+def capability_prompt(provider, mode, explicit):
+    """Resolve tool guidance before allocating space to history."""
+    prompt = ""
+    if delegates(provider, mode, explicit):
+        prompt = "\n\n" + _SUPERVISOR_PROTOCOL
+        if provider == "codex-cli":
+            prompt += "\nThe user explicitly requested /委派. Delegate their task once, then review."
+    return prompt + (
+        "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
+        "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，优先用具体专名。"
+    )
+
+
 async def generate_supervised_reply(
     settings: Settings,
     history: list[dict[str, str]],
@@ -38,10 +55,8 @@ async def generate_supervised_reply(
     lookup: Callable[[str], str] | None = None,
     on_reply: Callable[[ProviderReply], None] | None = None,
 ) -> SupervisedReply:
-    enabled = worker_mode != "disabled"
-    local = settings.provider == "codex-cli"
-    direct = CodexChatProvider(settings, mode=worker_mode) if enabled and local and not explicit else None
-    delegate = enabled and direct is None
+    delegate = delegates(settings.provider, worker_mode, explicit)
+    direct = CodexChatProvider(settings, mode=worker_mode) if worker_mode != "disabled" and not delegate else None
 
     async def generate(history, context):
         if direct:
@@ -52,27 +67,16 @@ async def generate_supervised_reply(
             on_reply(reply)
         return reply
 
-    supervisor_context = system_context
-    if delegate:
-        supervisor_context += "\n\n" + _SUPERVISOR_PROTOCOL
-        if local:
-            supervisor_context += "\nThe user explicitly requested /委派. Delegate their task once, then review."
-    if lookup:
-        supervisor_context += (
-            "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
-            "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，优先用具体专名。"
-        )
-    history, _ = bounded_history(history, supervisor_context)
     extra = []
-    decision_reply = await generate(history, supervisor_context)
+    decision_reply = await generate(history, system_context)
     request = decision_reply.content.strip()
     if lookup and request.startswith("SEARCH_HISTORY:") and "\n" not in request:
         query = request.removeprefix("SEARCH_HISTORY:").strip()[:100]
         evidence = await asyncio.to_thread(lookup, query)
         result = f"已完成历史查询，不再查询，请回答原问题。\n{evidence}"
-        followup = followup_history(history, supervisor_context, result, request=request)
+        followup = followup_history(history, system_context, result, request=request)
         extra = followup[-2:]
-        decision_reply = await generate(followup, supervisor_context)
+        decision_reply = await generate(followup, system_context)
     if not delegate:
         return SupervisedReply(decision_reply)
 
@@ -115,8 +119,8 @@ async def generate_supervised_reply(
         "the original user directly in plain text in your normal voice (do not return "
         "JSON or expose orchestration markup).\n\n" + worker_section
     )
-    final_history = followup_history(history, supervisor_context, review, previous=extra)
-    final_reply = await generate(final_history, supervisor_context)
+    final_history = followup_history(history, system_context, review, previous=extra)
+    final_reply = await generate(final_history, system_context)
     return SupervisedReply(final_reply, True, worker_thread_id, worker_usage)
 
 

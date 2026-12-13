@@ -1,6 +1,6 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=44";
+import { initChat } from "./chat.js?v=45";
 import { initMemoryPanel } from "./memory_panel.js?v=42";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=43";

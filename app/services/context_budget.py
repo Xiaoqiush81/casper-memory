@@ -1,5 +1,51 @@
 """Bound text sent to models, without changing the source history."""
 import os
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ContextPart:
+    label: str
+    text: str
+    sources: list[str] = field(default_factory=list)
+
+    def metadata(self):
+        return {"label": self.label, "tokens": estimate_tokens(self.text), "sources": self.sources}
+
+
+class ContextParts:
+    """One budget and one source report for built-ins and plugins."""
+
+    header = "[本轮参考资料]\n"
+    boundary = "\n\n[当前用户消息，请只回应这一条]\n"
+
+    def __init__(self, remaining):
+        self.remaining = remaining - estimate_tokens(self.header + self.boundary)
+        self.reports = []
+        self.texts = []
+
+    @property
+    def available(self):
+        return self.remaining - (1 if self.texts else 0)
+
+    def add(self, part):
+        report = part.metadata()
+        if not part.text or report["tokens"] > self.available:
+            return False
+        self.remaining = self.available - report["tokens"]
+        self.texts.append(part.text)
+        self.reports.append(report)
+        return True
+
+    def fit(self, label, items, render, *, history_source=True):
+        while items:
+            sources = [m["id"] for m in items] if history_source else []
+            if self.add(ContextPart(label, render(items), sources)):
+                break
+            items.pop()
+
+    def render(self):
+        return self.header + "\n\n".join(self.texts) + self.boundary if self.texts else ""
 
 
 def estimate_tokens(text: str) -> int:

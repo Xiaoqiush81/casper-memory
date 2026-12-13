@@ -3,29 +3,22 @@ import logging
 import os
 from importlib import import_module
 
-from ..services.context_budget import estimate_tokens
+from ..services.context_budget import ContextParts
 
 CONTEXT_PLUGINS = {"summary": ".summary"}
 
 
-def context_parts(chat, before, query, budget, stats):
-    parts = []
+def add_context_parts(parts: ContextParts, chat, before, query, displaced):
     enabled = {key.strip() for key in os.getenv("CASPER_CONTEXT_PLUGINS", "summary").split(",")}
     for name, module in CONTEXT_PLUGINS.items():
+        budget = parts.available
         if name not in enabled or budget <= 0:
             continue
         try:
             provide = import_module(module, __name__).provide
-            text, sources = provide(chat, before, query, budget)
-            cost = estimate_tokens(text)
-            if cost > budget:
+            part = provide(chat, before, query, budget, displaced=displaced)
+            if part and not parts.add(part):
                 raise ValueError("context budget exceeded")
-            stats[f"{name}_sources"] = sources
-            stats[f"{name}_count"] = len(sources)
-            stats[f"{name}_tokens"] = cost
-            parts.append(text)
-            budget -= cost
         except Exception as exc:
             logging.getLogger(__name__).exception("Context plugin failed: %s", name)
-            stats.setdefault("plugin_errors", {})[name] = type(exc).__name__
-    return "".join(parts)
+            parts.reports.append({"label": name, "error": type(exc).__name__})
