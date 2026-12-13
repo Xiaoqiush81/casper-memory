@@ -292,32 +292,32 @@ button { color: inherit; }
 .user .bubble { background: var(--user-bubble); color: var(--user-bubble-text); border-top-right-radius: 6px; }
 
 /* Custom bubble styles */
-:root[data-bubble-style="soft"] .assistant .bubble {
+:where(:root[data-bubble-style="soft"]) .assistant .bubble {
   background: color-mix(in srgb, var(--panel-soft) 72%, transparent);
   backdrop-filter: blur(14px);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
 }
-:root[data-bubble-style="soft"] .user .bubble {
+:where(:root[data-bubble-style="soft"]) .user .bubble {
   background: linear-gradient(135deg, var(--user-bubble), color-mix(in srgb, var(--accent-strong) 82%, var(--user-bubble)));
   box-shadow: 0 4px 18px color-mix(in srgb, var(--user-bubble) 24%, transparent);
 }
-:root[data-bubble-style="outline"] .assistant .bubble {
+:where(:root[data-bubble-style="outline"]) .assistant .bubble {
   background: transparent;
   border: 1px solid color-mix(in srgb, var(--line) 120%, var(--muted) 25%);
 }
-:root[data-bubble-style="outline"] .user .bubble {
+:where(:root[data-bubble-style="outline"]) .user .bubble {
   background: color-mix(in srgb, var(--user-bubble) 14%, transparent);
   color: var(--text);
   border: 1px solid color-mix(in srgb, var(--user-bubble) 50%, transparent);
 }
-:root[data-bubble-style="flat"] .assistant .bubble {
+:where(:root[data-bubble-style="flat"]) .assistant .bubble {
   max-width: 100%;
   padding: 4px 2px;
   background: transparent;
   border: 0;
   border-radius: 0;
 }
-:root[data-bubble-style="flat"] .user .bubble {
+:where(:root[data-bubble-style="flat"]) .user .bubble {
   border-radius: calc(var(--radius) * 0.85);
 }
 
@@ -638,10 +638,24 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 [data-panel] :is(.provider-panel,.theme-form,[data-pane]) { min-width: 0; }
 [data-panel=memory] .billing-card { margin: var(--panel-space); }
 .theme-preview { display: grid; gap: 8px; border-radius: var(--radius); padding: 14px; background: var(--background); }
-.theme-preview .bubble { width: fit-content; padding: 9px 14px; }
-.theme-preview .user .bubble { margin-left: auto; }
+:where(.theme-preview) .bubble { padding: 9px 14px; }
+.theme-preview .message { margin: 0; animation: none; }
 @media (max-width: 480px) {
   [data-panel] :is(input,textarea,select) { font-size: 16px; }
   [data-panel] .dialog-head p { font-size: .8rem; }
   .theme-colors { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.css-toolbar, .css-toolbar label { display: flex; align-items: center; gap: 8px; }
+.css-toolbar { justify-content: space-between; font-weight: 600; }
+.css-toolbar label:last-child { font-size: .88rem; font-weight: 500; min-height: 44px; }
+.css-toolbar input { width: 18px; height: 18px; accent-color: var(--accent); }
+.css-editor { min-width: 0; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.css-editor textarea {
+  width: 100%; min-height: 9rem; height: clamp(9rem, 22dvh, 22rem); resize: vertical;
+  background: var(--background); color: var(--text); padding: 14px;
+  border: 1px solid var(--line); border-radius: 14px; tab-size: 2;
+  font: 16px/1.55 ui-monospace, "Cascadia Code", monospace;
+}
+.css-editor textarea:focus { outline: 2px solid var(--accent); }
+.css-editor small { line-height: 1.5; color: var(--muted); }

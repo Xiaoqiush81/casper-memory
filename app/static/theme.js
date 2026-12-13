@@ -97,9 +97,24 @@ function brightness(color) {
 }
 
 export function initTheme({ elements, closeSidebar }) {
-  const selectPane = panel(elements.themeDialog, ["预设", "排版", "配色"]);
+  const selectPane = panel(elements.themeDialog, ["预设", "排版", "配色", "CSS"]);
+
+  const editor = $("#themeCss");
+  const enabled = $("#cssEnabled");
+  const sheet = $("#customCss");
+  const recovery = new URLSearchParams(location.search).has("no-css");
+  let saved;
+
+  function previewCss() {
+    $("#cssRecovery").hidden = !recovery || enabled.checked;
+    const css = enabled.checked ? editor.value : "";
+    if (sheet.textContent !== css) sheet.textContent = css;
+  }
 
   function applyThemeDocument(theme) {
+    editor.value = theme.custom_css ?? "";
+    enabled.checked = theme.css_enabled !== false;
+    previewCss();
     const tokens = { ...DEFAULT_STYLE, ...(theme.tokens || {}) };
     const root = document.documentElement;
     const style = $("#themeTokens").sheet.cssRules[0].style;
@@ -143,13 +158,15 @@ export function initTheme({ elements, closeSidebar }) {
     for (const [key, selector] of Object.entries(THEME_SELECT_FIELDS)) tokens[key] = $(selector).value;
     tokens.radius = Number($("#themeRadius").value);
     tokens.font_size = Number($("#themeFontSize").value);
-    return { version: 1, name: $("#themeName").value.trim(), tokens };
+    return { version: 1, name: $("#themeName").value.trim(), tokens, custom_css: editor.value, css_enabled: enabled.checked };
   }
 
   async function loadTheme() {
     const payload = await api("/api/theme");
-    applyThemeDocument(payload.document);
-    return payload.document;
+    saved = payload.document;
+    if (recovery) saved.css_enabled = false;
+    applyThemeDocument(saved);
+    return saved;
   }
 
   async function openTheme() {
@@ -162,12 +179,16 @@ export function initTheme({ elements, closeSidebar }) {
   async function saveTheme(event) {
     event.preventDefault();
     const payload = await api("/api/theme", { method: "PUT", body: JSON.stringify(themeFromForm()) });
-    applyThemeDocument(payload.document);
+    saved = payload.document;
+    applyThemeDocument(saved);
     toast(`主题“${payload.document.name}”已住进宅邸`);
   }
 
   $("#openTheme").addEventListener("click", () => openTheme().catch((error) => toast(error.message)));
-  $("#closeTheme").addEventListener("click", () => loadTheme().finally(() => elements.themeDialog.close()));
+  $("#closeTheme").addEventListener("click", () => elements.themeDialog.close());
+  elements.themeDialog.addEventListener("close", () => applyThemeDocument(saved));
+  editor.addEventListener("input", previewCss);
+  enabled.addEventListener("change", previewCss);
   $("#themeForm").addEventListener("submit", (event) => saveTheme(event).catch((error) => toast(error.message)));
   $("#exportTheme").addEventListener("click", () => {
     const theme = themeFromForm();
@@ -176,7 +197,7 @@ export function initTheme({ elements, closeSidebar }) {
   for (const button of document.querySelectorAll("[data-theme-preset]")) {
     button.addEventListener("click", () => {
       const preset = THEME_PRESETS[button.dataset.themePreset];
-      if (preset) applyThemeDocument(preset);
+      if (preset) applyThemeDocument({ ...preset, custom_css: editor.value, css_enabled: enabled.checked });
     });
   }
   const preview = () => applyThemeDocument(themeFromForm());
@@ -189,6 +210,10 @@ export function initTheme({ elements, closeSidebar }) {
     if (!file) return;
     try {
       const doc = JSON.parse(await file.text());
+      if (typeof doc.name !== "string" || !doc.tokens || typeof (doc.custom_css ?? "") !== "string") {
+        throw new Error("请选择小家导出的主题 JSON");
+      }
+      if (recovery) doc.css_enabled = false;
       applyThemeDocument(doc);
       toast("主题已载入；确认后点击保存");
     } catch (error) {
@@ -196,10 +221,6 @@ export function initTheme({ elements, closeSidebar }) {
     } finally {
       event.target.value = "";
     }
-  });
-  elements.themeDialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    loadTheme().finally(() => elements.themeDialog.close());
   });
 
   return { loadTheme };

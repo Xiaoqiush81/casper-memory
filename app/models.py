@@ -160,3 +160,5 @@ class ThemeDocument(BaseModel):
     version: int = Field(default=1, ge=1)
     name: str = Field(min_length=1, max_length=80)
     tokens: ThemeTokens
+    custom_css: str = ""
+    css_enabled: bool = True

@@ -30,6 +30,7 @@ def test_theme_round_trip_uses_portable_json(tmp_path, monkeypatch):
 
     assert payload["document"]["name"] == "测试小家"
     assert json.loads(target.read_text(encoding="utf-8"))["tokens"]["radius"] == 21
+    assert payload["document"]["custom_css"] == ""
     # Legacy themes without new layout tokens receive safe defaults.
     assert payload["document"]["tokens"]["font_family"] == "sans"
     assert payload["document"]["tokens"]["bubble_style"] == "classic"
@@ -41,6 +42,8 @@ def test_theme_custom_style_tokens_round_trip(tmp_path, monkeypatch):
     document = ThemeDocument.model_validate({
         "version": 1,
         "name": "樱雾自定义",
+        "custom_css": "/* 樱雾 */\n.user .bubble { border-radius: 20px; }",
+        "css_enabled": False,
         "tokens": {
             "background": "#fbf4f6",
             "panel": "#ffffff",
@@ -62,6 +65,7 @@ def test_theme_custom_style_tokens_round_trip(tmp_path, monkeypatch):
     })
 
     payload = theme_service.save_theme(document)
+    assert theme_service.load_theme(target) == document
     tokens = payload["document"]["tokens"]
     assert tokens["font_family"] == "rounded"
     assert tokens["font_size"] == 16

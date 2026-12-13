@@ -12,9 +12,10 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
     <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=48" />
+    <link rel="stylesheet" href="/assets/styles.css?v=49" />
     <link rel="stylesheet" href="/assets/choices.css?v=38" />
     <style id="themeTokens">:root {}</style>
+    <style id="customCss"></style>
     <title>Casper 小家</title>
   </head>
   <body>
@@ -212,8 +213,8 @@
       </div>
       <form id="themeForm" class="theme-form">
         <div class="theme-preview" aria-label="对话预览">
-          <div class="user"><div class="bubble">今天的小家好看吗？</div></div>
-          <div class="assistant"><div class="bubble">好看，给小猪留了盏灯。</div></div>
+          <div class="message user"><div class="bubble">今天的小家好看吗？</div></div>
+          <div class="message assistant"><div class="bubble">好看，给小猪留了盏灯。</div></div>
         </div>
         <label class="theme-name"><span>主题名称</span><input id="themeName" maxlength="80" required /></label>
         <div class="theme-section" data-pane="预设">
@@ -292,6 +293,16 @@
             <label><input id="themeUserBubble" type="color" /><span>小猪气泡</span></label>
           </div>
         </div>
+        <section class="theme-section css-editor" data-pane="CSS">
+          <div class="css-toolbar">
+            <label for="themeCss">自定义 CSS</label>
+            <label><input type="checkbox" id="cssEnabled" checked />启用样式</label>
+          </div>
+          <textarea id="themeCss" rows="8" spellcheck="false" autocorrect="off" autocapitalize="off"
+            placeholder=".user .bubble {&#10;  border-radius: 24px;&#10;  background: #ffc9db;&#10;}"></textarea>
+          <small>实时预览整页。取消勾选可保留代码。只导入信任的主题。</small>
+          <small id="cssRecovery" hidden>已临时停用自定义样式。可修改代码后重新勾选。</small>
+        </section>
         <div class="theme-actions">
           <label class="file-button compact">导入主题<input id="themeImport" type="file" accept=".json,application/json" /></label>
           <button class="ghost" id="exportTheme" type="button">导出主题</button>
@@ -405,6 +416,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </dialog>
-    <script src="/assets/app.js?v=48" type="module"></script>
+    <script src="/assets/app.js?v=49" type="module"></script>
   </body>
 </html>
