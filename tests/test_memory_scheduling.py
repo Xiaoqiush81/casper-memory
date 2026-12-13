@@ -516,3 +516,59 @@ def test_time_context_clock_scope_and_prefix(tmp_path, monkeypatch):
     assert first.system == second.system and first.history[:-1] == second.history[:-1]
     assert "09:13" in second.history[-1]["content"] and "其他可见窗口" not in second.history[-1]["content"]
     assert recent_history(chat)[-1]["content"] == "咪"
+
+
+def test_life_tracks_dates_updates_visibility_and_expiry(tmp_path, monkeypatch):
+    from datetime import date, datetime, time, timedelta
+
+    from app.plugins.life import provide
+    from app.services.conversation_history import change_message, update_conversation_record
+
+    path = _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    peer = create_conversation()["id"]
+    today = date.today()
+
+    def past(text, days):
+        item = runtime.append_user_message(peer, text)
+        stamp = datetime.combine(today - timedelta(days=days), time(12)).timestamp()
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE messages SET created_at=? WHERE id=?", (stamp, item["id"]))
+        return item["id"]
+
+    past("明天要去拔牙。", 2)
+    moved = past("拔牙改到明天下午。", 1)
+    past("明天有考试。", 1)
+    past("明天去看电影。", 4)
+    past("这几天感冒了。", 1)
+    runtime.append_user_message(peer, "考试取消了。感冒好了。")
+    runtime.append_user_message(peer, "比如明天要去开会。明天去上课吗？今天好开心。")
+    current = runtime.append_user_message(chat, "今天有什么安排？")
+
+    def build():
+        return provide(chat, current["id"], "", 220, current=current)
+
+    part = build()
+    assert part.sources == [moved] and f"原定今天 {today}" in part.text
+    update_conversation_record(peer, cross_recall=False)
+    assert build() is None
+    update_conversation_record(peer, cross_recall=True)
+    change_message(peer, moved, "拔牙取消了。")
+    assert build() is None
+
+
+def test_life_distinguishes_shared_location_and_weekend(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+
+    from app.plugins.life import provide
+
+    _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    runtime.append_user_message(chat, "明天去医院拿药。")
+    runtime.append_user_message(chat, "明天去医院拔牙。")
+    runtime.append_user_message(chat, "周末去看电影。")
+    current = runtime.append_user_message(chat, "拔牙取消了。还有什么安排？")
+    part = provide(chat, current["id"], "", 220, current=current)
+    saturday = date.today() + timedelta(days=5 - date.today().weekday())
+    assert f"{saturday}至{saturday + timedelta(days=1)}" in part.text
+    assert "拿药" in part.text and "拔牙" not in part.text

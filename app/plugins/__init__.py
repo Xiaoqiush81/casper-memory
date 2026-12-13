@@ -5,7 +5,7 @@ from importlib import import_module
 
 from ..services.context_budget import ContextParts
 
-CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal"}
+CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal", "life": ".life"}
 
 
 def add_context_parts(parts: ContextParts, chat, before, query, displaced, current):

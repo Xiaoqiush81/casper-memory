@@ -52,31 +52,40 @@ def history_scope(db, chat, before=None):
     return f"c.id != :chat AND {allowed}", {"project": current["project_id"]}
 
 
-def opening_history(chat, known=()):
-    """One recent substantive user passage per window, never stored as a fact."""
+def recent_user_rows(chat, *, include_current=False):
+    """A bounded week of visible user evidence for opening and continuity."""
     with database() as db:
         scope, params = history_scope(db, chat)
         if not params:
             return []
-        rows = db.execute(f"""
+        if include_current:
+            scope = f"c.id=:chat OR ({scope})"
+        return db.execute(f"""
             SELECT m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title,
                    c.project_id IS :project AS nearby,substr(m.content,1,240) AS content
             FROM active_conversations c JOIN visible_messages m ON c.id=m.conversation_id
-            WHERE {scope} AND m.created_at >= :since AND m.role='user' AND length(trim(m.content))>=6
-            ORDER BY m.created_at DESC LIMIT 80
-        """, dict(params, chat=chat, since=time.time() - 7 * 86400))
-        now = time.time()
-        # Rank plans and decisions among recent messages, without turning them into facts.
-        ranked = []
-        for row in rows:
-            plan = bool(re.search("决定|下一步|约定|待办|计划|正在|完成", row["content"]))
-            if len(row["content"].strip()) < 10 and not plan:
-                continue
-            # Local affinity and plans can break near ties, never outweigh weeks of age.
-            age = max(0, now - row["created_at"])
-            ranked.append((age - 86400 * row["nearby"] - 21600 * plan, row))
-        ordered = (row for _, row in sorted(ranked, key=lambda pair: pair[0]))
-        return _distinct(ordered, set(known), set(), 3)
+            WHERE ({scope}) AND m.created_at >= :since AND m.role='user'
+              AND length(trim(m.content)) >= :minimum
+            ORDER BY m.created_at DESC,m.id DESC LIMIT 80
+        """, dict(params, chat=chat, since=time.time() - 7 * 86400,
+                  minimum=2 if include_current else 6)).fetchall()
+
+
+def opening_history(chat, known=()):
+    """One recent substantive user passage per window, never stored as a fact."""
+    rows = recent_user_rows(chat)
+    now = time.time()
+    # Rank plans and decisions among recent messages, without turning them into facts.
+    ranked = []
+    for row in rows:
+        plan = bool(re.search("决定|下一步|约定|待办|计划|正在|完成", row["content"]))
+        if len(row["content"].strip()) < 10 and not plan:
+            continue
+        # Local affinity and plans can break near ties, never outweigh weeks of age.
+        age = max(0, now - row["created_at"])
+        ranked.append((age - 86400 * row["nearby"] - 21600 * plan, row))
+    ordered = (row for _, row in sorted(ranked, key=lambda pair: pair[0]))
+    return _distinct(ordered, set(known), set(), 3)
 
 
 def _distinct(rows, seen, windows, limit):
