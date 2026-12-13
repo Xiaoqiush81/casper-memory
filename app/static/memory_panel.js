@@ -1,6 +1,9 @@
+import { panel } from "./panels.js";
 import { $, api, toast } from "./ui.js";
 
 export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling }) {
+  const selectPane = panel(elements.memoryDialog, ["我的记忆", "写记忆", "提炼"]);
+
   async function extractMemories(before = "") {
     const id = state.currentId;
     const status = $("#extractStatus");
@@ -150,6 +153,7 @@ ${old.content}`;
   }
 
   function editMemory(memory) {
+    selectPane("写记忆");
     $("#memoryId").value = memory.id;
     $("#memoryTitle").value = memory.title;
     $("#memoryContent").value = memory.content;
@@ -162,6 +166,7 @@ ${old.content}`;
   }
 
   function resetMemoryForm() {
+    selectPane();
     $("#memoryForm").reset();
     $("#memoryId").value = "";
     $("#memoryImportance").value = "3";
@@ -172,6 +177,7 @@ ${old.content}`;
   function openMemory() {
     loadMemories().then(() => {
       closeSidebar();
+      selectPane();
       elements.memoryDialog.showModal();
     }).catch(error => toast(error.message));
   }

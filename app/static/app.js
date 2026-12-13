@@ -1,11 +1,11 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { initLibrary } from "./library.js?v=47";
 import { $, api, toast } from "./ui.js";
-import { initChat } from "./chat.js?v=46";
-import { initMemoryPanel } from "./memory_panel.js?v=42";
+import { initChat } from "./chat.js?v=48";
+import { initMemoryPanel } from "./memory_panel.js?v=48";
 import { initNotifications } from "./notifications.js?v=2";
-import { initProviderPanel } from "./provider_panel.js?v=43";
-import { initTheme } from "./theme.js?v=47";
+import { initProviderPanel } from "./provider_panel.js?v=48";
+import { initTheme } from "./theme.js?v=48";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
 

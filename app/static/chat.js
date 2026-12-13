@@ -183,13 +183,31 @@ export function initChat({ state, elements, loadConversations, createConversatio
     elements.send.disabled = true;
     elements.send.ariaBusy = "true";
     elements.attach.disabled = true;
+    let preview, output;
+    const list = elements.messages;
+    const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    function onDelta(text) {
+      if (state.currentId !== conversationId) return;
+      const pinned = nearBottom();
+      if (!preview) {
+        const top = list.scrollTop;
+        preview = addMessage("assistant", "");
+        output = preview.querySelector(".bubble").appendChild(document.createTextNode(""));
+        if (!pinned) list.scrollTop = top;
+      }
+      output.appendData(text);
+      if (pinned) list.scrollTop = list.scrollHeight;
+    }
     try {
       const result = generate
-        ? await api(`/api/conversations/${conversationId}/generate`, {method: "POST"})
-        : await api(queue ? "/api/chat/pending" : "/api/chat", {
+        ? await api(`/api/conversations/${conversationId}/generate?stream=true`, {method: "POST", onDelta})
+        : await api(queue ? "/api/chat/pending" : "/api/chat?stream=true", {
+            onDelta: queue ? undefined : onDelta,
             method: "POST",
             body: JSON.stringify({conversation_id: conversationId, message, attachment_ids: attachments.map(item => item.id)}),
           });
+      const readingAt = preview && !nearBottom() ? list.scrollTop : null;
+      preview?.remove();
       if (queue) {
         if (state.currentId === conversationId) {
           messageActions(outgoing, {id: result.id, delivery: "pending"});
@@ -214,6 +232,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
           memories: result.memories, model: result.model, usage: result.usage, stats: result.context_stats,
         });
         messageActions(reply, result.message);
+        if (readingAt !== null) list.scrollTop = readingAt;
       }
       loadConversations().catch(error => toast(error.message));
       if (result.usage) loadBilling().catch(error => toast(error.message));
@@ -226,6 +245,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         toast(`${warning}本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字、历史参考 ${sources} 段`);
       }
     } catch (error) {
+      preview?.remove();
       toast(error.message);
       if (state.currentId === conversationId) {
         if (queue) {

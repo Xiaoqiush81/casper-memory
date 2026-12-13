@@ -66,6 +66,7 @@ from .services.projects import (
 )
 from .services.recall import reply_sources
 from .services.runtime import run_turn, writing_chat
+from .services.streaming import stream_reply
 from .services.subject import list_subject_state, update_subject_state
 from .services.theme import save_theme, theme_payload
 
@@ -242,12 +243,16 @@ async def modify_message(chat_id: str, message_id: str, request: Request, payloa
 
 
 @app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
-async def generate_pending(conversation_id: str, tasks: BackgroundTasks):
+async def generate_pending(conversation_id: str, tasks: BackgroundTasks, stream: bool = False):
+    if stream:
+        return stream_reply(_chat_reply, tasks, conversation_id, None)
     return await _chat_reply(tasks, conversation_id, None)
 
 
 @app.post("/api/chat", dependencies=api_dependencies)
-async def chat(payload: ChatRequest, tasks: BackgroundTasks) -> dict[str, object]:
+async def chat(payload: ChatRequest, tasks: BackgroundTasks, stream: bool = False):
+    if stream:
+        return stream_reply(_chat_reply, tasks, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
     return await _chat_reply(tasks, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
 
 

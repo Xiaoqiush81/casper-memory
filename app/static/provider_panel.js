@@ -1,3 +1,4 @@
+import { panel } from "./panels.js";
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast } from "./ui.js";
 import { initBilling } from "./billing.js";
@@ -5,6 +6,8 @@ import { initBilling } from "./billing.js";
 const PRICE_FIELDS = ["#providerInputPrice", "#providerCachedPrice", "#providerOutputPrice"];
 
 export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
+  const selectPane = panel(elements.providerDialog, ["模型档案", "配置 API", "用量预算"]);
+
   let modelPrices;
   const loadBilling = initBilling(prices => {
     modelPrices = prices;
@@ -138,6 +141,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
   }
 
   function editProviderProfile(profile) {
+    selectPane("配置 API");
     $("#providerProfileId").value = profile.id;
     $("#providerProfileName").value = profile.name;
     $("#providerPreset").value = "custom";
@@ -271,7 +275,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     if (!profiles.length) {
       const empty = document.createElement("p");
       empty.className = "provider-note";
-      empty.textContent = "还没有 API 模型档案。下面可以存一只新的打工器官咪。";
+      empty.textContent = "还没有 API 模型档案。点「配置 API」添加。";
       list.append(empty);
     }
     for (const profile of profiles) {
@@ -350,17 +354,19 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       await api("/api/provider-profiles", { method: "POST", body: JSON.stringify(payload) });
     }
     resetProviderForm();
+    selectPane();
     toast("模型档案已保存并启用");
     await Promise.all([loadProviderProfiles(), refreshHealth()]);
   }
 
-  async function openProvider() {
+  async function openProvider(pane) {
+    selectPane(pane);
     await Promise.all([loadProviderProfiles(), loadBilling()]);
     closeSidebar();
     elements.providerDialog.showModal();
   }
 
-  elements.billingIndicator.addEventListener("click", () => openProvider().catch((error) => toast(error.message)));
+  elements.billingIndicator.addEventListener("click", () => openProvider("用量预算").catch((error) => toast(error.message)));
   $("#openProvider").addEventListener("click", () => openProvider().catch((error) => toast(error.message)));
   $("#closeProvider").addEventListener("click", () => elements.providerDialog.close());
   $("#providerForm").addEventListener("submit", (event) => saveProviderProfile(event).catch((error) => toast(error.message)));

@@ -1,3 +1,4 @@
+import { panel } from "./panels.js";
 import { $, api, toast, downloadJson } from "./ui.js";
 
 const FONT_STACKS = {
@@ -96,6 +97,8 @@ function brightness(color) {
 }
 
 export function initTheme({ elements, closeSidebar }) {
+  const selectPane = panel(elements.themeDialog, ["预设", "排版", "配色"]);
+
   function applyThemeDocument(theme) {
     const tokens = { ...DEFAULT_STYLE, ...(theme.tokens || {}) };
     const root = document.documentElement;
@@ -152,6 +155,7 @@ export function initTheme({ elements, closeSidebar }) {
   async function openTheme() {
     await loadTheme();
     closeSidebar();
+    selectPane();
     elements.themeDialog.showModal();
   }
 

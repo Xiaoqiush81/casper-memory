@@ -8,13 +8,13 @@ const handler = source.slice(source.indexOf('async function sendMessage('), sour
 
 for (const fails of [false, true]) {
   test(`a late ${fails ? 'error' : 'reply'} stays out of another conversation`, async () => {
-    let resolve, reject, sent;
+    let resolve, reject, sent, preview;
     const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
     const messages = [];
     const context = {
       state: { currentId: 'original', attachments: [] },
       elements: { input: { value: 'hello', focus() {} }, send: {}, attach: {}, model: {} },
-      api: async (path, options) => { sent = JSON.parse(options.body); return pending; },
+      api: async (path, options) => { preview = options.onDelta; sent = JSON.parse(options.body); return pending; },
       addMessage: (...args) => messages.push(args),
       renderAttachments() {}, resizeInput() {}, toast() {}, loadConversations: async () => {}, refreshHealth: async () => {},
     };
@@ -22,6 +22,7 @@ for (const fails of [false, true]) {
     vm.runInContext(handler, context);
     const running = context.sendMessage({ preventDefault() {} });
     context.state.currentId = 'other';
+    preview('late text');
     if (fails) reject(new Error('network failed'));
     else resolve({ message: { content: 'reply' }, memories: [], model: 'test', provider: 'test' });
     await running;

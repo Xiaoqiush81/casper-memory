@@ -1,0 +1,106 @@
+"""Short-lived stdio connections shared by the model picker and interactive chat."""
+import json
+import queue
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+
+from .codex_runner import CodexResult
+
+
+class _Connection:
+    def __init__(self, process, timeout):
+        self.process = process
+        self.deadline = time.monotonic() + timeout
+        self.events = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            for line in self.process.stdout:
+                try:
+                    self.events.put(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        finally:
+            self.events.put(None)
+
+    def send(self, payload):
+        self.process.stdin.write(json.dumps(payload) + "\n")
+        self.process.stdin.flush()
+
+    def receive(self):
+        try:
+            event = self.events.get(timeout=max(0, self.deadline - time.monotonic()))
+        except queue.Empty as exc:
+            raise TimeoutError("Codex 响应超时") from exc
+        if event is None:
+            raise RuntimeError("Codex 连接提前结束")
+        if "method" in event and "id" in event:
+            self.send({"id": event["id"], "error": {"code": -32601, "message": "Interactive requests unavailable"}})
+        return event
+
+    def request(self, key, method, params):
+        self.send({"id": key, "method": method, "params": params})
+        while True:
+            message = self.receive()
+            if message.get("id") == key and "method" not in message:
+                if "error" in message:
+                    raise RuntimeError(f"Codex {method} 失败：{message['error']['message']}")
+                return message["result"]
+
+
+@contextmanager
+def app_server(timeout, *, search=False, cwd=None, executable="codex"):
+    command = [executable, "app-server", "--listen", "stdio://"]
+    if search:
+        command += ["-c", 'web_search="live"']
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, encoding="utf8", bufsize=1)
+    try:
+        rpc = _Connection(process, timeout)
+        rpc.request(1, "initialize", {"clientInfo": {"name": "casper-memory", "version": "0.1.0"}})
+        rpc.send({"method": "initialized"})
+        yield rpc
+    finally:
+        process.stdin.close()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def stream_codex(prompt, runner, settings, mode, emit):
+    with app_server(runner.timeout, search=mode != "disabled", cwd=runner.workdir, executable=runner.executable) as rpc:
+        thread = rpc.request(2, "thread/start", {
+            "ephemeral": True, "model": settings.model or None, "cwd": str(runner.workdir),
+            "approvalPolicy": "never", "sandbox": "workspace-write" if mode == "workspace-write" else "read-only",
+        })["thread"]["id"]
+        rpc.request(3, "turn/start", {"threadId": thread, "input": [{"type": "text", "text": prompt}],
+                                      "effort": settings.reasoning_effort or None})
+        answer, usage = "", {}
+        visible = None
+        while True:
+            event = rpc.receive()
+            method, data = event.get("method"), event.get("params", {})
+            if data.get("threadId") != thread:
+                continue
+            item = data.get("item", {})
+            if method == "item/started" and item.get("type") == "agentMessage":
+                visible = item["id"] if item.get("phase") != "commentary" else None
+            elif method == "item/agentMessage/delta" and visible and data.get("itemId") == visible:
+                emit(data["delta"])
+            elif method == "item/completed" and item.get("type") == "agentMessage" and item.get("phase") != "commentary":
+                answer = item["text"]
+            elif method == "thread/tokenUsage/updated":
+                totals = data["tokenUsage"]["total"]
+                usage = {"input_tokens": totals["inputTokens"], "output_tokens": totals["outputTokens"],
+                         "cached_input_tokens": totals["cachedInputTokens"]}
+            elif method == "turn/completed":
+                turn = data["turn"]
+                if turn["status"] != "completed" or not answer:
+                    reason = (turn.get("error") or {}).get("message", "没有收到完整回答")
+                    raise RuntimeError(f"Codex 对话失败：{reason}")
+                return CodexResult(answer, thread, usage)

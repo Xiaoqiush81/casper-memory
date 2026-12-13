@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
     <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=47" />
+    <link rel="stylesheet" href="/assets/styles.css?v=48" />
     <link rel="stylesheet" href="/assets/choices.css?v=38" />
     <style id="themeTokens">:root {}</style>
     <title>Casper 小家</title>
@@ -27,7 +27,7 @@
         <div class="drawer-scroll">
           <button class="drawer-row" data-open="openMemory"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 5l5 14M3 4h2M8 4h2M13 5l2-.6"/></svg>记忆库</button>
           <button class="drawer-row" id="projects"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 11h18"/></svg>项目</button>
-          <button class="drawer-row" data-open="openProvider"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>模型接口</button>
+          <button class="drawer-row" data-open="openProvider"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>模型配置</button>
           <button class="drawer-row" data-open="openTheme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c4 0-1-6 4-6h2c6 0 4-12-6-12ZM7 11h.6M10 7h.6M15 7h.6M18 11h.6"/></svg>装扮小家</button>
           <h2 id="historyHeading">最近</h2>
           <nav id="conversationList" aria-label="最近的未归类对话"></nav>
@@ -120,7 +120,7 @@
           </label>
           <button class="ghost full" id="openMemory">记忆管理</button>
           <button class="ghost full" id="openPersonality">人格配置</button>
-          <button class="ghost full" id="openProvider">模型接口</button>
+          <button class="ghost full" id="openProvider">模型配置</button>
           <button class="ghost full" id="openPush">回复通知</button>
           <button class="ghost full" id="openTheme">装扮小家</button>
       </div>
@@ -152,7 +152,7 @@
       </div>
     </dialog>
 
-    <dialog id="memoryDialog">
+    <dialog id="memoryDialog" data-panel="memory">
       <div class="dialog-head">
         <div>
           <h2>记忆管理</h2>
@@ -160,14 +160,14 @@
         </div>
         <button class="icon-button" id="closeMemory" aria-label="关闭">×</button>
       </div>
-      <section class="billing-card">
+      <section class="billing-card" data-pane="提炼">
         <strong>从当前对话提炼候选</strong>
         <p>每批最多 12 条尚未处理的用户消息，每条取前 500 字。交给当前模型处理，使用 API 时会计费。</p>
         <div><button id="extractRecent" class="ghost" type="button">下一批未处理</button>
           <button id="extractOlder" class="ghost" type="button" hidden>更早一批</button></div>
         <p id="extractStatus" role="status"></p>
       </section>
-      <form id="memoryForm" class="memory-form">
+      <form id="memoryForm" data-pane="写记忆" class="memory-form">
         <input id="memoryId" type="hidden" />
         <input id="memoryTitle" placeholder="记忆标题" maxlength="160" required />
         <textarea id="memoryContent" placeholder="记忆内容" maxlength="20000" required></textarea>
@@ -196,22 +196,27 @@
         </div>
         <button class="ghost" id="cancelMemoryEdit" type="button" hidden>取消编辑</button>
       </form>
-      <div class="memory-toolbar"><label>查看 <select id="memoryFilter"><option value="">全部记忆</option><option value="active">已启用</option><option value="candidate">候选</option><option value="archived">已删除 / 归档</option><option value="rejected">已拒绝</option></select></label></div>
-      <div class="memory-list" id="memoryList"></div>
+      <section data-pane="我的记忆">
+        <div class="memory-toolbar"><label>查看 <select id="memoryFilter"><option value="">全部记忆</option><option value="active">已启用</option><option value="candidate">候选</option><option value="archived">已删除 / 归档</option><option value="rejected">已拒绝</option></select></label></div>
+        <div class="memory-list" id="memoryList"></div>
+      </section>
     </dialog>
 
-    <dialog id="themeDialog" class="theme-dialog">
+    <dialog id="themeDialog" data-panel="theme" class="theme-dialog">
       <div class="dialog-head">
         <div>
-          <span class="eyebrow">HOME STYLING</span>
           <h2>装扮小家</h2>
           <p>主题保存在本地运行时，电脑和手机会看到同一盏灯。</p>
         </div>
         <button class="icon-button" id="closeTheme" aria-label="关闭">×</button>
       </div>
       <form id="themeForm" class="theme-form">
+        <div class="theme-preview" aria-label="对话预览">
+          <div class="user"><div class="bubble">今天的小家好看吗？</div></div>
+          <div class="assistant"><div class="bubble">好看，给小猪留了盏灯。</div></div>
+        </div>
         <label class="theme-name"><span>主题名称</span><input id="themeName" maxlength="80" required /></label>
-        <div class="theme-section">
+        <div class="theme-section" data-pane="预设">
           <span class="theme-section-title">一键预设</span>
           <div class="theme-presets" aria-label="主题预设">
             <button type="button" data-theme-preset="mansion"><i></i><span>宅邸夜灯</span></button>
@@ -222,7 +227,7 @@
             <button type="button" data-theme-preset="minimal"><i></i><span>极简纯白</span></button>
           </div>
         </div>
-        <div class="theme-section">
+        <div class="theme-section" data-pane="排版">
           <span class="theme-section-title">界面风格与排版</span>
           <div class="theme-layout-grid">
             <label>
@@ -273,7 +278,7 @@
             <label class="radius-control"><span>圆润程度</span><input id="themeRadius" type="range" min="8" max="32" step="1" /><output id="themeRadiusValue">18px</output></label>
           </div>
         </div>
-        <div class="theme-section">
+        <div class="theme-section" data-pane="配色">
           <span class="theme-section-title">自定义配色</span>
           <div class="theme-colors">
             <label><input id="themeBackground" type="color" /><span>背景</span></label>
@@ -295,16 +300,16 @@
       </form>
     </dialog>
 
-    <dialog id="providerDialog">
+    <dialog id="providerDialog" data-panel="models">
       <div class="dialog-head">
         <div>
-          <h2>模型接口</h2>
-          <p>保存多套模型档案，随时切换当前使用的打工器官。</p>
+          <h2>模型配置</h2>
+          <p>切换本机 Codex 或已保存的 API。</p>
         </div>
         <button class="icon-button" id="closeProvider" aria-label="关闭">×</button>
       </div>
       <div class="provider-panel">
-        <section class="billing-card">
+        <section class="billing-card" data-pane="用量预算">
           <div><strong>API 用量与预算</strong><span id="billingSummary">正在读取本地账本…</span></div>
           <select id="billingGroup" aria-label="用量明细"><option value="">收起明细</option><option value="model">按模型</option><option value="conversation">按会话</option><option value="day">按日期</option></select>
           <div id="billingRows" hidden></div>
@@ -314,8 +319,8 @@
             <label><span>本地预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20" /></label><button class="ghost" type="submit">保存额度</button></form>
           <p>仅按本站已定价用量估算，非官方余额。自然月按电脑本地时间计算。暂停在下次美元请求前生效，单次或并发请求仍可能超额。</p>
         </section>
-        <div class="provider-list" id="providerList"></div>
-        <form class="provider-form" id="providerForm">
+        <div class="provider-list" id="providerList" data-pane="模型档案"></div>
+        <form class="provider-form" id="providerForm" data-pane="配置 API">
           <input id="providerProfileId" type="hidden" />
           <label><span>档案名称</span><input id="providerProfileName" maxlength="80" placeholder="例如 DeepSeek 主力" required /></label>
           <label><span>服务预设</span><select id="providerPreset"><option value="custom">其他 / 自定义（地址留空）</option><option value="deepseek">DeepSeek</option><option value="openai-credits">OpenAI API（Pro 赠送 credits）</option><option value="openai">OpenAI API（普通计费）</option></select></label>
@@ -400,6 +405,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </dialog>
-    <script src="/assets/app.js?v=47" type="module"></script>
+    <script src="/assets/app.js?v=48" type="module"></script>
   </body>
 </html>

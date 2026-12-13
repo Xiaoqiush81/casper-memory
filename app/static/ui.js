@@ -7,7 +7,7 @@ let session = { token: (bootToken || savedToken || "").trim() };
 export const $ = (selector) => document.querySelector(selector);
 
 export async function api(path, options = {}) {
-  const { responseType, ...requestOptions } = options;
+  const { responseType, onDelta, ...requestOptions } = options;
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const send = ({ token }) => {
@@ -46,6 +46,9 @@ export async function api(path, options = {}) {
       : detail.detail;
     throw new Error(reason || `【请求失败】${path.split("?")[0]} · HTTP ${response.status}`);
   }
+  if (onDelta && response.headers.get("content-type")?.includes("application/x-ndjson")) {
+    return readTurn(response.body, onDelta);
+  }
   return responseType === "blob" ? response.blob() : response.json();
 }
 
@@ -76,4 +79,23 @@ export function downloadJson(data, filename) {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(link.href);
+}
+
+async function readTurn(body, onDelta) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) throw new Error("回复流中断，请重新打开对话查看结果");
+    const lines = (pending + decoder.decode(value, {stream: true})).split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw new Error(event.error);
+      if (event.result) return event.result;
+      onDelta(event.delta);
+    }
+  }
 }

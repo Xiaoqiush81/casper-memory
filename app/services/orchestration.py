@@ -163,9 +163,7 @@ def _bounded_report(report: str, limit: int | None = None) -> str:
 _SUPERVISOR_PROTOCOL = """You are the supervising conversational model. Decide whether this turn needs a local Codex worker. Use delegate only for bounded work that benefits from inspecting files, running commands, or producing verified technical output. Ordinary conversation, explanation, emotional support, and questions you can answer directly must not be delegated.
 
 Use search when asked to search the web, check sources, or verify time-sensitive public facts. Send only a short public query, no private conversation details or secrets. Do not use web search for personal history.
-Return exactly one JSON object and no markdown:
-{"action":"reply","reply":"your complete user-facing answer"}
-or
+Answer directly in plain text. Only to request a worker, return exactly one JSON object:
 {"action":"delegate","task":"a self-contained worker task with objective, constraints, and verification"}
 or
 {"action":"search","task":"public web query"}

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import queue
-import subprocess
-import threading
 from pathlib import Path
 from typing import Any
+
+from .codex_server import app_server
 
 # Still usable through Codex exec although omitted from the default picker.
 _SHOW_HIDDEN = {"gpt-5.6-sol"}
@@ -18,62 +17,12 @@ def list_codex_models() -> list[dict[str, Any]]:
 
 def _list_live_models(timeout: float = 6.0) -> list[dict[str, Any]]:
     """Ask Codex's app-server for the account's current picker catalog."""
-    process: subprocess.Popen[str] | None = None
-    messages: queue.Queue[dict[str, Any]] = queue.Queue()
     try:
-        process = subprocess.Popen(
-            ["codex", "app-server", "--listen", "stdio://"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
-        assert process.stdin is not None
-        assert process.stdout is not None
-
-        def read_responses() -> None:
-            assert process is not None and process.stdout is not None
-            for line in process.stdout:
-                try:
-                    message = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(message, dict):
-                    messages.put(message)
-
-        threading.Thread(target=read_responses, daemon=True).start()
-        requests = (
-            {
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "clientInfo": {"name": "casper-memory", "version": "0.1.0"},
-                    "capabilities": {},
-                },
-            },
-            {
-                "id": 2,
-                "method": "model/list",
-                "params": {"includeHidden": True, "limit": 100},
-            },
-        )
-        for request in requests:
-            process.stdin.write(json.dumps(request) + "\n")
-        process.stdin.flush()
-
-        while True:
-            message = messages.get(timeout=timeout)
-            if message.get("id") != 2:
-                continue
-            data = (message.get("result") or {}).get("data") or []
+        with app_server(timeout=timeout) as rpc:
+            data = rpc.request(2, "model/list", {"includeHidden": True, "limit": 100})["data"]
             return [_live_model(item) for item in data if _visible_live_model(item)]
-    except (OSError, queue.Empty, TypeError, ValueError):
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError):
         return []
-    finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
 
 
 def _visible_live_model(item: object) -> bool:

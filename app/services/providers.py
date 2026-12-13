@@ -13,6 +13,8 @@ from ..config import ROOT, Settings
 from .attachments import image_data_url
 from .billing import check_budget, record_usage
 from .codex_runner import CodexRunner
+from .codex_server import stream_codex
+from .streaming import preview_sink, read_completion
 
 
 def api_history(history: list[dict], *, responses: bool = False) -> list[dict]:
@@ -69,13 +71,23 @@ async def _post_json(
     settings: Settings, path: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=120) as client:
-        response = await client.post(
-            f"{settings.api_base}{path}",
-            json=payload,
-            headers=_authorization_headers(settings),
-        )
-        response.raise_for_status()
-        data = response.json()
+        url = settings.api_base + path
+        headers = _authorization_headers(settings)
+        if emit := preview_sink():
+            payload = {**payload, "stream": True}
+            if path == "/chat/completions":
+                payload["stream_options"] = {"include_usage": True}
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
+                if response.is_error or "application/json" in response.headers.get("content-type", ""):
+                    await response.aread()
+                    response.raise_for_status()
+                    data = response.json()
+                else:
+                    return await read_completion(response, emit)
+        else:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
     if not isinstance(data, dict):
         raise ProviderConfigurationError("模型 API 返回了无法识别的响应，请核对接口协议")
     return data
@@ -140,14 +152,17 @@ class CodexChatProvider:
             f"SYSTEM CONTEXT:\n{system_context}\n\n"
             "CONVERSATION HISTORY (JSON):\n" + json.dumps(history, ensure_ascii=False)
         )
-        result = await asyncio.to_thread(
-            self.runner.run,
-            prompt,
-            sandbox=self.mode if direct else "read-only",
-            search="auto" if direct else None,
-            model=self.settings.model,
-            reasoning_effort=self.settings.reasoning_effort,
-        )
+        if emit := preview_sink():
+            result = await asyncio.to_thread(stream_codex, prompt, self.runner, self.settings, self.mode, emit)
+        else:
+            result = await asyncio.to_thread(
+                self.runner.run,
+                prompt,
+                sandbox=self.mode if direct else "read-only",
+                search="auto" if direct else None,
+                model=self.settings.model,
+                reasoning_effort=self.settings.reasoning_effort,
+            )
         usage = result.usage or {}
         return ProviderReply(
             content=result.content,
