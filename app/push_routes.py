@@ -13,6 +13,7 @@ from requests import RequestException
 
 from .config import get_settings
 from .db import database
+from .plugins import enabled_plugins, proactive
 
 router = APIRouter(prefix="/api/push")
 SUBJECT = "https://casper-home.kew-casper.workers.dev"
@@ -88,3 +89,22 @@ def test_notification(device: Device):
     if not deliver(None, device.endpoint):
         raise HTTPException(502, "推送未被接收，请检查网络或重新开启通知")
     return {"ok": True}
+
+
+class CheckInSettings(BaseModel):
+    chat: str | None
+
+
+@router.get("/proactive")
+def check_in_settings():
+    selected = proactive.target()
+    return {"chat": selected[0] if selected else None, "available": "life" in enabled_plugins()}
+
+
+@router.put("/proactive")
+def configure_check_in(payload: CheckInSettings):
+    try:
+        proactive.configure(payload.chat)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return check_in_settings()

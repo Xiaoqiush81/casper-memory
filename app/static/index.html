@@ -131,6 +131,8 @@
                 <option value="">未归类</option>
               </select></label>
         <label id="recallOption"><input type="checkbox" id="crossRecall">允许其他窗口检索本对话</label>
+        <label id="checkInOption" hidden><input type="checkbox" id="checkIn">在这里主动问候</label>
+        <small id="checkInHint"></small>
         <button class="ghost" id="deleteConversation">删除对话</button>
         <div class="indicators">
             <button class="pill billing-pill" id="billingIndicator" type="button">计费 $0.00</button>
@@ -387,6 +389,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </dialog>
-    <script src="/assets/app.js?v=45" type="module"></script>
+    <script src="/assets/app.js?v=46" type="module"></script>
   </body>
 </html>

@@ -572,3 +572,57 @@ def test_life_distinguishes_shared_location_and_weekend(tmp_path, monkeypatch):
     saturday = date.today() + timedelta(days=5 - date.today().weekday())
     assert f"{saturday}至{saturday + timedelta(days=1)}" in part.text
     assert "拿药" in part.text and "拔牙" not in part.text
+
+
+def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monkeypatch):
+    from datetime import datetime
+    from app.plugins import proactive
+    from app.services.chat_engine import set_active_engine
+    from app.services.conversation_history import message_page, save_reply
+
+    path = _setup_db(tmp_path, monkeypatch)
+    set_active_engine("codex")
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "life")
+    chat = create_conversation()["id"]
+    calls = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return datetime.now().replace(hour=12)
+
+    async def generate(settings, history, system):
+        calls.append(history)
+        assert "拔牙" in history[-1]["content"]
+        if len(calls) == 2:
+            runtime.append_user_message(chat, "今天改期啦")
+        return providers.ProviderReply("拔牙的事还顺利吗？", "codex-cli", "test", 40, 10)
+
+    def idle():
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE conversations SET updated_at=0")
+            db.execute("DELETE FROM runtime_preferences WHERE key='proactive_attempt'")
+
+    monkeypatch.setattr(proactive, "datetime", Clock)
+    monkeypatch.setattr(proactive, "generate_reply", generate)
+    runtime.append_user_message(chat, "早安")
+    save_reply(chat, "早", {}, [])
+    idle()
+    assert not asyncio.run(proactive.check_in())
+    proactive.configure(chat)
+    assert not asyncio.run(proactive.check_in()) and not calls
+    runtime.append_user_message(chat, "今天下午要去拔牙。")
+    save_reply(chat, "收到", {}, [])
+    idle()
+    assert asyncio.run(proactive.check_in()) == chat
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE conversations SET updated_at=0")
+    assert not asyncio.run(proactive.check_in()) and len(calls) == 1
+    idle()
+    assert not asyncio.run(proactive.check_in()) and len(calls) == 2
+    messages = message_page(chat)
+    assert len(messages) == 6 and messages[-1]["role"] == "user"
+    assert messages[-2]["metadata"]["proactive"]
+    proactive.configure(None)
+    idle()
+    assert not asyncio.run(proactive.check_in()) and len(calls) == 2

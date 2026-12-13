@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import (
     BackgroundTasks,
@@ -30,6 +31,7 @@ from .models import (
     SubjectStateUpdate,
     ThemeDocument,
 )
+from .plugins import proactive
 from .provider_routes import display_model, provider_error
 from .provider_routes import router as provider_router
 from .push_routes import deliver
@@ -71,7 +73,13 @@ from .services.theme import save_theme, theme_payload
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    yield
+    task = asyncio.create_task(proactive.run(deliver))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="Casper Memory", version="0.1.0", lifespan=lifespan)

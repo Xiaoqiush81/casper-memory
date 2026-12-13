@@ -1,6 +1,6 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=45";
+import { initChat } from "./chat.js?v=46";
 import { initMemoryPanel } from "./memory_panel.js?v=42";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=43";
@@ -300,10 +300,45 @@ for (const id of ["#newChat", "#quickChat"]) {
 }
 $("#modelButton").addEventListener("click", () => openProvider().catch(error => toast(error.message)));
 $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
-$("#chatOptions").addEventListener("click", () => {
+const checkIn = $("#checkIn");
+const checkInHint = $("#checkInHint");
+function showCheckIn({ chat, available }) {
+  checkIn.checked = chat === state.currentId;
+  checkIn.disabled = !available && !checkIn.checked;
+  const move = chat && !checkIn.checked ? "开启将从另一对话移到这里。" : "";
+  checkInHint.textContent = available
+    ? move + "当天有安排且空闲 90 分钟后，9–21 点最多调用当前模型一次，消耗额度。手机弹窗需另开回复通知。"
+    : "近期生活插件已关闭。";
+}
+checkIn.onchange = async () => {
+  const id = state.currentId;
+  checkIn.disabled = true;
+  try {
+    const result = await api("/api/push/proactive", {
+      method: "PUT", body: JSON.stringify({ chat: checkIn.checked ? id : null }),
+    });
+    if (id === state.currentId) showCheckIn(result);
+  } catch (error) {
+    checkIn.checked = !checkIn.checked;
+    checkIn.disabled = false;
+    toast(error.message);
+  }
+};
+
+$("#chatOptions").addEventListener("click", async () => {
   $("#recallOption").hidden = !state.currentId;
   $("#deleteConversation").hidden = !state.currentId;
   $("#chatSheet").showModal();
+  const id = state.currentId;
+  $("#checkInOption").hidden = !id;
+  checkInHint.textContent = "";
+  checkIn.disabled = true;
+  checkIn.checked = false;
+  if (!id) return;
+  try {
+    const result = await api("/api/push/proactive");
+    if (id === state.currentId) showCheckIn(result);
+  } catch (error) { checkInHint.textContent = error.message; }
 });
 $("#crossRecall").addEventListener("change", async ({ target }) => {
   const id = state.currentId;

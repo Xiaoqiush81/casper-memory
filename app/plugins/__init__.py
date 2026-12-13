@@ -8,8 +8,12 @@ from ..services.context_budget import ContextParts
 CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal", "life": ".life"}
 
 
+def enabled_plugins():
+    return {key.strip() for key in os.getenv("CASPER_CONTEXT_PLUGINS", ",".join(CONTEXT_PLUGINS)).split(",")}
+
+
 def add_context_parts(parts: ContextParts, chat, before, query, displaced, current):
-    enabled = {key.strip() for key in os.getenv("CASPER_CONTEXT_PLUGINS", ",".join(CONTEXT_PLUGINS)).split(",")}
+    enabled = enabled_plugins()
     for name, module in CONTEXT_PLUGINS.items():
         budget = parts.available
         if name not in enabled or budget <= 0:

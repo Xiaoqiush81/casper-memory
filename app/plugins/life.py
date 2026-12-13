@@ -32,16 +32,19 @@ def _topic(text):
 
 
 def provide(conversation_id, before, query, spare, *, current, displaced=0):
+    check_in = before == current["id"] or CHECK_IN.search(current["content"])
+    return recent_plans(conversation_id, spare, current=current, check_in=check_in)
+
+
+def recent_plans(conversation_id, spare, *, current=None, check_in=True):
     today = date.today()
-    message = current["content"]
-    check_in = before == current["id"] or CHECK_IN.search(message)
-    interest = _topic(message[:240])
+    interest = _topic(current["content"][:240]) if current else set()
     resolved = []
     candidates = []
     # Newest first. A later update can supersede an older plan on the same subject.
     rows = recent_user_rows(conversation_id, include_current=True)
-    for row in [current, *rows]:
-        if row is not current and row["id"] == current["id"]:
+    for row in ([current, *rows] if current else rows):
+        if current and row is not current and row["id"] == current["id"]:
             continue
         for text in reversed(re.split(r"[。！!\n；;]", row["content"][:240])):
             text = text.strip()
@@ -65,6 +68,9 @@ def provide(conversation_id, before, query, spare, *, current, displaced=0):
             end = due + timedelta(days=1) if weekend else due
             age = (today - (end if today > due else due)).days
             if not (-7 <= age <= (1 if day else 2)):
+                continue
+            # A proactive check-in needs a dated reason today, not just a past mention.
+            if not current and (not day or not due <= today <= end):
                 continue
             relevant = bool(interest & topic)
             if not relevant and not check_in:
