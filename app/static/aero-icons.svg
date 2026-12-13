@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 64">
+  <defs>
+    <linearGradient id="blue" x2=".3" y2="1">
+      <stop stop-color="#88f7ff"/><stop offset=".52" stop-color="#159ae3"/><stop offset="1" stop-color="#0150ac"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".2" y2="1">
+      <stop stop-color="#fffdb4"/><stop offset=".44" stop-color="#ffdd52"/><stop offset="1" stop-color="#ff9518"/>
+    </linearGradient>
+    <linearGradient id="lime" x2="0" y2="1">
+      <stop stop-color="#e4ff9c"/><stop offset=".5" stop-color="#81ce13"/><stop offset="1" stop-color="#10943e"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="white"/><stop offset=".5" stop-color="#fff" stop-opacity=".32"/><stop offset=".52" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/>
+    </linearGradient>
+    <radialGradient id="pearl" cx=".35" cy=".25" r=".8">
+      <stop stop-color="white"/><stop offset=".55" stop-color="#ffdae9"/><stop offset="1" stop-color="#e875a4"/>
+    </radialGradient>
+  </defs>
+  <!-- Bound journal -->
+  <g transform="rotate(-9 32 32)">
+    <rect x="11" y="8" width="43" height="50" rx="6" fill="#044890"/>
+    <rect x="13" y="46" width="39" height="9" rx="4" fill="#efffff"/>
+    <rect x="11" y="5" width="43" height="45" rx="5" fill="url(#blue)" stroke="#0062ba"/>
+    <path d="M17 6v43" stroke="#00619e" stroke-width="4"/>
+    <path d="M20 7v40" stroke="white" opacity=".75"/>
+    <path d="M13 10q0-4 5-4h30q5 0 5 5v8L13 36Z" fill="url(#glass)"/>
+    <path d="M36 13l3 9 10 1-8 6 2 10-8-6-9 5 3-10-7-7 10 1Z" fill="url(#gold)" stroke="white"/>
+    <path d="M38 49h9v13l-5-4-4 4Z" fill="#ff5267"/>
+  </g>
+  <!-- Folder with paper inserts -->
+  <g transform="translate(64)">
+    <path d="M7 51 4 13q0-5 5-5h14l7 7h22q5 0 5 5v32Z" fill="url(#gold)" stroke="#c1780a" stroke-width="2"/>
+    <rect x="10" y="16" width="42" height="29" rx="3" fill="#bdedff" transform="rotate(-8 32 31)"/>
+    <rect x="11" y="20" width="43" height="29" rx="2" fill="white" stroke="#e5ba57"/>
+    <path d="M6 51l5-22q1-4 5-4h41q5 0 4 5l-6 22q-1 4-6 4H10q-5 0-4-5Z" fill="url(#gold)" stroke="#c07806" stroke-width="2"/>
+    <path d="M9 44l4-14q1-4 5-4h39q4 0 2 5Z" fill="url(#glass)"/>
+    <path d="M12 53h38" stroke="#fff6b3" stroke-width="2"/>
+  </g>
+  <!-- Three glass server trays -->
+  <g transform="translate(128)">
+    <g id="tray">
+      <rect x="6" y="17" width="52" height="16" rx="5" fill="url(#lime)" stroke="#247635" stroke-width="2"/>
+      <path d="M7 19 16 7h32l9 12Z" fill="#bcf575" stroke="#45871e"/>
+      <rect x="7" y="19" width="50" height="11" rx="4" fill="url(#glass)"/>
+      <rect x="13" y="23" width="22" height="4" rx="2" fill="#16664f"/>
+      <circle cx="49" cy="25" r="3" fill="#fff77a" stroke="white"/>
+    </g>
+    <use href="#tray" y="26"/><use href="#tray" y="13"/>
+  </g>
+  <!-- Pearl palette and paintbrush -->
+  <g transform="translate(192)">
+    <path d="M53 29C44 31 38 37 43 44S44 58 33 58C-8 58-4 4 32 5 56 5 68 26 53 29Z" fill="url(#pearl)" stroke="#b54780" stroke-width="2"/>
+    <circle cx="15" cy="30" r="6" fill="url(#blue)"/><circle cx="25" cy="17" r="6" fill="url(#lime)"/>
+    <circle cx="41" cy="17" r="6" fill="url(#gold)"/><circle cx="20" cy="45" r="5" fill="#fe4767"/>
+    <path d="M60 6Q67 6 34 46L28 41Z" fill="url(#blue)" stroke="#125899"/>
+    <path d="m28 41 6-7 6 5-6 7Z" fill="white"/>
+    <path d="M34 46q-2 9-15 8 5-3 6-10 1-6 9 2Z" fill="#874422"/>
+  </g>
+</svg>

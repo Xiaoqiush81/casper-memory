@@ -1,7 +1,8 @@
 import { enhanceChoices } from "./choices.js?v=38";
-import { initLibrary } from "./library.js?v=47";
+import { bindOrb, enterPage } from "./motion.js";
+import { initLibrary } from "./library.js?v=51";
 import { $, api, toast } from "./ui.js";
-import { initChat } from "./chat.js?v=48";
+import { initChat } from "./chat.js?v=51";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=48";
@@ -152,6 +153,7 @@ async function selectConversation(conversation) {
   syncProjectSelect();
   closeSidebar();
   await reloadMessages(conversation.id);
+  if (state.currentId === conversation.id) enterPage(elements.messages);
   for (const button of elements.conversationList.querySelectorAll(".conversation-item")) {
     button.classList.toggle("active", button.dataset.id === state.currentId);
   }
@@ -212,7 +214,7 @@ const { reloadMessages, syncMessages } = initChat({
   state, elements, loadConversations, createConversation, loadBilling, reviewCandidates,
 });
 initPersonality({ elements, closeSidebar });
-$(".orb").addEventListener("click", () => elements.input.focus());
+bindOrb($(".orb"), elements.input);
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
 for (const id of ["#newChat", "#quickChat"]) {

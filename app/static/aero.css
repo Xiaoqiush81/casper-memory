@@ -32,14 +32,13 @@
   background: var(--ice); box-shadow: var(--rim);
 }
 [data-surface-style="aero"] .panel-tabs::before { background: var(--gel), var(--accent-strong); }
-[data-surface-style="aero"] .sidebar .drawer-row svg {
-  width: 30px; height: 30px; padding: 5px; border-radius: 9px;
-  background: var(--gel), var(--badge, var(--accent));
-  box-shadow: var(--rim); color: #053b61;
+[data-surface-style="aero"] :is(.sidebar .drawer-row, .project-item) svg {
+  width: 34px; height: 34px; stroke: none;
+  background: url("./aero-icons.svg") var(--icon-position, 0%) center / 400% 100% no-repeat;
 }
-[data-surface-style="aero"] #projects { --badge: #ffd561; }
-[data-surface-style="aero"] [data-open="openProvider"] { --badge: #a9e75a; }
-[data-surface-style="aero"] [data-open="openTheme"] { --badge: #ffadcc; }
+[data-surface-style="aero"] :is(#projects,.project-item) { --icon-position: 33.333%; }
+[data-surface-style="aero"] [data-open="openProvider"] { --icon-position: 66.667%; }
+[data-surface-style="aero"] [data-open="openTheme"] { --icon-position: 100%; }
 [data-surface-style="aero"] .sidebar .conversation-item.active {
   background: var(--ice); box-shadow: var(--rim);
 }
@@ -77,7 +76,15 @@
   [data-surface-style="aero"] .orb { animation: rise 650ms cubic-bezier(.18,.85,.24,1.32); }
   [data-surface-style="aero"] .orb::before { animation: rise 680ms 100ms backwards; }
   [data-surface-style="aero"] .orb::after { animation: rise 600ms 210ms backwards; }
-  [data-surface-style="aero"] .orb:active { scale: .84; }
+  [data-surface-style="aero"] .orb { touch-action: pan-y pinch-zoom; user-select: none; }
+  [data-surface-style="aero"] .orb:active { scale: .94 1.06; }
+  [data-surface-style="aero"] .orb:is(:active,:focus-visible)::before { translate: 6px -9px; }
+  [data-surface-style="aero"] .orb:is(:active,:focus-visible)::after { translate: -6px 5px; }
+  [data-surface-style="aero"] .orb::before, [data-surface-style="aero"] .orb::after {
+    transition: translate 320ms cubic-bezier(.2,.9,.32,1.65);
+  }
+  [data-surface-style="aero"] :is(.drawer-row,.project-item) svg { transition: transform 210ms cubic-bezier(.18,.88,.3,1.55); }
+  [data-surface-style="aero"] :is(.drawer-row,.project-item):active svg { transform: rotate(-10deg) scale(.87); }
   [data-surface-style="aero"] .composer-box:focus-within .send-button svg { animation: rise 320ms ease-out; }
 }
 @media (hover: hover) and (pointer: fine) {

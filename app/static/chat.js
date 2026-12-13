@@ -124,6 +124,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         target: fragment, model: message.metadata?.model, attachments: message.metadata?.attachments || [],
         usage: message.metadata?.usage, stats: message.metadata?.context_stats,
       });
+      article.classList.add("history-message");
       if (message.metadata?.proactive) article.querySelector(".message-label").append(" · 主动问候");
       messageActions(article, message);
     }

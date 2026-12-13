@@ -1,3 +1,4 @@
+import { enterPage } from "./motion.js";
 import { $, api, toast, historyButton } from "./ui.js";
 
 const time = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -86,6 +87,7 @@ export function initLibrary({ state, selectConversation, createConversation, ope
   }
 
   function show(next) {
+    const previousDepth = page?.depth || 0;
     page = next;
     closeSidebar();
     panel.hidden = !page;
@@ -95,6 +97,7 @@ export function initLibrary({ state, selectConversation, createConversation, ope
     chats.replaceChildren();
     $(".library-scroll").scrollTop = 0;
     refresh();
+    enterPage(panel, page.depth < previousDepth);
     if (page.view === "search") search.focus();
     else $("#libraryTitle").focus();
   }
