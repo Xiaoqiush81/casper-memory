@@ -59,7 +59,7 @@ def test_short_term_noise_and_history_prefix(tmp_path, monkeypatch):
 
 
 def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
-    from app.services.conversation_history import earlier_summary
+    from app.plugins.summary import provide as earlier_summary
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation("one")["id"]
     runtime.append_user_message(create_conversation("two")["id"], "决定使用其他配色。")
@@ -72,7 +72,7 @@ def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
 
 def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
     from app.services import orchestration
-    from app.services.conversation_history import earlier_summary
+    from app.plugins.summary import provide as earlier_summary
     from app.services.projects import create_project
     from app.services.recall import search_history
 
@@ -388,7 +388,8 @@ def test_review_replaces_only_selected_memory(tmp_path, monkeypatch):
 
 def test_long_decision_and_automatic_scope(tmp_path, monkeypatch):
     from app.services import codex_memory
-    from app.services.conversation_history import earlier_summary, update_conversation_record
+    from app.services.conversation_history import update_conversation_record
+    from app.plugins.summary import provide as earlier_summary
     from app.services.recall import search_history
 
     _setup_db(tmp_path, monkeypatch)
@@ -419,3 +420,36 @@ def test_specific_topic_beats_generic_project(tmp_path, monkeypatch):
     runtime.append_user_message(peer, "这里讨论缓存命中和成本。")
     runtime.append_user_message(peer, "记忆库的布局需要调整。")
     assert "缓存命中" in search_history("记忆库的缓存命中率怎么样", chat)[0]["content"]
+
+
+def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, monkeypatch):
+    from app import plugins
+    from app.config import get_settings
+    from app.services.conversation_history import change_message, recent_history, save_reply
+    from app.services.turn_context import prepare_context
+
+    _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_HISTORY_CHARS", "30")
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary")
+    chat = create_conversation()["id"]
+    old = runtime.append_user_message(chat, "背景" * 200 + "决定使用薄荷绿。")
+    save_reply(chat, "已完成首页改色。下一步调整侧边栏。" + "背景" * 100, {}, [])
+    runtime.append_user_message(chat, "继续")
+
+    def build():
+        return prepare_context(chat, "继续", recent_history(chat), [], [], get_settings())
+
+    ctx = build()
+    text = ctx.history[-1]["content"]
+    assert "薄荷绿" in text and "助手：已完成首页改色" in text
+    assert text.endswith("继续") and ctx.stats["summary_tokens"] > 0
+    change_message(chat, old["id"], "决定使用淡紫色。")
+    text = build().history[-1]["content"]
+    assert "淡紫色" in text and "薄荷绿" not in text
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "")
+    assert build().history[-1]["content"] == "继续"
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "broken,summary")
+    monkeypatch.setattr(plugins, "CONTEXT_PLUGINS", {"broken": ".missing", "summary": ".summary"})
+    ctx = build()
+    assert ctx.stats["plugin_errors"] == {"broken": "ModuleNotFoundError"}
+    assert "淡紫色" in ctx.history[-1]["content"]

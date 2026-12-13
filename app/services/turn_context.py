@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..plugins import context_parts
 from .attachments import relevant_text
 from .billing import check_budget
 from .context_budget import (
@@ -11,7 +12,6 @@ from .context_budget import (
     estimate_tokens,
     reference_budget,
 )
-from .conversation_history import earlier_summary
 from .memory import (
     core_memory_context,
     load_core_memories,
@@ -97,6 +97,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     fit(cross_excerpts, lambda items: history_context(items, conversation_id))
     fit(opening, lambda items: "新窗口近况，可能已完成，不主动续做旧任务。\n" + history_context(items, conversation_id))
     context_stats = {
+        "summary_count": 0, "summary_sources": [],
         "semantic_recall": any("semantic_score" in item for item in recalled_memories),
         "attachment_chars_available": attachment_chars,
         "attachment_chars_sent": sent,
@@ -119,14 +120,17 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         spare -= estimate_tokens(boundary)
     cursor = history[0]["id"]
     # For "继续", an inferred topic can drown out the latest explicit decision.
-    summary, sources = earlier_summary(conversation_id, cursor, query if topic_query(content) else "", spare)
     context_stats["history_start"] = cursor
-    context_stats.update(summary_count=len(sources), summary_sources=sources)
-    if summary:
-        summary_tokens = estimate_tokens(summary if references else summary + boundary)
-        references += summary
-        stats["estimated_text_tokens"] += summary_tokens
-        stats["reference_tokens"] += summary_tokens
+    # Scale with displaced text. Earlier turns may also lie outside recent_history.
+    displaced = stats["history_chars_available"] - stats["history_chars_sent"]
+    allowance = min(spare, 384 + min(384, displaced // 16))
+    extra = context_parts(conversation_id, cursor, query if topic_query(content) else "",
+                          allowance, context_stats)
+    if extra:
+        cost = estimate_tokens(extra if references else extra + boundary)
+        references += extra
+        stats["estimated_text_tokens"] += cost
+        stats["reference_tokens"] += cost
     for item in history:
         del item["id"]
     context_stats.update(stats)

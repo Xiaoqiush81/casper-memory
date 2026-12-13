@@ -112,7 +112,7 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
         const summary = document.createElement("summary");
         summary.textContent = usageText;
         const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
-        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条 · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
+        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 早期摘录 ${stats.summary_count || 0} 条（约 ${stats.summary_tokens || 0} Token） · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
         badge.replaceChildren(details);
       }
       article.append(badge);
