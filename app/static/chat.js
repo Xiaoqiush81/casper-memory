@@ -84,18 +84,21 @@ export function initChat({ state, elements, loadConversations, createConversatio
   $("#removeMessage").onclick = () => updateMessage(true);
   $("#editMessageForm").onsubmit = event => { event.preventDefault(); updateMessage(false); };
 
-  async function reloadMessages(conversationId) {
+  let pageRequest = 0;
+  async function reloadMessages(conversationId, page) {
+    pageRequest++;
     state.pending = false;
     syncReplyMode();
     releasePreviews(elements.messages);
     elements.messages.replaceChildren(elements.emptyState);
     elements.emptyState.hidden = false;
-    if (conversationId) await loadMessagePage(conversationId);
+    if (conversationId) await loadMessagePage(conversationId, null, null, page);
   }
 
-  async function loadMessagePage(conversationId, before = null, previousButton = null) {
-    const messages = await api(`/api/conversations/${conversationId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`);
-    if (state.currentId !== conversationId) return;
+  async function loadMessagePage(conversationId, before = null, previousButton = null, page) {
+    const request = pageRequest;
+    const messages = page ?? await api(`/api/conversations/${conversationId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+    if (state.currentId !== conversationId || request !== pageRequest) return;
     const oldHeight = elements.messages.scrollHeight;
     const oldTop = elements.messages.scrollTop;
     previousButton?.remove();
@@ -108,6 +111,14 @@ export function initChat({ state, elements, loadConversations, createConversatio
       state.pending = messages.some(message => message.delivery === "pending");
       syncReplyMode();
     }
+    renderMessages(messages, fragment);
+    elements.messages.prepend(fragment);
+    elements.messages.scrollTop = before
+      ? oldTop + elements.messages.scrollHeight - oldHeight
+      : elements.messages.scrollHeight;
+  }
+
+  function renderMessages(messages, fragment) {
     for (const message of messages) {
       const article = addMessage(message.role, message.content, {
         target: fragment, model: message.metadata?.model, attachments: message.metadata?.attachments || [],
@@ -115,10 +126,30 @@ export function initChat({ state, elements, loadConversations, createConversatio
       });
       messageActions(article, message);
     }
-    elements.messages.prepend(fragment);
-    elements.messages.scrollTop = before
-      ? oldTop + elements.messages.scrollHeight - oldHeight
-      : elements.messages.scrollHeight;
+  }
+
+  async function syncMessages(id) {
+    if (elements.send.disabled) return;
+    const list = elements.messages;
+    const last = list.querySelector("[data-message]:last-child");
+    const request = pageRequest;
+    const page = await api(`/api/conversations/${id}/messages`);
+    if (request !== pageRequest || elements.send.disabled ||
+        last !== list.querySelector("[data-message]:last-child")) return;
+    const index = page.findIndex(item => item.id === last?.dataset.message);
+    if (index < 0 || last.hasAttribute("data-pending")) {
+      if (last || page.length) await reloadMessages(id, page);
+      return;
+    }
+    const added = page.slice(index + 1);
+    if (!added.length) return;
+    const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    const fragment = document.createDocumentFragment();
+    renderMessages(added, fragment);
+    list.append(fragment);
+    state.pending = added.some(item => item.delivery === "pending");
+    syncReplyMode();
+    if (pinned) list.scrollTop = list.scrollHeight;
   }
 
   async function sendMessage(event, generate = false) {
@@ -216,5 +247,5 @@ export function initChat({ state, elements, loadConversations, createConversatio
     }
   });
 
-  return { reloadMessages };
+  return { reloadMessages, syncMessages };
 }

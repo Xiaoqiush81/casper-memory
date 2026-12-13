@@ -317,6 +317,9 @@ def test_global_recall_opening_and_two_way_project_isolation(tmp_path, monkeypat
     runtime.append_user_message(peer, "下一步整理相册目录。")
     assert search_history("还记得龙胆吗？", chat)[0]["id"] == origin["id"]
     assert topic_query("那她呢", [{"role":"user","content":"还记得龙胆吗"}, {}]) == "龙胆"
+    followup = topic_query("那我常用的网名里那个数字和它有什么关系？一句话。",
+                           [{"role": "user", "content": "我的生日是哪天？"}, {}])
+    assert "生日" in followup and "网名" in followup
     assert opening_history(chat)
     runtime.append_user_message(peer, "又聊到龙胆。")
     assert search_history("第一次聊到龙胆是什么时候？", chat)[0]["id"] == origin["id"]

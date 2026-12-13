@@ -1,4 +1,4 @@
-export function initNotifications({ $, api, toast, openNotificationChat }) {
+export function initNotifications({ $, api, toast, openNotificationChat, syncChats }) {
   const status = $("#pushStatus");
   const toggle = $("#pushSwitch");
   const test = $("#pushTest");
@@ -11,6 +11,7 @@ export function initNotifications({ $, api, toast, openNotificationChat }) {
       if (old?.scope === location.origin + "/assets/") await old.unregister();
     }).catch(error => toast("小家后台未启动：" + error.message));
     worker.addEventListener("message", event => {
+      if (event.data?.updatedChat) syncChats(event.data.updatedChat);
       if (event.data?.chat) openNotificationChat(event.data.chat).catch(error => toast(error.message));
     });
   }

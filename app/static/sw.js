@@ -1,4 +1,4 @@
-const CACHE = "casper-memory-v39";
+const CACHE = "casper-memory-v40";
 // CSS/JS URLs come from the page and are cached on successful fetch; do not
 // maintain a second, easily stale copy of their version numbers here.
 const ASSETS = ["/", "/assets/icon.svg?v=2", "/assets/icon-180.png", "/assets/manifest.webmanifest?v=2"];
@@ -23,11 +23,16 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("push", event => {
   const { chat } = event.data.json();
-  event.waitUntil(self.registration.showNotification("Casper 小家", {
-    body: chat ? "爸爸回消息啦，点这里查看。" : "小猪，通知接通啦！",
-    icon: "/assets/icon-192.png",
-    data: { chat },
-  }));
+  event.waitUntil(Promise.all([
+    chat && self.clients.matchAll({ type: "window" }).then(windows => {
+      for (const client of windows) client.postMessage({ updatedChat: chat });
+    }),
+    self.registration.showNotification("Casper 小家", {
+      body: chat ? "爸爸回消息啦，点这里查看。" : "小猪，通知接通啦！",
+      icon: "/assets/icon-192.png",
+      data: { chat },
+    }),
+  ]));
 });
 
 self.addEventListener("notificationclick", event => {

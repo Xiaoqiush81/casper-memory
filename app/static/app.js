@@ -1,8 +1,8 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=39";
+import { initChat } from "./chat.js?v=40";
 import { initMemoryPanel } from "./memory_panel.js";
-import { initNotifications } from "./notifications.js?v=1";
+import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=38";
 import { initTheme } from "./theme.js";
 import { initPersonality } from "./personality.js";
@@ -287,7 +287,7 @@ async function mergeExport(file) {
 }
 
 const { loadBilling, openProvider } = initProviderPanel({ elements, closeSidebar, refreshHealth });
-const { reloadMessages } = initChat({ state, elements, loadConversations, createConversation, loadBilling });
+const { reloadMessages, syncMessages } = initChat({ state, elements, loadConversations, createConversation, loadBilling });
 initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling });
 initPersonality({ elements, closeSidebar });
 const { loadTheme } = initTheme({ elements, closeSidebar });
@@ -356,12 +356,22 @@ document.addEventListener("keydown", (event) => {
 });
 
 async function openNotificationChat(id) {
+  if (id === state.currentId && elements.send.disabled) return closeSidebar();
   const conversation = await api("/api/conversations/" + encodeURIComponent(id));
   await selectConversation(conversation);
 }
 
 enhanceChoices(document);
-initNotifications({ $, api, toast, openNotificationChat });
+function syncChats(id) {
+  if (document.hidden) return;
+  loadConversations().catch(error => toast(error.message));
+  if (state.currentId && (!id || id === state.currentId)) {
+    syncMessages(state.currentId).catch(error => toast(error.message));
+  }
+}
+document.addEventListener("visibilitychange", () => syncChats());
+window.addEventListener("online", () => syncChats());
+initNotifications({ $, api, toast, openNotificationChat, syncChats });
 const linkedChat = new URLSearchParams(location.search).get("chat");
 loadBilling().catch(error => toast(error.message));
 Promise.all([loadTheme(), loadProjects(), refreshHealth(), loadConversations(!linkedChat)])

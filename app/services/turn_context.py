@@ -60,8 +60,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
     cross_excerpts = search_history(query, conversation_id, known=known)
     opening = []
-    if len(history) == 1:
-        opening = opening_history(conversation_id, known, [m["conversation_id"] for m in cross_excerpts])
+    if len(history) == 1 and not (recalled_memories or cross_excerpts):
+        opening = opening_history(conversation_id, known)
     supplements = []
 
     def include(text):
@@ -108,22 +108,26 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         "cross_window_chars_sent": sum(len(item['content']) for item in cross_excerpts),
     }
 
-    references = "\n\n[本轮参考资料]\n" + "\n\n".join(supplements) if supplements else ""
-    history, stats = bounded_history(history, system, references)
+    references = "[本轮参考资料]\n" + "\n\n".join(supplements) if supplements else ""
+    boundary = "\n\n[当前用户消息，请只回应这一条]\n"
+    history, stats = bounded_history(history, system, references + boundary if references else "")
     spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
+    if not references:
+        spare -= estimate_tokens(boundary)
     cursor = history[0]["id"]
     summary, sources = earlier_summary(conversation_id, cursor, query, spare)
     context_stats["history_start"] = cursor
     context_stats.update(summary_count=len(sources), summary_sources=sources)
     if summary:
+        summary_tokens = estimate_tokens(summary if references else summary + boundary)
         references += summary
-        summary_tokens = estimate_tokens(summary)
         stats["estimated_text_tokens"] += summary_tokens
         stats["reference_tokens"] += summary_tokens
     for item in history:
         del item["id"]
     context_stats.update(stats)
-    history[-1]["content"] += references
+    if references:
+        history[-1]["content"] = references + boundary + history[-1]["content"]
     if images:
         history[-1]['images'] = images
 

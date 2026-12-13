@@ -15,12 +15,14 @@ def topic_query(text: str, history=()) -> str:
     text = text.strip().rstrip("。？！!?").strip()
     if re.fullmatch(r"(?:咪+|早安|晚安|你好|爸爸|粑粑|嘿嘿+)", text):
         return ""
-    if history and re.fullmatch(r"(?:继续吧?|接着[聊说]|那[个她他它]|[她他它]呢|然后呢?).*", text) and len(text) <= 14:
+    short = len(text) <= 14 and re.match(r"继续|接着[聊说]|那[个她他它]|[她他它]呢|然后", text)
+    refers_back = re.match(r"(?:那|所以|还有).*(?:它|那个|这件事|刚才|上面)", text)
+    if history and (short or refers_back):
         previous = [topic_query(m["content"][:100]) for m in history[-5:-1] if m["role"] == "user"]
         previous = [q for q in previous if q]
         if previous:
             subject = previous[-1]
-            if subject and (len(subject) == 2 or text in {"继续", "继续吧", "然后呢", "她呢", "他呢", "它呢"}):
+            if (len(subject) == 2 and len(text) <= 4) or text in {"继续", "继续吧", "然后呢", "她呢", "他呢", "它呢"}:
                 return subject
             return f"{subject} {text}"
     if text in {"继续", "继续吧", "接着聊", "接着说", "然后呢"}:
@@ -45,7 +47,7 @@ def _scope(db, chat, before=None):
     return f"m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
 
 
-def opening_history(chat, known=(), skip_windows=()):
+def opening_history(chat, known=()):
     """One recent substantive user passage per window, never stored as a fact."""
     with database() as db:
         scope, params = _scope(db, chat)
@@ -69,7 +71,7 @@ def opening_history(chat, known=(), skip_windows=()):
             age = max(0, now - row["created_at"])
             ranked.append((age - 86400 * row["nearby"] - 21600 * plan, row))
         ordered = (row for _, row in sorted(ranked, key=lambda pair: pair[0]))
-        return _distinct(ordered, set(known), set(skip_windows), 3)
+        return _distinct(ordered, set(known), set(), 3)
 
 
 def _distinct(rows, seen, windows, limit):
