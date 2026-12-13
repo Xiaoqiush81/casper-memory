@@ -341,3 +341,27 @@ def test_semantic_evidence_competes_with_partial_words(tmp_path, monkeypatch):
         return dict(next(r for r in rows if "龙胆" in r["title"]), semantic_score=0.8)
     monkeypatch.setattr(memory_service, "semantic_match", match)
     assert "龙胆" in memory_service.retrieve_active_memories("最早的陪伴角色是谁", 1)[0]["content"]
+
+
+def test_chat_proposal_is_sourced_and_review_only(tmp_path, monkeypatch):
+    path = _setup_db(tmp_path, monkeypatch)
+    chat = create_conversation()["id"]
+    marker = '\nMEMORY_CANDIDATE: {"kind":"preference","title":"颜色","content":"我喜欢薄荷绿"}'
+
+    async def generate(*args, **kwargs):
+        return SupervisedReply(providers.ProviderReply("好呀" + marker, "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    first = runtime.append_user_message(chat, "我喜欢薄荷绿", pending=True)
+    runtime.append_user_message(chat, "还有别的颜色吗", pending=True)
+    reply = asyncio.run(runtime.run_turn(chat, None))
+    assert reply.message["content"] == "好呀"
+    assert reply.context_stats["proposed_memory"] == "颜色"
+    unrelated = asyncio.run(runtime.run_turn(chat, "早安"))
+    assert "proposed_memory" not in unrelated.context_stats
+    other = asyncio.run(runtime.run_turn(chat, "我喜欢薄荷绿"))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT status,content FROM memories").fetchall() == [("candidate", "我喜欢薄荷绿")]
+        assert {row[0] for row in db.execute("SELECT message_id FROM memory_sources")} == {
+            first["id"], other.user_message_id
+        }

@@ -18,6 +18,7 @@ from .memory import (
     memory_context,
     retrieve_active_memories,
 )
+from .memory_extraction import CHAT_MEMORY
 from .projects import project_context
 from .recall import (
     expand_sources,
@@ -42,6 +43,7 @@ def build_system_context(core_memories: list[dict], project_instructions: str) -
     sections = [
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
+        CHAT_MEMORY,
         core_memory_context(core_memories),
         project_instructions,
     ]

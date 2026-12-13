@@ -11,10 +11,13 @@ from .memory import insert_memory
 from .providers import generate_reply
 
 
-class Proposal(BaseModel):
+class Candidate(BaseModel):
     kind: Literal["preference", "relationship", "episode", "project", "fact"] = "fact"
     title: str = Field(min_length=1, max_length=100)
     content: str = Field(min_length=1, max_length=500)
+
+
+class Proposal(Candidate):
     source: int = Field(ge=1)
 
 
@@ -62,15 +65,40 @@ async def extract_candidates(conversation_id: str, before: str | None = None) ->
             source = rows[item.source - 1]
             if not db.execute("SELECT 1 FROM extraction_reads WHERE message_id=?", (source["id"],)).fetchone():
                 continue
-            existing = db.execute("SELECT id,status FROM memories WHERE content=?", (item.content,)).fetchone()
-            if existing:
-                if existing["status"] == "candidate":
-                    db.execute("INSERT OR IGNORE INTO memory_sources(memory_id,message_id,excerpt) VALUES (?,?,?)",
-                               (existing["id"], source["id"], source["excerpt"]))
-                continue
-            insert_memory(db, {
-                "title": item.title, "content": item.content, "kind": item.kind,
-                "status": "candidate", "importance": 3, "confidence": 0.7,
-            }, [source["id"]])
-            created += 1
+            created += store_candidate(db, item, source["id"])
     return {"created": created, "read": len(rows), "before": cursor}
+
+
+CHAT_MEMORY = """日常聊天中，若本轮用户明确透露了新的长期偏好、个人事实、项目决定或约定，可主动提出一条候选，不必等用户要求。
+仅选可独立理解的连续用户原话，保留否定、条件和主语。不要收录旧资料、临时指令、示例、秘密、用户要求不记的内容或已有记忆。
+有合适内容才在正常答复末尾另起一行 MEMORY_CANDIDATE: {"kind":"preference","title":"简短标题","content":"本轮逐字原话"}
+kind 可取 preference、relationship、episode、project、fact。若使用 JSON 回复，此行放在 reply 字符串内。候选需用户审核才生效，绝不声称已记住或已保存。"""
+
+
+def split_candidate(reply: str, messages: list[dict]):
+    answer, marker, data = reply.rpartition("\nMEMORY_CANDIDATE:")
+    if not marker or not answer.strip():
+        return reply, None
+    try:
+        item = Candidate.model_validate_json(data.strip())
+    except ValueError:
+        return answer.rstrip(), None
+    for message in messages:
+        if item.content.strip() and item.content in message["content"]:
+            return answer.rstrip(), (item, message["id"])
+    return answer.rstrip(), None
+
+
+def store_candidate(db, item: Candidate, source_id: str) -> bool:
+    existing = db.execute("SELECT id,status FROM memories WHERE content=?", (item.content,)).fetchone()
+    if existing:
+        if existing["status"] == "candidate":
+            db.execute("""INSERT OR IGNORE INTO memory_sources(memory_id,message_id,excerpt)
+                          SELECT ?,id,substr(content,1,500) FROM visible_messages WHERE id=?""",
+                       (existing["id"], source_id))
+        return False
+    insert_memory(db, {
+        "title": item.title, "content": item.content, "kind": item.kind,
+        "status": "candidate", "importance": 3, "confidence": 0.7,
+    }, [source_id])
+    return True

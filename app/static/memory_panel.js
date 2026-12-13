@@ -153,6 +153,10 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
       elements.memoryDialog.showModal();
     }).catch(error => toast(error.message));
   }
+  function reviewCandidates() {
+    $("#memoryFilter").value = "candidate";
+    openMemory();
+  }
   $("#openMemory").addEventListener("click", openMemory);
   elements.memoryIndicator.addEventListener("click", openMemory);
   $("#closeMemory").addEventListener("click", () => elements.memoryDialog.close());
@@ -161,4 +165,5 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
   $("#memoryForm").addEventListener("submit", saveMemory);
   $("#cancelMemoryEdit").addEventListener("click", resetMemoryForm);
   $("#memoryFilter").addEventListener("change", () => loadMemories().catch((error) => toast(error.message)));
+  return { reviewCandidates };
 }

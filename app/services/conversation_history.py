@@ -10,6 +10,7 @@ from pathlib import Path
 from ..db import database
 from .context_budget import estimate_tokens
 from .memory import short_terms
+from .memory_extraction import store_candidate
 from .recall import history_context, search_history
 
 
@@ -187,13 +188,15 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
         return message
 
 
-def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict]) -> dict:
+def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], candidate=None) -> dict:
     # Publish the pending messages and their answer in the same transaction.
     with database() as db:
         db.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
                        [(draft["id"],) for draft in drafts])
         db.executemany("UPDATE memories SET last_used_at=? WHERE id=? AND status='active'",
                        [(time.time(), mid) for mid in metadata.get("memory_ids", [])])
+        if candidate and store_candidate(db, *candidate):
+            metadata["context_stats"]["proposed_memory"] = candidate[0].title
         return _insert_message(db, chat, "assistant", content, metadata)
 
 

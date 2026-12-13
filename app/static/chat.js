@@ -1,10 +1,10 @@
 import { $, api, toast, historyButton } from "./ui.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=39";
+import { initMessageView, renderContent } from "./message_view.js?v=41";
 
-export function initChat({ state, elements, loadConversations, createConversation, loadBilling }) {
+export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
-  const addMessage = initMessageView({elements, appendAttachments, state});
+  const addMessage = initMessageView({elements, appendAttachments, state, reviewCandidates});
 
   function syncReplyMode() {
     const manual = state.manual || state.pending;

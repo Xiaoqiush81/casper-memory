@@ -68,7 +68,7 @@ function sourceDetails(stats, article, chat) {
   };
 }
 
-export function initMessageView({ elements, appendAttachments, state }) {
+export function initMessageView({ elements, appendAttachments, state, reviewCandidates }) {
   function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats} = {}) {
     elements.emptyState.hidden = true;
     const article = document.createElement("article");
@@ -87,6 +87,13 @@ export function initMessageView({ elements, appendAttachments, state }) {
       const source = stats?.semantic_recall ? "本轮参考（含语义召回）" : "本轮参考";
       used.textContent = `${source}：${memories.map((item) => item.title).join("、")}`;
       article.append(used);
+    }
+    if (stats?.proposed_memory) {
+      const review = document.createElement("button");
+      review.className = "pill";
+      review.textContent = `本轮提议 · ${stats.proposed_memory} · 查看候选`;
+      review.onclick = reviewCandidates;
+      article.append(review);
     }
     if (stats) sourceDetails(stats, article, state.currentId);
     const usageText = formatUsage(usage);

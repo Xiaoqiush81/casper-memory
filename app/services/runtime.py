@@ -15,6 +15,7 @@ from .conversation_history import (
     recent_history,
     save_reply,
 )
+from .memory_extraction import split_candidate
 from .orchestration import generate_supervised_reply
 from .turn_context import prepare_context
 
@@ -117,13 +118,14 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     if not turn_usage.get("requests"):
         _track_reply(reply)
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
-    message = save_reply(conversation_id, reply.content, {
+    answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
+    message = save_reply(conversation_id, answer, {
         "provider": reply.provider,
         "model": reply.model,
         "memory_ids": [item["id"] for item in context.memories],
         "context_stats": context.stats,
         "usage": usage_payload,
-    }, drafts)
+    }, drafts, candidate)
     return RuntimeResult(
         message=message,
         user_message_id=user_id,

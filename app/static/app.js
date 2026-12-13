@@ -1,7 +1,7 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=40";
-import { initMemoryPanel } from "./memory_panel.js";
+import { initChat } from "./chat.js?v=41";
+import { initMemoryPanel } from "./memory_panel.js?v=41";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=38";
 import { initTheme } from "./theme.js";
@@ -287,8 +287,10 @@ async function mergeExport(file) {
 }
 
 const { loadBilling, openProvider } = initProviderPanel({ elements, closeSidebar, refreshHealth });
-const { reloadMessages, syncMessages } = initChat({ state, elements, loadConversations, createConversation, loadBilling });
-initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling });
+const { reviewCandidates } = initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling });
+const { reloadMessages, syncMessages } = initChat({
+  state, elements, loadConversations, createConversation, loadBilling, reviewCandidates,
+});
 initPersonality({ elements, closeSidebar });
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
