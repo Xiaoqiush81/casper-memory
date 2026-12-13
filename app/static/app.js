@@ -1,6 +1,6 @@
 import { enhanceChoices } from "./choices.js?v=38";
 import { $, api, toast, historyButton } from "./ui.js";
-import { initChat } from "./chat.js?v=37";
+import { initChat } from "./chat.js?v=39";
 import { initMemoryPanel } from "./memory_panel.js";
 import { initNotifications } from "./notifications.js?v=1";
 import { initProviderPanel } from "./provider_panel.js?v=38";
@@ -141,6 +141,7 @@ async function loadProjects() {
 function openProjectDialog(project = null) {
   $("#projectId").value = project?.id || "";
   $("#projectName").value = project?.name || "";
+  $("#projectHistoryOnly").checked = Boolean(project?.history_only);
   $("#projectInstructions").value = project?.instructions || "";
   $("#projectDialogTitle").textContent = project ? "编辑项目" : "新建项目";
   $("#deleteProjectButton").hidden = !project;
@@ -153,6 +154,7 @@ async function saveProject(event) {
   const id = $("#projectId").value;
   const payload = {
     name: $("#projectName").value.trim(),
+    history_only: $("#projectHistoryOnly").checked,
     instructions: $("#projectInstructions").value.trim(),
   };
   const saved = await api(id ? `/api/projects/${id}` : "/api/projects", {

@@ -6,11 +6,13 @@ from pydantic import BaseModel, Field
 
 
 class ProjectCreate(BaseModel):
+    history_only: bool = False
     name: str = Field(min_length=1, max_length=80)
     instructions: str = Field(default="", max_length=10_000)
 
 
 class ProjectUpdate(BaseModel):
+    history_only: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=80)
     instructions: str | None = Field(default=None, max_length=10_000)
 

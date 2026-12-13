@@ -1,3 +1,5 @@
+import { api } from "./ui.js";
+
 export function renderContent(bubble, text, assistant) {
   bubble.replaceChildren();
   delete bubble.dataset.source;
@@ -29,7 +31,44 @@ function formatUsage(usage) {
   return `${cost} · Token：输入 ${input.toLocaleString()}${cacheNote} · 输出 ${output.toLocaleString()}`;
 }
 
-export function initMessageView({ elements, appendAttachments }) {
+function sourceDetails(stats, article, chat) {
+  const parts = [];
+  if (stats.opening_count) parts.push(`开场近况 ${stats.opening_count} 段`);
+  if (stats.summary_count) parts.push(`本窗早期 ${stats.summary_count} 段`);
+  if (stats.cross_window_count) parts.push(`跨窗 ${stats.cross_window_count} 段`);
+  if (stats.lookup_sources?.length) parts.push(`主动补查 ${stats.lookup_sources.length} 段`);
+  if (!parts.length) return;
+  const details = document.createElement("details");
+  details.className = "used-memory recall-sources";
+  const summary = document.createElement("summary");
+  summary.textContent = parts.join(" · ") + " · 查看原文";
+  const body = document.createElement("div");
+  details.append(summary, body);
+  article.append(details);
+  details.ontoggle = async () => {
+    if (!details.open) return;
+    body.textContent = "正在读取…";
+    try {
+      const rows = await api(`/api/conversations/${chat}/messages/${article.dataset.message}/sources`);
+      body.textContent = rows.length ? "" : "原文已不可见或不在当前检索范围。";
+      for (const row of rows) {
+        const title = document.createElement("strong");
+        title.textContent = row.conversation_title + " · " + new Date(row.created_at * 1000).toLocaleDateString();
+        body.append(title);
+        for (const message of [row.previous, row, row.next].filter(Boolean)) {
+          const line = document.createElement("p");
+          line.textContent = (message.role === "user" ? "小猪：" : "Casper：") + message.content;
+          if (message !== row) line.className = "neighbor";
+          body.append(line);
+        }
+      }
+    } catch (error) {
+      body.textContent = error.message;
+    }
+  };
+}
+
+export function initMessageView({ elements, appendAttachments, state }) {
   function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats} = {}) {
     elements.emptyState.hidden = true;
     const article = document.createElement("article");
@@ -49,16 +88,7 @@ export function initMessageView({ elements, appendAttachments }) {
       used.textContent = `${source}：${memories.map((item) => item.title).join("、")}`;
       article.append(used);
     }
-    if (stats?.summary_count || stats?.cross_window_count || stats?.lookup_sources) {
-      const recall = document.createElement("div");
-      recall.className = "used-memory";
-      const parts = [];
-      if (stats.summary_count) parts.push(`本窗早期 ${stats.summary_count} 段`);
-      if (stats.cross_window_count) parts.push(`跨窗 ${stats.cross_window_count} 段`);
-      if (stats.lookup_sources) parts.push(`主动补查 ${stats.lookup_sources.length} 段`);
-      recall.textContent = parts.join(" · ");
-      article.append(recall);
-    }
+    if (stats) sourceDetails(stats, article, state.currentId);
     const usageText = formatUsage(usage);
     if (usageText) {
       const badge = document.createElement("div");

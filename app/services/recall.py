@@ -1,5 +1,8 @@
-"""Short, branch-aware excerpts from the current chat and its project peers."""
+"""Local excerpts for a turn. Only visible source messages can enter a prompt."""
+import json
 import os
+import re
+import time
 from datetime import datetime
 
 from ..db import database
@@ -7,66 +10,157 @@ from .context_budget import bounded_excerpts
 from .memory import fts_query
 
 
-def search_history(query: str, chat: str, *, before: str | None = None,
-                   opening: bool = False, known=()) -> list[dict]:
-    """A cursor selects older local messages. Without it search peer windows."""
-    if not before and os.getenv("CASPER_CROSS_WINDOW_RECALL", "1").lower().strip() in {"0", "false", "off"}:
-        return []
-    query = query.strip().rstrip("。？！!?").strip()
-    if query in {"早安", "晚安", "你好", "继续", "继续吧", "接着聊", "接着说"}:
-        query = ""
-    expr = fts_query(query)
-    scope = """
-        m.conversation_id = :chat AND (m.created_at,m.id) <
-        (SELECT created_at,id FROM messages WHERE id=:before AND conversation_id=:chat)
-    """ if before else """
-        m.conversation_id != :chat AND c.project_id IS
-        (SELECT project_id FROM conversations WHERE id=:chat)
-    """
-    if not opening and not query:
-        return []
-    params = dict(chat=chat, before=before, expr=expr, term=query)
-    fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title"
-    base = f"""
-        FROM visible_messages m JOIN conversations c ON c.id=m.conversation_id
-        WHERE {scope} AND m.role IN ('user','assistant')
-    """
-    rows = []
+def topic_query(text: str, history=()) -> str:
+    """Keep short subjects intact and resolve terse follow-ups from recent user turns."""
+    text = text.strip().rstrip("。？！!?").strip()
+    if re.fullmatch(r"(?:咪+|早安|晚安|你好|爸爸|粑粑|嘿嘿+)", text):
+        return ""
+    if history and re.fullmatch(r"(?:继续吧?|接着[聊说]|那[个她他它]|[她他它]呢|然后呢?).*", text) and len(text) <= 14:
+        previous = [topic_query(m["content"][:100]) for m in history[-5:-1] if m["role"] == "user"]
+        previous = [q for q in previous if q]
+        if previous:
+            subject = previous[-1]
+            if subject and (len(subject) == 2 or text in {"继续", "继续吧", "然后呢", "她呢", "他呢", "它呢"}):
+                return subject
+            return f"{subject} {text}"
+    if text in {"继续", "继续吧", "接着聊", "接着说", "然后呢"}:
+        return ""
+    text = re.sub(r"^(?:爸爸|粑粑)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|我的)", "", text)
+    return re.sub(r"(?:是哪天|是什么|怎么样|吗|呢|啊)$", "", text).strip()
+
+
+def _scope(db, chat, before=None):
+    if before:
+        return """m.conversation_id=:chat AND (m.created_at,m.id) <
+            (SELECT created_at,id FROM messages WHERE id=:before AND conversation_id=:chat)""", {}
+    if os.getenv("CASPER_CROSS_WINDOW_RECALL", "1").strip().lower() in {"0", "false", "off"}:
+        return "0", {}
+    current = db.execute("""SELECT c.project_id,p.history_only FROM active_conversations c
+        LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?""", (chat,)).fetchone()
+    if not current:
+        return "0", {}
+    allowed = "c.project_id IS :project" if current["history_only"] else (
+        "NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
+    )
+    return f"m.conversation_id != :chat AND {allowed}", {"project": current["project_id"]}
+
+
+def opening_history(chat, known=(), skip_windows=()):
+    """One recent substantive user passage per window, never stored as a fact."""
     with database() as db:
-        if expr:
-            rows = db.execute(f"""
-                SELECT {fields},snippet(messages_fts,0,'','','…',60) AS content
-                FROM messages_fts JOIN messages source ON source.rowid=messages_fts.rowid
-                JOIN visible_messages m ON m.id=source.id
-                JOIN conversations c ON c.id=m.conversation_id
-                WHERE messages_fts MATCH :expr AND {scope} AND m.role IN ('user','assistant')
-                ORDER BY rank,m.created_at DESC LIMIT 12
-            """, params).fetchall()
-        elif len(params["term"]) == 2 and params["term"].isalpha():
-            # Trigram indexes cannot match two characters.
-            rows = db.execute(f"""
-                SELECT {fields}, substr(m.content,max(1,instr(m.content,:term)-60),180) AS content
-                {base} AND instr(m.content,:term)>0 ORDER BY m.created_at DESC LIMIT 12
-            """, params).fetchall()
-        if opening and not rows:
-            rows = db.execute(f"""
-                SELECT {fields},substr(m.content,1,160) AS content
-                {base} AND m.role='user' AND length(trim(m.content))>=6
-                ORDER BY m.created_at DESC LIMIT 1
-            """, params).fetchall()
-    seen = {query, *known}
-    windows = set()
+        scope, params = _scope(db, chat)
+        if not params:
+            return []
+        rows = db.execute(f"""
+            SELECT m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title,
+                   c.project_id IS :project AS nearby,substr(m.content,1,240) AS content
+            FROM active_conversations c JOIN visible_messages m ON c.id=m.conversation_id
+            WHERE {scope} AND m.role='user' AND length(trim(m.content))>=6
+            ORDER BY m.created_at DESC LIMIT 80
+        """, dict(params, chat=chat))
+        now = time.time()
+        # Rank plans and decisions among recent messages, without turning them into facts.
+        ranked = []
+        for row in rows:
+            plan = bool(re.search("决定|下一步|约定|待办|计划|正在|完成", row["content"]))
+            if len(row["content"].strip()) < 10 and not plan:
+                continue
+            # Local affinity and plans can break near ties, never outweigh weeks of age.
+            age = max(0, now - row["created_at"])
+            ranked.append((age - 86400 * row["nearby"] - 21600 * plan, row))
+        ordered = (row for _, row in sorted(ranked, key=lambda pair: pair[0]))
+        return _distinct(ordered, set(known), set(skip_windows), 3)
+
+
+def _distinct(rows, seen, windows, limit):
     result = []
     for row in rows:
         text = row["content"].strip()
-        if not text or text in seen or (not before and row["conversation_id"] in windows):
+        if not text or text in seen or (windows is not None and row["conversation_id"] in windows):
             continue
         seen.add(text)
-        windows.add(row["conversation_id"])
+        if windows is not None:
+            windows.add(row["conversation_id"])
         result.append(dict(row))
-        if len(result) == 3:
+        if len(result) == limit:
             break
-    return result if before else bounded_excerpts(result)
+    return result
+
+
+def search_history(query: str, chat: str, *, before: str | None = None,
+                   opening: bool = False, known=(), exclude=()) -> list[dict]:
+    earliest = re.search(r"(?:第一次|最早)(?:提到|说到|聊到|谈到|聊起|提起|讨论)(.+)", query)
+    term = topic_query(earliest[1] if earliest else query)
+    if earliest:
+        term = re.split(r"的时候|是什么时候|是在哪|是何时|是哪天|[，,]", term)[0].strip()
+    expr = fts_query(term)
+    if not expr and not (len(term) == 2 and term.isalpha()):
+        return opening_history(chat, known) if opening else []
+    with database() as db:
+        scope, params = _scope(db, chat, before)
+        if not before and not params:
+            return []
+        fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title"
+        params.update(chat=chat, before=before, expr=expr, term=term)
+        same = "c.project_id IS :project" if not before else "1"
+        order = "m.created_at ASC" if earliest else f"({same}) DESC,m.created_at DESC"
+        if expr:
+            # Exact phrases outrank partial trigrams. Prefer nearby windows for ties.
+            phrase = re.split(r"[的，,。\s]", term, maxsplit=1)[0]
+            params["phrase"] = phrase if len(phrase) >= 3 else term
+            order = "m.created_at ASC" if earliest else f"rank * (1 + 0.25 * ({same})),m.created_at DESC"
+            sql = f"""SELECT {fields},snippet(messages_fts,0,'','','…',75) AS content
+                FROM messages_fts JOIN messages source ON source.rowid=messages_fts.rowid
+                JOIN visible_messages m ON m.id=source.id
+                JOIN active_conversations c ON c.id=m.conversation_id
+                WHERE messages_fts MATCH :expr AND {scope} AND m.role IN ('user','assistant')
+                ORDER BY instr(lower(m.content),lower(:phrase))>0 DESC,
+                         {order} LIMIT 40"""
+        else:
+            sql = f"""SELECT {fields},substr(m.content,max(1,instr(m.content,:term)-90),240) AS content
+                FROM visible_messages m JOIN active_conversations c ON c.id=m.conversation_id
+                WHERE {scope} AND m.role IN ('user','assistant') AND instr(m.content,:term)>0
+                ORDER BY {order} LIMIT 40"""
+        candidates = (r for r in db.execute(sql, params) if r["id"] not in exclude)
+        hits = _distinct(candidates, {query, *known}, None if before else set(), 3)
+    return hits if before else bounded_excerpts(hits)
+
+
+def expand_sources(chat, ids):
+    """Re-read visible evidence with one turn on either side under today's scope."""
+    if not ids:
+        return []
+    with database() as db:
+        scope, params = _scope(db, chat)
+        result = []
+        for mid in dict.fromkeys(ids):
+            row = db.execute(f"""SELECT m.id,m.role,m.content,m.conversation_id,m.created_at,
+                    c.title AS conversation_title
+                FROM visible_messages m JOIN active_conversations c ON c.id=m.conversation_id
+                WHERE m.id=:mid AND (m.conversation_id=:chat OR ({scope}))""",
+                dict(params, chat=chat, mid=mid)).fetchone()
+            if not row:
+                continue
+            entry = dict(row)
+            for key, op, order in (("previous", "<", "DESC"), ("next", ">", "ASC")):
+                neighbor = db.execute(f"""SELECT role,content FROM visible_messages
+                    WHERE conversation_id=? AND (created_at,id) {op} (?,?)
+                    AND role IN ('user','assistant') ORDER BY created_at {order}, id {order} LIMIT 1""",
+                    (row["conversation_id"], row["created_at"], mid)).fetchone()
+                if neighbor:
+                    entry[key] = dict(neighbor)
+            result.append(entry)
+    return result
+
+
+def reply_sources(chat, reply):
+    with database() as db:
+        row = db.execute("""SELECT metadata_json FROM visible_messages
+            WHERE id=? AND conversation_id=? AND role='assistant'""", (reply, chat)).fetchone()
+    stats = json.loads(row[0]).get("context_stats", {}) if row else {}
+    ids = [mid for key in ("opening_sources", "cross_sources", "summary_sources", "lookup_sources")
+           for mid in stats.get(key, [])]
+    return expand_sources(chat, ids)
 
 
 def history_context(items: list[dict], chat: str) -> str:
@@ -76,5 +170,11 @@ def history_context(items: list[dict], chat: str) -> str:
     for item in items:
         date = datetime.fromtimestamp(item["created_at"]).strftime("%Y-%m-%d")
         title = "本窗口" if item["conversation_id"] == chat else item["conversation_title"][:80]
+        if "previous" in item:
+            prior = item["previous"]
+            lines.append(f"  前文 ({prior['role']}): {prior['content'][-180:]}")
         lines.append(f"- [{date} · {title}] ({item['role']}): {item['content']}")
+        if "next" in item:
+            after = item["next"]
+            lines.append(f"  后文 ({after['role']}): {after['content'][:180]}")
     return "\n".join(lines)

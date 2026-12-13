@@ -192,6 +192,8 @@ def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict]) -> d
     with database() as db:
         db.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
                        [(draft["id"],) for draft in drafts])
+        db.executemany("UPDATE memories SET last_used_at=? WHERE id=? AND status='active'",
+                       [(time.time(), mid) for mid in metadata.get("memory_ids", [])])
         return _insert_message(db, chat, "assistant", content, metadata)
 
 

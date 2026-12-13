@@ -35,6 +35,7 @@ def create_project(
     name: str,
     instructions: str = "",
     *,
+    history_only: bool = False,
     external_id: str | None = None,
     database_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -45,6 +46,7 @@ def create_project(
     project = {
         "id": str(uuid.uuid4()),
         "external_id": external_id,
+        "history_only": history_only,
         "name": cleaned,
         "instructions": instructions.strip(),
         "created_at": now,
@@ -53,8 +55,8 @@ def create_project(
     with database(database_path) as connection:
         connection.execute(
             """
-            INSERT INTO projects(id, external_id, name, instructions, created_at, updated_at)
-            VALUES (:id, :external_id, :name, :instructions, :created_at, :updated_at)
+            INSERT INTO projects(id, external_id, history_only, name, instructions, created_at, updated_at)
+            VALUES (:id, :external_id, :history_only, :name, :instructions, :created_at, :updated_at)
             """,
             project,
         )
@@ -66,6 +68,7 @@ def update_project(
     *,
     name: str | None = None,
     instructions: str | None = None,
+    history_only: bool | None = None,
     database_path: Path | None = None,
 ) -> dict[str, Any]:
     changes: dict[str, Any] = {}
@@ -76,6 +79,8 @@ def update_project(
         changes["name"] = cleaned
     if instructions is not None:
         changes["instructions"] = instructions.strip()
+    if history_only is not None:
+        changes["history_only"] = history_only
     if not changes:
         raise ValueError("没有需要更新的字段")
     with database(database_path) as connection:

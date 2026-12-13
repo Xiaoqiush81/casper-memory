@@ -8,9 +8,20 @@ def estimate_tokens(text: str) -> int:
     return (ascii_chars + 3) // 4 + len(text) - ascii_chars
 
 
+def text_budget():
+    return int(os.getenv("CASPER_TEXT_TOKENS", "16384"))
+
+
+def reference_budget(history, system):
+    """Keep the current question and up to 4k tokens of recent turns ahead of extras."""
+    recent = sum(estimate_tokens(m["content"]) + 4 for m in history[:-1])
+    fixed = estimate_tokens(system) + estimate_tokens(history[-1]["content"]) + 4
+    return max(0, text_budget() - fixed - min(recent, 4096))
+
+
 def bounded_history(history: list[dict], system: str = "", supplements: str = "") -> tuple[list[dict], dict]:
     budget = int(os.getenv('CASPER_HISTORY_CHARS', '24000'))
-    token_budget = int(os.getenv("CASPER_TEXT_TOKENS", "8192"))
+    token_budget = text_budget()
     fixed = estimate_tokens(system) + estimate_tokens(supplements)
     tokens = fixed
     total = sum(len(item['content']) for item in history)

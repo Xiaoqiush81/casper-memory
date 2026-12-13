@@ -62,6 +62,7 @@ from .services.projects import (
 from .services.projects import (
     update_project as update_project_record,
 )
+from .services.recall import reply_sources
 from .services.runtime import run_turn, writing_chat
 from .services.subject import list_subject_state, update_subject_state
 from .services.theme import save_theme, theme_payload
@@ -109,7 +110,7 @@ def list_projects() -> list[dict[str, object]]:
 @app.post("/api/projects", dependencies=api_dependencies)
 def create_project(payload: ProjectCreate) -> dict[str, object]:
     try:
-        return create_project_record(payload.name, payload.instructions)
+        return create_project_record(**payload.model_dump())
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -118,7 +119,7 @@ def create_project(payload: ProjectCreate) -> dict[str, object]:
 def patch_project(project_id: str, payload: ProjectUpdate) -> dict[str, object]:
     try:
         return update_project_record(
-            project_id, name=payload.name, instructions=payload.instructions
+            project_id, **payload.model_dump(exclude_unset=True)
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -190,6 +191,11 @@ def update_conversation(
 @app.get("/api/conversations/{conversation_id}/messages", dependencies=api_dependencies)
 def list_messages(conversation_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, object]]:
     return message_page(conversation_id, limit, before)
+
+
+@app.get("/api/conversations/{chat_id}/messages/{message_id}/sources", dependencies=api_dependencies)
+def get_reply_sources(chat_id: str, message_id: str):
+    return reply_sources(chat_id, message_id)
 
 
 @app.post("/api/chat/pending", dependencies=api_dependencies)

@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
     <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=38" />
+    <link rel="stylesheet" href="/assets/styles.css?v=39" />
     <link rel="stylesheet" href="/assets/choices.css?v=38" />
     <style id="themeTokens">:root {}</style>
     <title>Casper 小家</title>
@@ -148,8 +148,8 @@
       </div>
       <section class="billing-card">
         <strong>从当前对话提炼候选</strong>
-        <p>每批最多 12 条尚未引用的用户消息，每条取前 500 字。交给当前模型处理，使用 API 时会计费。</p>
-        <div><button id="extractRecent" class="ghost" type="button">最近一批</button>
+        <p>每批最多 12 条尚未处理的用户消息，每条取前 500 字。交给当前模型处理，使用 API 时会计费。</p>
+        <div><button id="extractRecent" class="ghost" type="button">下一批未处理</button>
           <button id="extractOlder" class="ghost" type="button" hidden>更早一批</button></div>
         <p id="extractStatus" role="status"></p>
       </section>
@@ -173,7 +173,7 @@
           </select>
           <select id="memoryImportance" aria-label="重要度">
             <option value="5">★5 核心常驻（全窗口）</option>
-            <option value="4">★4 高重要度（按需）</option>
+            <option value="4">★4 高（偏好与关系常驻）</option>
             <option value="3" selected>★3 普通（按需）</option>
             <option value="2">★2 较低（按需）</option>
             <option value="1">★1 备忘（按需）</option>
@@ -365,6 +365,7 @@
       <form id="projectForm" class="memory-form">
         <input id="projectId" type="hidden" />
         <input id="projectName" placeholder="项目名称（如：学习兔子洞、垃圾话兔子洞）" maxlength="80" required />
+        <label><input type="checkbox" id="projectHistoryOnly"> 仅在本项目内检索聊天（双向隔离，已审核记忆仍全局共享）</label>
         <textarea id="projectInstructions" placeholder="可选：这个项目的专属背景或约定（留空则不额外注入）" maxlength="10000"></textarea>
         <div class="personality-actions">
           <button class="ghost" id="deleteProjectButton" type="button" hidden>删除项目</button>
@@ -385,6 +386,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </dialog>
-    <script src="/assets/app.js?v=38" type="module"></script>
+    <script src="/assets/app.js?v=39" type="module"></script>
   </body>
 </html>

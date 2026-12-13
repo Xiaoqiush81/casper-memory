@@ -124,3 +124,10 @@ Version 1 uses SQLite FTS5 with trigram tokenization for inspectable Chinese and
 - `app/static/app.js` 组装页面并管理项目、侧栏和当前会话。`chat.js` 负责收发、待回复与历史翻页，`message_view.js` 创建消息节点，`attachments.js` 管理附件和预览生命周期。
 - `styles.css` 定义布局和默认样式。`theme.js` 将主题变量写入 `#themeTokens` 的 `:root` 规则。后续自定义样式可排在该规则之后，通过变量、`.message.user`、`.message.assistant`、`.bubble`、`.composer-box` 调整外观。交互绑定用的 ID 保持稳定。
 - `provider_routes.py` 管理模型、档案和账单接口。`runtime.py` 调度一次回复，`turn_context.py` 组装有限上下文，`conversation_history.py` 统一读写消息。生成完成时，回复写入和清除待回复状态在同一事务中执行。
+
+## 记忆在一次回复中的边界
+
+- `turn_context.prepare_context` 负责组装，模型只接收系统前缀、当轮历史副本和按需查询入口。角色可通过人格文件调整表达与判断，搜索、文件操作仍交给当前引擎。扩展某类参考资料时在此处使用同一份剩余预算，不给每个模型重写一套。
+- `memory` 只为已审核记忆评分。短词精确命中优先，其他查询合并全文候选、词面覆盖率和本地语义结果。重要度、近期修订、不同窗口的佐证仅作小幅加分。命中次数不会自动改变记忆内容或星级。
+- `recall` 从可见原文中按范围找证据。开场来自近期发言的节选，不维护独立任务数据库。旧任务可能已经完成。历史来源只存消息 ID，展开时按当前项目边界重新读取，显示当前可见版本及相邻消息。隔离不追溯修改已经生成的回复。
+- `memory_extraction` 由用户从面板触发。模型返回有效列表后才登记批次，编辑消息会清除该条处理标记。相同正文的候选合并出处，不自动修改已审核记录。没有额外后台模型请求。

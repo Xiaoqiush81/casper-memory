@@ -98,6 +98,8 @@ def archive_memory(memory_id: str) -> dict[str, Any]:
 
 def fts_query(text: str) -> str:
     lowered = text.lower()
+    if re.fullmatch(r"[a-z0-9_]+(?:-[a-z0-9_]+)+", lowered):
+        return f'"{lowered}"'
     terms = re.findall(r"[a-z0-9_]{3,}", lowered)
     for sequence in re.findall(r"[\u3400-\u9fff]{3,}", lowered):
         terms.extend(sequence[index:index + 3] for index in range(len(sequence) - 2))
@@ -121,13 +123,14 @@ def short_terms(text: str) -> list[str]:
 
 
 def load_core_memories(limit: int = 20) -> list[dict[str, Any]]:
-    """Load always-on core memories (importance = 5) in deterministic order for prompt caching."""
+    """Pin core facts and high-priority personal preferences in stable order."""
     with database() as connection:
         rows = connection.execute(
             """
             SELECT * FROM memories
-            WHERE status = 'active' AND importance >= 5
-            ORDER BY kind ASC, id ASC
+            WHERE status = 'active' AND (importance = 5 OR
+                  (importance = 4 AND kind IN ('preference','relationship','communication_preference')))
+            ORDER BY importance DESC, kind, id
             LIMIT ?
             """,
             (limit,),
@@ -141,63 +144,52 @@ def retrieve_active_memories(
     *,
     exclude_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
+    terms = short_terms(query)
+    if not terms or limit <= 0:
+        return []
     excluded = exclude_ids or set()
     expression = fts_query(query)
-    selected: list[dict[str, Any]] = []
-    seen: set[str] = set(excluded)
-
     with database() as connection:
-        if expression:
-            rows = connection.execute(
-                """
-                SELECT m.*, bm25(memories_fts) AS rank
-                FROM memories_fts
-                JOIN memories m ON m.rowid = memories_fts.rowid
-                WHERE memories_fts MATCH ? AND m.status = 'active'
-                ORDER BY rank, m.importance DESC, m.updated_at DESC
-                LIMIT ?
-                """,
-                (expression, limit + len(excluded)),
-            ).fetchall()
-            for row in rows:
-                if row["id"] in seen:
-                    continue
-                seen.add(row["id"])
-                selected.append(dict(row))
-                if len(selected) >= limit:
-                    break
+        # Index hits also cover older records outside the bounded semantic pool.
+        indexed = connection.execute("""
+            SELECT m.* FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid
+            WHERE memories_fts MATCH ? AND m.status='active' ORDER BY rank LIMIT 32
+        """, (expression,)).fetchall() if expression else []
+        pool = connection.execute("""
+            SELECT * FROM memories WHERE status='active'
+            ORDER BY importance DESC, updated_at DESC LIMIT 500
+        """).fetchall()
+    rows = {r["id"]: dict(r) for r in [*indexed, *pool] if r["id"] not in excluded}
+    scored = {}
+    for key, row in rows.items():
+        text = (row["title"] + " " + row["content"]).lower()
+        hits = sum(t in text for t in terms)
+        if hits >= min(2, len(terms)) or query.lower() in text:
+            scored[key] = hits / len(terms) + (query.lower() in text)
+    # Exact short names are unambiguous. Otherwise a semantic hit can outrank weak word overlap.
+    if rows and not (len(terms) == 1 and scored):
+        match = semantic_match(query, list(rows.values()))
+        if match:
+            key = match["id"]
+            rows[key] = match
+            scored[key] = scored.get(key, 0) + match["semantic_score"]
+    if not scored:
+        return []
+    with database() as connection:
+        support = dict(connection.execute("""
+            SELECT memory_id,count(DISTINCT m.conversation_id)
+            FROM memory_sources s JOIN visible_messages m ON m.id=s.message_id
+            WHERE memory_id IN (SELECT value FROM json_each(?)) GROUP BY memory_id
+        """, (json.dumps(list(scored)),)))
+    now = time.time()
 
-        if len(selected) < limit:
-            terms = short_terms(query)
-            if terms:
-                # A single shared bigram is weak evidence in a longer question.
-                minimum = 1 if len(terms) <= 2 else 2
-                candidates = connection.execute(
-                    "SELECT * FROM memories WHERE status = 'active' ORDER BY importance DESC, updated_at DESC LIMIT 500"
-                ).fetchall()
-                scored: list[tuple[int, int, float, dict[str, Any]]] = []
-                for row in candidates:
-                    if row["id"] in seen:
-                        continue
-                    haystack = f"{row['title']} {row['content']}".lower()
-                    hits = sum(1 for term in terms if term in haystack)
-                    if hits >= minimum:
-                        scored.append((hits, row["importance"], row["updated_at"], dict(row)))
-                scored.sort(key=lambda item: (-item[0], -item[1], -item[2]))
-                for _, _, _, item in scored[: limit - len(selected)]:
-                    seen.add(item["id"])
-                    selected.append(item)
-                if not selected and limit > 0:
-                    match = semantic_match(query, candidates)
-                    if match and match["id"] not in excluded:
-                        selected.append(match)
+    def priority(key):
+        row = rows[key]
+        age_days = max(0, now - row["updated_at"]) / 86400
+        corroboration = min(2, max(0, support.get(key, 0) - 1))
+        return scored[key] + 0.04 * (row["importance"] + corroboration) + 0.08 / (1 + age_days / 30)
 
-        if selected:
-            connection.executemany(
-                "UPDATE memories SET last_used_at = ? WHERE id = ?",
-                [(time.time(), item["id"]) for item in selected],
-            )
-    return selected
+    return [rows[k] for k in sorted(scored, key=priority, reverse=True)[:limit]]
 
 
 def core_memory_context(memories: list[dict[str, Any]]) -> str:

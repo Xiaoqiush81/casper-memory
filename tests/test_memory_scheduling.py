@@ -84,7 +84,7 @@ def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
     assert not ids
     peer = create_conversation()["id"]
     runtime.append_user_message(peer, "上次决定下一步整理相册。")
-    other = create_conversation(project_id=create_project("独立")["id"])["id"]
+    other = create_conversation(project_id=create_project("独立", history_only=True)["id"])["id"]
     runtime.append_user_message(other, "星河暗号是苹果。")
     assert search_history("继续", chat, opening=True)[0]["conversation_id"] == peer
     assert not search_history("星河暗号", chat)
@@ -120,7 +120,8 @@ def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
     second = asyncio.run(extraction.extract_candidates(conv["id"], first["before"]))
     assert (first["read"], second["read"], second["created"]) == (12, 1, 0)
     candidate, = memory_service.list_memories("candidate")
-    assert candidate["sources"] == ["原话12"]
+    assert set(candidate["sources"]) == {"原话12", "原话0"}
+    assert asyncio.run(extraction.extract_candidates(conv["id"]))["read"] == 0
     assert not memory_service.retrieve_active_memories("例子")
 
 
@@ -301,3 +302,39 @@ def test_pending_turn_uses_only_current_text_and_survives_failure(tmp_path, monk
     assert not search_history("旧的密", peer)
     change_message(chat, first["id"], None)
     assert not search_history("校验词", peer)
+
+
+def test_global_recall_opening_and_two_way_project_isolation(tmp_path, monkeypatch):
+    from app.services.projects import create_project, update_project
+    from app.services.recall import opening_history, reply_sources, search_history, topic_query
+    from app.services.conversation_history import save_reply
+
+    _setup_db(tmp_path, monkeypatch)
+    project = create_project("旧事")["id"]
+    peer = create_conversation(project_id=project)["id"]
+    chat = create_conversation()["id"]
+    origin = runtime.append_user_message(peer, "第一次聊到龙胆，我们决定整理相册。")
+    runtime.append_user_message(peer, "下一步整理相册目录。")
+    assert search_history("还记得龙胆吗？", chat)[0]["id"] == origin["id"]
+    assert topic_query("那她呢", [{"role":"user","content":"还记得龙胆吗"}, {}]) == "龙胆"
+    assert opening_history(chat)
+    runtime.append_user_message(peer, "又聊到龙胆。")
+    assert search_history("第一次聊到龙胆是什么时候？", chat)[0]["id"] == origin["id"]
+    reply = save_reply(chat, "木星计划下周完成", {"context_stats":{"cross_sources":[origin["id"]]}}, [])
+    assert "相册目录" in reply_sources(chat, reply["id"])[0]["next"]["content"]
+    update_project(project, history_only=True)
+    assert not reply_sources(chat, reply["id"])
+    assert not search_history("龙胆", chat)
+    assert not search_history("木星计划", peer)
+    assert not opening_history(chat)
+
+
+def test_semantic_evidence_competes_with_partial_words(tmp_path, monkeypatch):
+    _setup_db(tmp_path, monkeypatch)
+    for text in ("最早的项目", "龙胆陪我很久了"):
+        memory_service.create_memory(dict(title=text, content=text, kind="fact",
+                                          status="active", importance=3, confidence=1))
+    def match(query, rows):
+        return dict(next(r for r in rows if "龙胆" in r["title"]), semantic_score=0.8)
+    monkeypatch.setattr(memory_service, "semantic_match", match)
+    assert "龙胆" in memory_service.retrieve_active_memories("最早的陪伴角色是谁", 1)[0]["content"]

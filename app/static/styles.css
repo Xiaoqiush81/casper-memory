@@ -587,3 +587,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 }
 
 .bubble a { color: inherit; text-underline-offset: .18em; overflow-wrap: anywhere; }
+
+#projectHistoryOnly { width: auto; accent-color: var(--teal); }
+.recall-sources { max-width: 100%; }
+.recall-sources summary { cursor: pointer; padding: 7px 0; }
+.recall-sources > div {
+  color: var(--text);
+  background: var(--panel-soft);
+  border-radius: 12px;
+  padding: 14px;
+  max-height: 45dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: .9rem;
+}
+.recall-sources p { white-space: pre-wrap; line-height: 1.6; }
+.recall-sources .neighbor { color: var(--muted); }

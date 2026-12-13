@@ -59,7 +59,7 @@ async def generate_supervised_reply(
     if lookup:
         supervisor_context += (
             "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
-            "SEARCH_HISTORY: 关键词 来查本窗口早期及同项目其他窗口。限一次，优先用具体专名。"
+            "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，优先用具体专名。"
         )
     decision_reply = await generate(history, supervisor_context)
     request = decision_reply.content.strip()
