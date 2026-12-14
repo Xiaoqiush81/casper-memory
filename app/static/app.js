@@ -1,3 +1,4 @@
+import { initGlass } from "./glass.js";
 import { enhanceChoices } from "./choices.js?v=38";
 import { bindOrb, bindRipples, enterPage } from "./motion.js?v=53";
 import { initLibrary } from "./library.js?v=53";
@@ -214,6 +215,7 @@ const { reloadMessages, syncMessages } = initChat({
   state, elements, loadConversations, createConversation, loadBilling, reviewCandidates,
 });
 initPersonality({ elements, closeSidebar });
+initGlass();
 bindOrb($(".orb"), elements.input);
 bindRipples(elements.emptyState);
 bindRipples($(".theme-preview"));
