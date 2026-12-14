@@ -79,7 +79,7 @@ export function bindRipples(surface) {
   canvas.setAttribute("aria-hidden", "true");
 
   surface.addEventListener("click", event => {
-    if (reduced.matches || document.documentElement.dataset.surfaceStyle !== "lagoon") return;
+    if (reduced.matches || document.documentElement.hasAttribute("data-water-off") || document.documentElement.dataset.surfaceStyle !== "lagoon") return;
     drop ??= glassDrop();
     const bounds = surface.getBoundingClientRect();
     const x = event.detail ? event.clientX - bounds.left : bounds.width / 2;

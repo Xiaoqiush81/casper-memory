@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=79" />
+    <link rel="stylesheet" href="/assets/styles.css?v=82" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=78" />
     <link rel="stylesheet" href="/assets/motion.css?v=78" />
@@ -118,7 +118,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v81" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v82" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -345,6 +345,14 @@
             <label><input id="themeUserBubble" type="color" /><span>小猪气泡</span></label>
           </div>
         </div>
+        <section class="theme-section environment" data-pane="环境" hidden>
+          <strong>这台设备的效果</strong>
+          <small>开关即时生效，随本机保存，不会改变其他设备的装扮。</small>
+          <label>互动水面<input type="checkbox" id="waterEnabled" checked /></label>
+          <label>水下光影<input type="checkbox" id="lightEnabled" checked /></label>
+          <label>桌面玻璃折射<input type="checkbox" id="glassEnabled" checked /></label>
+          <small id="effectHint" role="status">使用晴氧湾或水色未来体验水面。正在准备效果…</small>
+        </section>
         <section class="theme-section css-editor" data-pane="CSS">
           <div class="css-toolbar">
             <label for="themeCss">自定义 CSS</label>
@@ -462,6 +470,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=81" type="module"></script>
+    <script src="/assets/app.js?v=82" type="module"></script>
   </body>
 </html>

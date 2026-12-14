@@ -1,13 +1,13 @@
 import { initPluginPanel } from "./plugin_panel.js?v=77";
 import { enhanceChoices } from "./choices.js?v=77";
-import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=77";
-import { initLibrary } from "./library.js?v=59";
+import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=82";
+import { initLibrary } from "./library.js?v=82";
 import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=77";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
 import { initProviderPanel } from "./provider_panel.js?v=79";
-import { initTheme } from "./theme.js?v=79";
+import { initTheme } from "./theme.js?v=82";
 import { initPersonality } from "./personality.js?v=79";
 import { importChatGPT } from "./zip_import.js?v=28";
 
@@ -387,6 +387,13 @@ function syncChats(id) {
 document.addEventListener("visibilitychange", () => syncChats());
 window.addEventListener("online", () => syncChats());
 initNotifications({ $, api, toast, openNotificationChat, syncChats });
+// Decoration failures must not interrupt chat startup or notification navigation.
+import("./effects.js?v=82").then(module => module.initEffects()).catch(error => {
+  console.warn("装饰效果不可用", error);
+  $("#effectHint").textContent = "效果组件未载入，暂用静态背景。";
+  document.querySelectorAll(".environment input").forEach(input => input.disabled = true);
+});
+
 const linkedChat = new URLSearchParams(location.search).get("chat");
 loadBilling().catch(error => toast(error.message));
 loadTheme().catch(error => toast(error.message));
@@ -397,6 +404,3 @@ Promise.all([loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
       await openNotificationChat(linkedChat);
     }
   }).catch(error => toast(error.message));
-
-// Decoration failures must not interrupt chat startup or notification navigation.
-import("./effects.js?v=81").then(module => module.initEffects()).catch(error => console.warn("装饰效果不可用", error));

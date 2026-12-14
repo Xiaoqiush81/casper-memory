@@ -115,7 +115,7 @@ function brightness(color) {
 }
 
 export function initTheme({ elements, closeSidebar }) {
-  const selectPane = panel(elements.themeDialog, ["预设", "排版", "配色", "CSS"]);
+  const selectPane = panel(elements.themeDialog, ["预设", "排版", "配色", "环境", "CSS"]);
 
   const editor = $("#themeCss");
   const enabled = $("#cssEnabled");

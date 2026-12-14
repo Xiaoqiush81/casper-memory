@@ -778,3 +778,14 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 @media (max-width: 760px) {
   .provider-card-config:has(> .section-status) { min-height: 204px; }
 }
+
+.environment { align-content: start; }
+.environment label {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 52px; padding: 8px 14px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  border-radius: 16px; cursor: pointer;
+}
+.environment input { width: 22px; height: 22px; accent-color: var(--teal); }
+.environment label:has(:disabled) { opacity: .65; cursor: default; }
+.environment small { color: var(--muted); line-height: 1.55; }

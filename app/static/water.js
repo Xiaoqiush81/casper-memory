@@ -9,6 +9,7 @@ uniform vec2 size;
 uniform vec3 scene;
 uniform vec4 drops[6];
 uniform int count;
+uniform bool caustics;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y-gl_FragCoord.y);
   vec2 slope = vec2(0.);
@@ -25,11 +26,20 @@ void main() {
     crest += cos(phase*.163) * w;
   }
   float power = min(1.,length(slope)+abs(crest));
+  if (power < .001) { gl_FragColor = vec4(0.); return; }
   vec2 uv = (p+scene.xy-13.*slope)/scene.z;
   float alpha = smoothstep(0.,.36,power)*smoothstep(0.,.13,uv.x);
   vec3 rgb = texture2D(photo,uv).rgb;
   float glint = max(0.,crest*.82+dot(slope,vec2(-.52,-.46)));
   rgb += vec3(.42,.53,.59)*glint*glint - vec3(.24,.15,.10)*max(0.,-crest);
+  // Narrow bands of focused light drift with the local surface normal.
+  if (caustics) {
+    vec2 q = p*.041 + slope*.83;
+    q += .66*sin(q.yx*1.43 + vec2(.71,-.92)*crest);
+    float field = sin(q.x)+sin(q.y)+.72*sin(q.x-q.y*.86);
+    float line = 1.-smoothstep(.015,.23,abs(field));
+    rgb += vec3(.32,.49,.5)*line*power;
+  }
   gl_FragColor = vec4(clamp(rgb,0.,1.)*alpha,alpha);
 }`;
 
@@ -39,9 +49,10 @@ function renderer(canvas) {
   const { gl, program } = gpu;
   const loc = key => gl.getUniformLocation(program, key);
   const size = loc("size"), scene = loc("scene"), drops = loc("drops[0]"), count = loc("count");
+  const caustics = loc("caustics");
   const values = new Float32Array(24);
   let loaded;
-  return (image, waves, width, height, wide) => {
+  return (image, waves, width, height, wide, light) => {
     if (loaded !== image) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
       loaded = image;
@@ -61,6 +72,7 @@ function renderer(canvas) {
     });
     gl.uniform4fv(drops,values);
     gl.uniform1i(count,waves.length);
+    gl.uniform1i(caustics,light ? 1 : 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(Math.floor(l*scale),Math.floor((height-b)*scale),Math.ceil((r-l)*scale)+2,Math.ceil((b-t)*scale)+2);
@@ -93,7 +105,7 @@ function lightRenderer(canvas) {
   };
 }
 
-export function bindWater(panel) {
+export function bindWater(panel, light = () => true) {
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-aspect-ratio: 3/2)");
@@ -118,7 +130,7 @@ export function bindWater(panel) {
     }
     if (image?.naturalWidth) {
       canvas.hidden = false;
-      draw(image,waves,box.width,box.height,wide.matches);
+      draw(image,waves,box.width,box.height,wide.matches,light());
     }
     frame = requestAnimationFrame(paint);
   }

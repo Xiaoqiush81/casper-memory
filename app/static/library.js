@@ -1,4 +1,4 @@
-import { enterPage } from "./motion.js?v=77";
+import { enterPage } from "./motion.js?v=82";
 import { $, api, toast, historyButton } from "./ui.js";
 
 const time = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
