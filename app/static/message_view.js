@@ -139,7 +139,7 @@ function replyDetails(article, label, chat, { model, memories, usage, stats }, r
 }
 
 export function initMessageView({ elements, appendAttachments, state, reviewCandidates }) {
-  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats, breaks = []} = {}) {
+  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats, breaks = [], arrival = null} = {}) {
     elements.emptyState.hidden = true;
     const article = document.createElement("article");
     article.className = `message ${role}`;
@@ -151,11 +151,17 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
     if (!Array.isArray(breaks) || breaks.length > 3 || !breaks.every((n, i) =>
       Number.isInteger(n) && n > (i ? breaks[i - 1] + 2 : 0) &&
       n + 2 < content.length && content.slice(n, n + 2) === "\n\n")) breaks = [];
-    let start = 0;
+    let start = 0, delay = 0;
     for (const end of [...breaks, content.length]) {
       const bubble = document.createElement("div");
       bubble.className = "bubble";
       renderContent(bubble, content.slice(start, end), role === "assistant");
+      if (arrival && breaks.length) {
+        bubble.classList.add(arrival);
+        bubble.style.setProperty("--beat", delay + "ms");
+        // Streamed text stays readable. Only newly delivered blocks can fade in.
+        delay += arrival === "streamed" ? 85 : Math.min(360, 145 + (end - start) * 5);
+      }
       article.append(bubble);
       start = end + 2;
     }

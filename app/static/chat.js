@@ -1,7 +1,7 @@
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=77";
+import { initMessageView, renderContent } from "./message_view.js?v=83";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
@@ -241,6 +241,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         elements.model.textContent = `${result.provider} · ${result.model}`;
         const reply = addMessage("assistant", result.message.content, {
           breaks: result.message.breaks,
+          arrival: readingAt !== null || document.hidden ? null : preview ? "streamed" : "delivered",
           memories: result.memories, model: result.model, usage: result.usage, stats: result.context_stats,
         });
         messageActions(reply, result.message);

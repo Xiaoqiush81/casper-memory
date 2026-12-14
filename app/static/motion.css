@@ -159,3 +159,15 @@
   }
   @keyframes droplet-orbit { to { rotate: 1turn; } }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .messages .message.assistant .bubble:is(.delivered,.streamed) {
+    animation: reply-beat 245ms var(--motion-ease) var(--beat) backwards;
+    transform-origin: bottom left;
+  }
+  .messages .message.assistant .bubble.streamed { --arrival-opacity: 1; }
+  .messages .message.assistant:focus-within .bubble { animation: none; }
+}
+@keyframes reply-beat {
+  from { opacity: var(--arrival-opacity,0); transform: translateY(6px) scale(.987); }
+}

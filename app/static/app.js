@@ -3,7 +3,7 @@ import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=82";
 import { initLibrary } from "./library.js?v=82";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=77";
+import { initChat } from "./chat.js?v=83";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
 import { initProviderPanel } from "./provider_panel.js?v=79";
