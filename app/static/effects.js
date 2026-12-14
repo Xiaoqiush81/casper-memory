@@ -31,7 +31,7 @@ export function initEffects() {
   const rain = document.getElementById("rainEnabled");
   const daylight = document.getElementById("daylightEnabled");
   const whale = optionalEffect(async () => {
-    const { visit } = await import("./whale.js?v=84");
+    const { visit } = await import("./whale.js?v=85");
     return () => visit(document.querySelector(".chat-panel"));
   });
   const hint = document.getElementById("effectHint");

@@ -32,7 +32,7 @@ export function visit(panel) {
   }
   rest();
   panel.addEventListener("click", event => {
-    if (!event.detail || event.target.closest("button,a,input,textarea,summary,.message,.composer,.topbar")) return;
+    if (!event.detail || event.target.closest("button,a,input,textarea,summary,.message > *,.composer,.topbar")) return;
     const rect = panel.getBoundingClientRect();
     if (rect.height < 260) return;
     const x = Math.min(rect.width-48, Math.max(48, event.clientX-rect.left));
