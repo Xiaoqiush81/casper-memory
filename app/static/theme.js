@@ -1,4 +1,4 @@
-import { panel } from "./panels.js";
+import { panel, loadSection } from "./panels.js?v=79";
 import { $, api, toast, downloadJson } from "./ui.js";
 
 const FONT_STACKS = {
@@ -121,7 +121,7 @@ export function initTheme({ elements, closeSidebar }) {
   const enabled = $("#cssEnabled");
   const sheet = $("#customCss");
   const recovery = new URLSearchParams(location.search).has("no-css");
-  let saved;
+  let saved, themeRequest;
 
   function previewCss() {
     $("#cssRecovery").hidden = !recovery || enabled.checked;
@@ -196,16 +196,21 @@ export function initTheme({ elements, closeSidebar }) {
   } catch { /* Missing, corrupt or unavailable storage falls back to the server. */ }
 
   async function loadTheme() {
-    const payload = await api("/api/theme");
-    acceptTheme(payload.document);
+    const payload = await readTheme();
+    if (!elements.themeDialog.open) acceptTheme(payload.document);
     return saved;
   }
 
+  function readTheme() {
+    themeRequest ??= api("/api/theme").finally(() => { themeRequest = null; });
+    return themeRequest;
+  }
+
   async function openTheme() {
-    await loadTheme();
     closeSidebar();
     selectPane();
     elements.themeDialog.showModal();
+    await loadSection($("#themeForm"), "装扮", readTheme, payload => acceptTheme(payload.document));
   }
 
   async function saveTheme(event) {
@@ -217,7 +222,7 @@ export function initTheme({ elements, closeSidebar }) {
 
   $("#openTheme").addEventListener("click", () => openTheme().catch((error) => toast(error.message)));
   $("#closeTheme").addEventListener("click", () => elements.themeDialog.close());
-  elements.themeDialog.addEventListener("close", () => applyThemeDocument(saved));
+  elements.themeDialog.addEventListener("close", () => saved && applyThemeDocument(saved));
   editor.addEventListener("input", previewCss);
   enabled.addEventListener("change", previewCss);
   $("#themeForm").addEventListener("submit", (event) => saveTheme(event).catch((error) => toast(error.message)));

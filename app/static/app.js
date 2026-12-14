@@ -6,11 +6,11 @@ import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=77"
 import { initLibrary } from "./library.js?v=59";
 import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=77";
-import { initMemoryPanel } from "./memory_panel.js?v=48";
+import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
-import { initProviderPanel } from "./provider_panel.js?v=77";
-import { initTheme } from "./theme.js?v=60";
-import { initPersonality } from "./personality.js";
+import { initProviderPanel } from "./provider_panel.js?v=79";
+import { initTheme } from "./theme.js?v=79";
+import { initPersonality } from "./personality.js?v=79";
 import { importChatGPT } from "./zip_import.js?v=28";
 
 const state = {

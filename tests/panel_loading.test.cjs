@@ -1,0 +1,59 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const vm = require("node:vm");
+
+function element() {
+  return {
+    style: { setProperty() {} }, children: [], setAttribute() {},
+    append(child) { this.children.push(child); child.parentNode = this; },
+    prepend(child) { this.children.unshift(child); child.parentNode = this; },
+    remove() {
+      const siblings = this.parentNode.children;
+      siblings.splice(siblings.indexOf(this), 1);
+      this.parentNode = null;
+    },
+    querySelector() { return this.children.find(child => child.className === "section-status"); },
+  };
+}
+const source = readFileSync(__dirname + "/../app/static/panels.js", "utf8");
+const { loadSection, panel } = vm.runInNewContext(
+  source.replaceAll("export function", "function").replace("export async", "async") + "\n({loadSection, panel})",
+  { document: { createElement: element } }
+);
+
+test("a slower previous result cannot overwrite a newer panel read", async () => {
+  const target = element(), renders = [];
+  let finish;
+  const old = loadSection(target, "old", () => new Promise(resolve => { finish = resolve; }), value => renders.push(value));
+  assert.match(target.children[0].textContent, /old/);
+  await loadSection(target, "new", async () => 2, value => renders.push(value));
+  finish(1);
+  await old;
+  assert.deepEqual(renders, [2]);
+  assert.equal(target.children.length, 0);
+});
+
+test("failed section retries in place without removing the editor", async () => {
+  const target = element(), editor = element();
+  target.append(editor);
+  let attempts = 0;
+  await loadSection(target, "test", async () => {
+    if (!attempts++) throw Error("offline");
+    return "ready";
+  }, value => editor.value = value);
+  assert.equal(target.children[0].textContent, "offline");
+  await target.children[0].children[0].onclick();
+  assert.equal(target.children[0], editor);
+  assert.equal(editor.value, "ready");
+});
+
+test("panel construction does not load hidden tabs and direct entry selects only its own tab", () => {
+  const dialog = element(), header = element(), visits = [];
+  dialog.querySelector = () => header;
+  dialog.querySelectorAll = () => [];
+  const select = panel(dialog, ["profiles","budget"], name => visits.push(name));
+  dialog.open = true;
+  select("budget");
+  assert.deepEqual(visits, ["budget"]);
+});

@@ -1,4 +1,4 @@
-import { panel } from "./panels.js";
+import { panel, loadSection } from "./panels.js?v=79";
 import { $, api, toast } from "./ui.js";
 
 export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling }) {
@@ -35,7 +35,11 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
 
   async function loadMemories() {
     const filter = $("#memoryFilter").value;
-    const memories = await api(`/api/memories${filter ? `?status=${encodeURIComponent(filter)}` : ""}`);
+    const url = "/api/memories" + (filter ? "?status=" + encodeURIComponent(filter) : "");
+    await loadSection(elements.memoryList, "记忆", () => api(url), renderMemories);
+  }
+
+  function renderMemories(memories) {
     elements.memoryList.replaceChildren();
     if (!memories.length) {
       const empty = document.createElement("p");
@@ -175,11 +179,10 @@ ${old.content}`;
   }
 
   function openMemory() {
-    loadMemories().then(() => {
-      closeSidebar();
-      selectPane();
-      elements.memoryDialog.showModal();
-    }).catch(error => toast(error.message));
+    closeSidebar();
+    selectPane();
+    elements.memoryDialog.showModal();
+    loadMemories();
   }
   function reviewCandidates() {
     $("#memoryFilter").value = "candidate";

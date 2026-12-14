@@ -1,12 +1,18 @@
-import { panel } from "./panels.js";
+import { panel, loadSection } from "./panels.js?v=79";
 import { enhanceChoices } from "./choices.js?v=77";
 import { $, api, toast } from "./ui.js";
-import { initBilling } from "./billing.js";
+import { initBilling } from "./billing.js?v=79";
 
 const PRICE_FIELDS = ["#providerInputPrice", "#providerCachedPrice", "#providerOutputPrice"];
 
 export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
-  const selectPane = panel(elements.providerDialog, ["模型档案", "配置 API", "用量预算"]);
+  const visited = new Set();
+  const selectPane = panel(elements.providerDialog, ["模型档案", "配置 API", "用量预算"], name => {
+    if (visited.has(name)) return;
+    visited.add(name);
+    if (name === "模型档案") loadProviderProfiles();
+    if (name === "用量预算") loadBilling();
+  });
 
   let modelPrices;
   const loadBilling = initBilling(prices => {
@@ -177,30 +183,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     }
   }
 
-  async function loadProviderProfiles() {
-    const [profiles, engineStatus, codexSettings] = await Promise.all([
-      api("/api/provider-profiles"),
-      api("/api/chat-engine"),
-      api("/api/codex-settings"),
-    ]);
-    const list = $("#providerList");
-    list.replaceChildren();
-
-    const codexCard = document.createElement("article");
-    codexCard.className = `provider-card${engineStatus.engine === "codex" ? " active" : ""}`;
-    const codexHeader = document.createElement("header");
-    const codexName = document.createElement("strong");
-    codexName.textContent = "本机 Codex";
-    codexHeader.append(codexName);
-    if (engineStatus.engine === "codex") {
-      const active = document.createElement("span");
-      active.textContent = "当前使用";
-      codexHeader.append(active);
-    }
-    const codexDetail = document.createElement("p");
-    codexDetail.textContent = "codex-cli · 使用本机登录\n共用 Runtime 的人格、记忆与会话";
-    const codexConfig = document.createElement("div");
-    codexConfig.className = "provider-card-config";
+  function renderCodexConfig(codexConfig, codexSettings) {
     const codexModel = document.createElement("select");
     codexModel.ariaLabel = "Codex 模型";
     const defaultModel = document.createElement("option");
@@ -252,6 +235,43 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     }
     codexConfig.append(saveCodexConfig);
     enhanceChoices(codexConfig);
+  }
+
+  // Share only outstanding reads. Do not cache editable settings between visits.
+  let catalogRequest;
+  function readCodexSettings() {
+    catalogRequest ??= api("/api/codex-settings").finally(() => { catalogRequest = null; });
+    return catalogRequest;
+  }
+
+  function loadProviderProfiles() {
+    const list = $("#providerList");
+    return loadSection(list, "模型档案", async () => {
+      // Model discovery starts a local Codex process. Never block API cards on it.
+      const config = document.createElement("div");
+      config.className = "provider-card-config";
+      loadSection(config, "Codex 模型", readCodexSettings,
+        settings => renderCodexConfig(config, settings));
+      const [profiles, engineStatus] = await Promise.all([api("/api/provider-profiles"), api("/api/chat-engine")]);
+      return { profiles, engineStatus, codexConfig: config };
+    }, renderProfiles);
+  }
+
+  function renderProfiles({ profiles, engineStatus, codexConfig }) {
+    const list = $("#providerList");
+    const codexCard = document.createElement("article");
+    codexCard.className = `provider-card${engineStatus.engine === "codex" ? " active" : ""}`;
+    const codexHeader = document.createElement("header");
+    const codexName = document.createElement("strong");
+    codexName.textContent = "本机 Codex";
+    codexHeader.append(codexName);
+    if (engineStatus.engine === "codex") {
+      const active = document.createElement("span");
+      active.textContent = "当前使用";
+      codexHeader.append(active);
+    }
+    const codexDetail = document.createElement("p");
+    codexDetail.textContent = "codex-cli · 使用本机登录\n共用 Runtime 的人格、记忆与会话";
     const codexActions = document.createElement("div");
     codexActions.className = "provider-card-actions";
     const codexTest = document.createElement("button");
@@ -270,7 +290,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       codexActions.append(activate);
     }
     codexCard.append(codexHeader, codexDetail, codexConfig, codexActions);
-    list.append(codexCard);
+    list.replaceChildren(codexCard);
 
     if (!profiles.length) {
       const empty = document.createElement("p");
@@ -354,16 +374,17 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       await api("/api/provider-profiles", { method: "POST", body: JSON.stringify(payload) });
     }
     resetProviderForm();
+    visited.add("模型档案");
     selectPane();
     toast("模型档案已保存并启用");
     await Promise.all([loadProviderProfiles(), refreshHealth()]);
   }
 
   async function openProvider(pane) {
-    selectPane(pane);
-    await Promise.all([loadProviderProfiles(), loadBilling()]);
     closeSidebar();
+    visited.clear();
     elements.providerDialog.showModal();
+    selectPane(pane);
   }
 
   elements.billingIndicator.addEventListener("click", () => openProvider("用量预算").catch((error) => toast(error.message)));

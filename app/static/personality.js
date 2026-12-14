@@ -1,16 +1,16 @@
+import { loadSection } from "./panels.js?v=79";
 import { $, api, toast, downloadJson } from "./ui.js";
 
 export function initPersonality({ elements, closeSidebar }) {
-  async function loadPersonality() {
-    const payload = await api("/api/personality");
+  function renderPersonality(payload) {
     elements.personalityPath.value = payload.path;
     elements.personalityEditor.value = JSON.stringify(payload.document, null, 2);
   }
 
   async function openPersonality() {
-    await loadPersonality();
     closeSidebar();
     elements.personalityDialog.showModal();
+    await loadSection($("#personalityForm"), "人格配置", () => api("/api/personality"), renderPersonality);
   }
 
   async function savePersonality(event) {

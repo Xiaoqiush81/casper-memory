@@ -1,3 +1,4 @@
+import { loadSection } from "./panels.js?v=79";
 import { $, api, toast } from "./ui.js";
 
 export function initBilling(onPrices) {
@@ -5,8 +6,9 @@ export function initBilling(onPrices) {
 
   async function loadBilling() {
     const group = $("#billingGroup").value;
-    const bill = await api(group ? "/api/billing?group=" + group : "/api/billing");
-    renderBill(bill);
+    const read = () => api(group ? "/api/billing?group=" + group : "/api/billing");
+    const card = $("#billingForm").closest(".billing-card");
+    return loadSection(card, "用量预算", read, renderBill);
   }
 
   function renderBill(bill) {

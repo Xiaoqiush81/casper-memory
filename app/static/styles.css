@@ -768,3 +768,13 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
   font-size: .82rem; line-height: 1.65; animation: appear 150ms ease-out;
 }
 .reply-details > * + * { margin-top: 4px; }
+
+/* Hide stale controls while preserving their listeners and the active tab. */
+.section-status { grid-column: 1 / -1; padding: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.section-status > button { margin-inline-start: 10px; min-height: 40px; padding-inline: 14px; }
+.section-status ~ * { display: none !important; }
+/* Reserve the two fields and save row so late model data cannot move a tap target. */
+.provider-card-config:has(> .section-status) { min-height: 72px; align-items: center; }
+@media (max-width: 760px) {
+  .provider-card-config:has(> .section-status) { min-height: 204px; }
+}
