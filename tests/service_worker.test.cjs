@@ -5,12 +5,13 @@ const vm = require('node:vm');
 const source = readFileSync(`${__dirname}/../app/static/sw.js`, 'utf8');
 const origin = 'https://home.test';
 
-function worker() {
+function worker(missing) {
   const handlers = {}, stores = new Map(), requests = [];
   let status = 200, offline = false, skipped = false;
   const fetch = async request => {
     const url = new URL(typeof request === 'string' ? request : request.url, origin);
     requests.push(url.pathname);
+    if (!offline && url.pathname === missing) return new Response("", {status:404});
     if (offline) throw new TypeError('offline');
     return new Response('release:' + url.pathname, { status });
   };
@@ -148,4 +149,13 @@ test('settings update control uses the shell release and reloads only on request
   assert.equal(reloads, 0);
   await button.onclick();
   assert.equal(reloads, 1);
+});
+
+test("a missing water module leaves the chat shell installable", async () => {
+  const app = worker("/assets/water.js");
+  await app.dispatch("install");
+  assert.equal(app.skipped(), true);
+  app.offline();
+  assert.equal((await app.dispatch("fetch", "/assets/app.js")).status, 200);
+  assert.equal((await app.dispatch("fetch", "/assets/water.js")).status, 503);
 });

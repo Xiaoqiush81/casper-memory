@@ -1,7 +1,5 @@
 import { initPluginPanel } from "./plugin_panel.js?v=77";
-import { initGlass } from "./glass.js?v=77";
 import { enhanceChoices } from "./choices.js?v=77";
-import { bindWater } from "./water.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=77";
 import { initLibrary } from "./library.js?v=59";
 import { $, api, toast, busyAction } from "./ui.js";
@@ -222,11 +220,9 @@ const { reloadMessages, syncMessages } = initChat({
   state, elements, loadConversations, createConversation, loadBilling, reviewCandidates,
 });
 initPersonality({ elements, closeSidebar });
-initGlass();
 bindFeedback();
 initPluginPanel(state);
 bindOrb($(".orb"), elements.input);
-bindWater($(".chat-panel"));
 bindRipples($(".theme-preview"));
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
@@ -401,3 +397,6 @@ Promise.all([loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
       await openNotificationChat(linkedChat);
     }
   }).catch(error => toast(error.message));
+
+// Decoration failures must not interrupt chat startup or notification navigation.
+import("./effects.js?v=81").then(module => module.initEffects()).catch(error => console.warn("装饰效果不可用", error));

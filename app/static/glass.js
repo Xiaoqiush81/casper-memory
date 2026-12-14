@@ -1,4 +1,5 @@
-// One wallpaper texture and one drawing surface, shared by both presets.
+import { textureProgram, wallpaper } from "./texture.js?v=81";
+// Static glass snapshots for desktop controls.
 const targets = ".composer-box, .sheet-items > :is(button,label), .provider-card-config .choice-field, .memory-form .choice-field";
 const root = document.documentElement;
 const fragment = `
@@ -28,50 +29,18 @@ void main() {
   gl_FragColor = vec4(color, (.36+.61*rim)*fade);
 }`;
 
-export function textureProgram(canvas, fragment, premultipliedAlpha = false) {
-  const gl = canvas.getContext("webgl", { premultipliedAlpha, antialias:false, depth:false });
-  if (!gl) return;
-  const program = gl.createProgram();
-  function shader(type, source) {
-    const part = gl.createShader(type);
-    gl.shaderSource(part, source);
-    gl.compileShader(part);
-    gl.attachShader(program, part);
-    gl.deleteShader(part);
-  }
-  shader(gl.VERTEX_SHADER, "attribute vec2 pos; void main(){gl_Position=vec4(pos,0.,1.);}");
-  shader(gl.FRAGMENT_SHADER, fragment);
-  gl.bindAttribLocation(program,0,"pos");
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.warn(gl.getProgramInfoLog(program));
-    return;
-  }
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  for (const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
-  return { gl, program };
-}
-
-export function wallpaper(style) {
-  return new URL(style === "lagoon" ? "./lagoon.webp" : "./aqua-2003.webp", import.meta.url);
-}
-
 function createLens() {
   const gpu = textureProgram(document.createElement("canvas"), fragment);
   if (!gpu) return;
   const { gl, program } = gpu;
   gl.canvas.addEventListener("webglcontextlost", () => {
+    if (lens?.gl !== gl) return;
     lens = null;
     document.querySelectorAll(".lens").forEach(el => el.remove());
   });
   const [size, scene, radius] = ["size","scene","radius"].map(k => gl.getUniformLocation(program,k));
   return {
+    gl,
     upload(image) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
     },
@@ -152,19 +121,36 @@ export function initGlass() {
     schedule();
   };
   loadScene();
-  new MutationObserver(loadScene).observe(root, { attributes: true, attributeFilter: ["data-surface-style"] });
+  const sceneObserver = new MutationObserver(loadScene);
+  sceneObserver.observe(root, { attributeFilter: ["data-surface-style"] });
+  const controller = new AbortController();
+  const { signal } = controller;
   const sizes = new ResizeObserver(schedule);
   const changes = new MutationObserver(schedule);
   for (const pane of document.querySelectorAll("dialog,.composer-box")) {
     sizes.observe(pane);
     changes.observe(pane, { attributes: true, subtree: true, attributeFilter: ["open", "hidden"] });
   }
-  window.addEventListener("resize", schedule);
-  document.addEventListener("visibilitychange", schedule);
+  window.addEventListener("resize", schedule, { signal });
+  document.addEventListener("visibilitychange", schedule, { signal });
   document.addEventListener("scroll", e => {
     if (e.target.closest?.("dialog[open]")) schedule();
-  }, true);
+  }, { capture: true, signal });
   document.addEventListener("animationend", e => {
     if (e.animationName === "sheet-in" || e.animationName === "appear" && e.target.hasAttribute("data-pane")) schedule();
-  });
+  }, { signal });
+  return () => {
+    if (signal.aborted) return;
+    controller.abort();
+    sceneObserver.disconnect();
+    sizes.disconnect();
+    changes.disconnect();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    photo.onload = null;
+    photo.removeAttribute("src");
+    lens?.gl.getExtension("WEBGL_lose_context")?.loseContext();
+    lens = null;
+    document.querySelectorAll(".lens").forEach(el => el.remove());
+  };
 }

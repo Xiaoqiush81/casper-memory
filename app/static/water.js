@@ -1,4 +1,4 @@
-import { textureProgram, wallpaper } from "./glass.js?v=77";
+import { textureProgram, wallpaper } from "./texture.js?v=81";
 
 // A finite packet of travelling waves. Add slopes before sampling the photo,
 // so intersecting wakes refract the same pixel together.
@@ -97,6 +97,8 @@ export function bindWater(panel) {
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-aspect-ratio: 3/2)");
+  const controller = new AbortController();
+  const { signal } = controller;
   const waves = [];
   let canvas, draw, image, frame, box, last;
   function stop() {
@@ -136,7 +138,11 @@ export function bindWater(panel) {
     if (waves.length>6) waves.shift();
     frame ??= requestAnimationFrame(paint);
   }
+  let style;
   function scene() {
+    const next = reduced.matches ? null : root.dataset.surfaceStyle;
+    if (style === next) return;
+    style = next;
     stop();
     image = null;
     if (reduced.matches || !root.hasAttribute("data-aero")) return;
@@ -151,8 +157,8 @@ export function bindWater(panel) {
       canvas.className = "chat-water";
       canvas.ariaHidden = "true";
       canvas.hidden = true;
-      canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); stop(); image = null; });
-      canvas.addEventListener("webglcontextrestored", () => { canvas.remove(); canvas = null; scene(); });
+      canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); stop(); image = null; }, {signal});
+      canvas.addEventListener("webglcontextrestored", () => { canvas.remove(); canvas = null; style = undefined; scene(); }, {signal});
       panel.prepend(canvas);
     }
     image = new Image();
@@ -160,17 +166,29 @@ export function bindWater(panel) {
   }
   panel.addEventListener("pointerdown", e => {
     if (!e.button && !e.target.closest("input,textarea,button,a,summary")) disturb(e,1);
-  }, {passive:true});
+  }, {passive:true, signal});
   panel.addEventListener("pointermove", e => {
     if (e.pointerType !== "touch" && e.buttons === 1 && !e.target.closest("textarea,input")) disturb(e,.54);
-  }, {passive:true});
+  }, {passive:true, signal});
   // Safari cancels pointermove when it takes over a scroll. Never block that scroll.
   panel.addEventListener("touchmove", e => {
     if (e.touches.length === 1 && !e.target.closest("textarea,input,button,a")) disturb(e.touches[0],.54);
-  }, {passive:true});
-  document.addEventListener("visibilitychange",stop);
-  new ResizeObserver(stop).observe(panel);
-  new MutationObserver(scene).observe(root,{attributeFilter:["data-surface-style"]});
-  reduced.addEventListener("change",scene);
+  }, {passive:true, signal});
+  document.addEventListener("visibilitychange", stop, {signal});
+  const sizes = new ResizeObserver(stop);
+  const styles = new MutationObserver(scene);
+  sizes.observe(panel);
+  styles.observe(root, {attributeFilter:["data-surface-style"]});
+  reduced.addEventListener("change", scene, {signal});
   scene();
+  return () => {
+    if (signal.aborted) return;
+    controller.abort();
+    sizes.disconnect();
+    styles.disconnect();
+    stop();
+    canvas?.getContext("webgl")?.getExtension("WEBGL_lose_context")?.loseContext();
+    canvas?.remove();
+    image = canvas = draw = null;
+  };
 }

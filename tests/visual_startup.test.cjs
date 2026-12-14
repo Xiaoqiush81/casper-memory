@@ -17,3 +17,24 @@ for (const slow of [false,true]) {
     assert.deepEqual(opened,["demo"]);
   });
 }
+
+test("late visual imports cannot resurrect a disabled effect", async () => {
+  const { optionalEffect } = await import("../app/static/effects.js");
+  let resolve, mounts = 0, removals = 0;
+  const toggle = optionalEffect(() => new Promise(done => { resolve = done; }));
+  const mount = () => { mounts++; return () => removals++; };
+  const pending = toggle(true);
+  await toggle(false);
+  resolve(mount);
+  await pending;
+  assert.equal(mounts, 0);
+  for (let i = 0; i < 20; i++) {
+    const ready = toggle(true);
+    resolve(mount);
+    await ready;
+    await toggle(true);
+    await toggle(false);
+    await toggle(false);
+  }
+  assert.deepEqual([mounts, removals], [20, 20]);
+});

@@ -1,24 +1,29 @@
 // One release owns its HTML and all static dependencies. Bump on every UI release.
-const CACHE = "casper-memory-v80";
+const CACHE = "casper-memory-v81";
 const ASSETS = [
   "/",
   ...[
     "app.js", "attachments.js", "billing.js", "chat.js", "choices.js",
-    "frame_queue.js", "glass.js", "library.js", "memory_panel.js", "message_view.js",
-    "water.js", "motion.js", "notifications.js", "panels.js", "plugin_panel.js", "personality.js", "provider_panel.js",
+    "frame_queue.js", "library.js", "memory_panel.js", "message_view.js",
+    "motion.js", "notifications.js", "panels.js", "plugin_panel.js", "personality.js", "provider_panel.js",
     "theme.js", "ui.js", "zip_import.js",
     "styles.css", "aero.css", "choices.css", "motion.css",
-    "aero-icons.svg", "lagoon-icons.svg", "lagoon.webp", "aqua-2003.webp",
+    "aero-icons.svg", "lagoon-icons.svg",
     "icon.svg", "icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png",
     "manifest.webmanifest",
   ].map(name => "/assets/" + name),
 ];
-const paths = new Set(ASSETS);
+const optional = ["effects.js", "texture.js", "glass.js", "water.js", "lagoon.webp", "aqua-2003.webp"]
+  .map(name => "/assets/" + name);
+const paths = new Set([...ASSETS, ...optional]);
 
 self.addEventListener("install", event => event.waitUntil(
-  caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path =>
-    new Request(new URL(path, self.location.origin), { cache: "reload" })
-  ))).then(() => self.skipWaiting())
+  caches.open(CACHE).then(async cache => {
+    const fresh = path => new Request(new URL(path, self.location.origin), { cache: "reload" });
+    await cache.addAll(ASSETS.map(fresh));
+    await Promise.allSettled(optional.map(path => cache.addAll([fresh(path)])));
+    await self.skipWaiting();
+  })
 ));
 self.addEventListener("activate", event => event.waitUntil(
   caches.keys()
