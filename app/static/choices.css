@@ -1,4 +1,4 @@
-/* Shared field and option sheet. Theme variables remain the only palette. */
+/* Shared field and floating options. Theme variables remain the only palette. */
 .choice-field {
   position: relative;
   display: grid;
@@ -6,7 +6,7 @@
   cursor: pointer;
   border-radius: clamp(10px, var(--radius), 16px);
 }
-.sheet-items .choice-field { width: 56%; }
+#chatSheet .choice-field { width: 56%; }
 .billing-card label .choice-field { display: grid; margin-bottom: 0; }
 .choice-field > select {
   appearance: none;
@@ -35,23 +35,69 @@
   border: solid var(--muted);
   border-width: 0 1.8px 1.8px 0;
 }
-.choice-field:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
-#choiceDialog {
-  width: min(420px, calc(100% - 32px));
-  max-height: min(70dvh, 580px);
-  padding: 16px 12px 12px;
-  border-radius: clamp(16px, calc(var(--radius) + 6px), 28px);
-  overflow: hidden;
+/* The native control paints the current value, including programmatic changes. */
+.choice-field > button.choice-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
 }
-#choiceDialog[open] { display: flex; flex-direction: column; gap: 10px; }
-#choiceDialog:has(#choiceSearch:not([hidden])) { height: min(70dvh, 580px); }
-#choiceDialog::backdrop { background: rgb(12 10 16 / 35%); backdrop-filter: blur(3px); }
-#choiceDialog header { display: flex; align-items: center; justify-content: space-between; padding-inline: 8px 2px; }
-#choiceTitle { margin: 0; font-size: 1.1rem; font-weight: 650; }
-#choiceClose { background: var(--panel-soft); border-radius: 50%; width: 40px; height: 40px; }
+.choice-field:has([aria-expanded=true])::after { transform: translateY(-25%) rotate(225deg); }
+#choiceMenu {
+  position: fixed;
+  inset: auto;
+  z-index: 100;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, white 65%, transparent);
+  border-radius: 22px;
+  overflow: visible;
+  background: var(--panel);
+  color: var(--text);
+  --readable: none;
+  box-shadow: inset 0 1px 2px #fffd, inset 0 -1px 2px #fff7, 0 9px 26px #15385830;
+}
+#choiceMenu:not([hidden]) { display: flex; flex-direction: column; }
+#choiceMenu::backdrop { background: transparent; pointer-events: none; }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  #choiceMenu { background: transparent; }
+  #choiceMenu::before, #choiceMenu::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+  }
+  /* Extend the sampling area just beyond the rim, leaving the page sharp. */
+  #choiceMenu::before {
+    inset: -7px;
+    border-radius: 29px;
+    -webkit-backdrop-filter: blur(18px) saturate(155%);
+    backdrop-filter: blur(18px) saturate(155%);
+    mask-image: linear-gradient(transparent, black 8px, black calc(100% - 8px), transparent),
+                linear-gradient(90deg, transparent, black 8px, black calc(100% - 8px), transparent);
+    mask-composite: intersect;
+  }
+  #choiceMenu::after {
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(145deg, #ffffff42, transparent 44%, #a7eaff1a),
+                color-mix(in srgb, var(--panel) 38%, transparent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .choice-field::after { transition: transform 180ms ease-out; }
+}
+#choiceMenu #choiceSearch { width: 100%; margin: 0 0 4px; }
 #choiceSearch {
   flex: none;
-  background: var(--panel-soft);
+  background: color-mix(in srgb, var(--panel) 32%, transparent);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -59,7 +105,7 @@
   padding: 11px 14px;
   margin-inline: 4px;
 }
-#choiceList { overflow: auto; overscroll-behavior: contain; }
+#choiceList { position: relative; max-height: min(36dvh, 320px); min-height: 0; overflow: auto; overscroll-behavior: contain; }
 #choiceList button {
   display: flex;
   align-items: center;
@@ -77,7 +123,7 @@
   cursor: pointer;
 }
 #choiceList button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--teal) 17%, var(--panel));
+  background: color-mix(in srgb, var(--teal) 24%, transparent);
   font-weight: 600;
 }
 #choiceList button[aria-pressed="true"]::after {
@@ -93,22 +139,8 @@
 #choiceEmpty { text-align: center; color: var(--muted); }
 @media (hover: hover) {
   .choice-field:hover select { border-color: var(--teal); }
-  #choiceList button[aria-pressed="false"]:hover { background: var(--panel-soft); }
+  #choiceList button[aria-pressed="false"]:hover { background: color-mix(in srgb, var(--panel) 32%, transparent); }
 }
 @media (max-width: 640px) {
-  #choiceDialog {
-    width: 100%;
-    margin: auto 0 0;
-    max-height: 74dvh;
-    border-radius: 24px 24px 0 0;
-    padding-bottom: max(16px, env(safe-area-inset-bottom));
-  }
-  #choiceDialog::before {
-    content: "";
-    align-self: center;
-    width: 36px;
-    border-top: 4px solid var(--line);
-    border-radius: 4px;
-  }
-   .choice-field > select { font-size: 16px; }
+  .choice-field > select { font-size: 16px; }
 }

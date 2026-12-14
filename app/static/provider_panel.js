@@ -1,5 +1,5 @@
 import { panel } from "./panels.js";
-import { enhanceChoices } from "./choices.js?v=38";
+import { enhanceChoices } from "./choices.js?v=75";
 import { $, api, toast } from "./ui.js";
 import { initBilling } from "./billing.js";
 

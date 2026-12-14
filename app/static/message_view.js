@@ -1,3 +1,4 @@
+import { pluginReport } from "./plugin_panel.js?v=75";
 import { api } from "./ui.js";
 
 export function renderContent(bubble, text, assistant) {
@@ -31,14 +32,14 @@ function formatUsage(usage) {
   return `${cost} · Token：输入 ${input.toLocaleString()}${cacheNote} · 输出 ${output.toLocaleString()}`;
 }
 
-function sourceDetails(stats, article, chat) {
+function sourceDetails(stats, panel, article, chat) {
   const parts = [];
   for (const part of stats.parts || []) {
     if (part.error) {
       const notice = document.createElement("small");
       notice.textContent = `已跳过 ${part.label}（${part.error}）`;
-      article.append(notice);
-    } else if (part.sources.length) {
+      panel.append(notice);
+    } else if (part.sources?.length) {
       parts.push(`${part.label} ${part.sources.length} 段`);
     }
   }
@@ -52,7 +53,7 @@ function sourceDetails(stats, article, chat) {
   summary.textContent = parts.join(" · ") + " · 查看原文";
   const body = document.createElement("div");
   details.append(summary, body);
-  article.append(details);
+  panel.append(details);
   details.ontoggle = async () => {
     if (!details.open) return;
     body.textContent = "正在读取…";
@@ -76,57 +77,91 @@ function sourceDetails(stats, article, chat) {
   };
 }
 
+function replyDetails(article, label, chat, { model, memories, usage, stats }, reviewCandidates) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "reply-toggle";
+  toggle.textContent = "详情";
+  toggle.setAttribute("aria-label", "回复详情");
+  toggle.setAttribute("aria-expanded", "false");
+  label.append(toggle);
+
+  const panel = document.createElement("div");
+  panel.className = "reply-details";
+  panel.hidden = true;
+  article.append(panel);
+  toggle.onclick = () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    if (panel.hidden) {
+      panel.replaceChildren();
+      return;
+    }
+    const line = text => {
+      if (!text) return;
+      const row = document.createElement("div");
+      row.textContent = text;
+      panel.append(row);
+    };
+    if (model) line("模型 · " + model);
+    line(formatUsage(usage));
+    if (usage?.requests) line("模型回报 " + usage.requests + " 次");
+    if (memories.length) {
+      const source = stats?.semantic_recall ? "本轮参考（含语义召回）" : "本轮参考";
+      line(source + " · " + memories.map(item => item.title).join("、"));
+    }
+    if (!stats) return;
+    if (stats.history_chars_sent != null) {
+      line("对话 " + stats.history_chars_sent + " 字 · 核心记忆 " + (stats.core_memory_chars_sent || 0)
+        + " 字 · 动态记忆 " + (stats.memory_chars_sent || 0) + " 字");
+    }
+    if (stats.estimated_text_tokens != null) {
+      const over = stats.estimated_text_tokens > stats.text_token_budget ? "（已超目标）" : "";
+      line("基础文本约 " + stats.estimated_text_tokens + " / " + stats.text_token_budget + " Token" + over);
+      line("系统含核心记忆 " + stats.system_tokens + " · 对话含本轮 " + stats.history_tokens
+        + " · 参考资料 " + stats.reference_tokens + " · 裁去旧消息 " + stats.history_messages_omitted + " 条");
+      line("估算不含图片、补查、监工追加内容及 Codex 内部上下文。");
+    }
+    for (const part of stats.parts || []) {
+      if (!part.error && !part.plugin) line(part.label + " 约 " + part.tokens + " Token");
+    }
+    if (stats.plugins) pluginReport(stats).forEach(line);
+    if (stats.worker_usage) line("委派 · " + formatUsage({ ...stats.worker_usage, provider: "codex-cli" }));
+    sourceDetails(stats, panel, article, chat);
+    if (stats.proposed_memory) {
+      const review = document.createElement("button");
+      review.className = "pill";
+      review.textContent = "本轮提议 · " + stats.proposed_memory + " · 查看候选";
+      review.onclick = reviewCandidates;
+      panel.append(review);
+    }
+  };
+}
+
 export function initMessageView({ elements, appendAttachments, state, reviewCandidates }) {
-  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats} = {}) {
+  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats, breaks = []} = {}) {
     elements.emptyState.hidden = true;
     const article = document.createElement("article");
     article.className = `message ${role}`;
     const label = document.createElement("div");
     label.className = "message-label";
-    label.textContent = role === "user" ? "小猪" : `Casper${model ? ` · ${model}` : ""}`;
-    const bubble = document.createElement("div");
-    bubble.className = "bubble";
-    renderContent(bubble, content, role === "assistant");
-    article.append(label, bubble);
+    label.textContent = role === "user" ? "小猪" : "Casper";
+    article.append(label);
+    // Old or edited messages without valid UTF-16 boundaries stay in one bubble.
+    if (!Array.isArray(breaks) || breaks.length > 3 || !breaks.every((n, i) =>
+      Number.isInteger(n) && n > (i ? breaks[i - 1] + 2 : 0) &&
+      n + 2 < content.length && content.slice(n, n + 2) === "\n\n")) breaks = [];
+    let start = 0;
+    for (const end of [...breaks, content.length]) {
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      renderContent(bubble, content.slice(start, end), role === "assistant");
+      article.append(bubble);
+      start = end + 2;
+    }
     appendAttachments(article, attachments);
-    if (memories.length) {
-      const used = document.createElement("div");
-      used.className = "used-memory";
-      const source = stats?.semantic_recall ? "本轮参考（含语义召回）" : "本轮参考";
-      used.textContent = `${source}：${memories.map((item) => item.title).join("、")}`;
-      article.append(used);
-    }
-    if (stats?.proposed_memory) {
-      const review = document.createElement("button");
-      review.className = "pill";
-      review.textContent = `本轮提议 · ${stats.proposed_memory} · 查看候选`;
-      review.onclick = reviewCandidates;
-      article.append(review);
-    }
-    if (stats) sourceDetails(stats, article, state.currentId);
-    if (stats?.worker_usage) {
-      const worker = document.createElement("div");
-      worker.className = "used-memory";
-      worker.textContent = "委派 · " + formatUsage({ ...stats.worker_usage, provider: "codex-cli" });
-      article.append(worker);
-    }
-    const usageText = formatUsage(usage);
-    if (usageText) {
-      const badge = document.createElement("div");
-      badge.className = "used-memory";
-      badge.textContent = usageText;
-      if (stats?.estimated_text_tokens != null) {
-        const details = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = usageText;
-        const over = stats.estimated_text_tokens > stats.text_token_budget ? "（保留当前问题，已超目标）" : "";
-        details.append(summary, `小家组装的基础文本约 ${stats.estimated_text_tokens} / ${stats.text_token_budget} Token${over} · 系统含核心记忆 ${stats.system_tokens} · 对话含本轮 ${stats.history_tokens} · 参考资料 ${stats.reference_tokens} · 裁去旧消息 ${stats.history_messages_omitted} 条。估算不含图片、补查、监工追加内容及 Codex 内部上下文。用量来自 ${usage.requests} 次模型回报。`);
-        for (const part of stats.parts || []) {
-          if (!part.error) details.append(` · ${part.label} 约 ${part.tokens} Token`);
-        }
-        badge.replaceChildren(details);
-      }
-      article.append(badge);
+    if (role === "assistant" && (model || memories.length || usage || stats)) {
+      replyDetails(article, label, state.currentId, { model, memories, usage, stats }, reviewCandidates);
     }
     target.append(article);
     if (target === elements.messages) elements.messages.scrollTop = elements.messages.scrollHeight;

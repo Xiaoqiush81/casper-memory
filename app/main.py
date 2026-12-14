@@ -5,7 +5,6 @@ import json
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import (
-    BackgroundTasks,
     Depends,
     FastAPI,
     Header,
@@ -17,6 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
 from .db import database, initialize
 from .memory_routes import router as memory_router
@@ -66,7 +66,7 @@ from .services.projects import (
 )
 from .services.recall import reply_sources
 from .services.runtime import run_turn, writing_chat
-from .services.streaming import stream_reply
+from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
 from .services.theme import save_theme, theme_payload
 
@@ -81,6 +81,7 @@ async def lifespan(_: FastAPI):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        await drain_turns()
 
 
 app = FastAPI(title="Casper Memory", version="0.1.0", lifespan=lifespan)
@@ -98,6 +99,7 @@ api_dependencies = [Depends(require_app_token)]
 app.include_router(memory_router, dependencies=api_dependencies)
 app.include_router(provider_router, dependencies=api_dependencies)
 app.include_router(push_router, dependencies=api_dependencies)
+app.include_router(plugin_router, dependencies=api_dependencies)
 
 
 @app.get("/api/health", dependencies=api_dependencies)
@@ -243,20 +245,20 @@ async def modify_message(chat_id: str, message_id: str, request: Request, payloa
 
 
 @app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
-async def generate_pending(conversation_id: str, tasks: BackgroundTasks, stream: bool = False):
+async def generate_pending(conversation_id: str, stream: bool = False):
     if stream:
-        return stream_reply(_chat_reply, tasks, conversation_id, None)
-    return await _chat_reply(tasks, conversation_id, None)
+        return stream_reply(_chat_reply, conversation_id, None)
+    return await _chat_reply(conversation_id, None)
 
 
 @app.post("/api/chat", dependencies=api_dependencies)
-async def chat(payload: ChatRequest, tasks: BackgroundTasks, stream: bool = False):
+async def chat(payload: ChatRequest, stream: bool = False):
     if stream:
-        return stream_reply(_chat_reply, tasks, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
-    return await _chat_reply(tasks, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
+        return stream_reply(_chat_reply, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
+    return await _chat_reply(payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
 
 
-async def _chat_reply(tasks, conversation_id, message, channel="home", attachment_ids=None):
+async def _chat_reply(conversation_id, message, channel="home", attachment_ids=None):
     try:
         result = await run_turn(conversation_id, message, channel, attachment_ids)
     except Exception as error:
@@ -264,7 +266,7 @@ async def _chat_reply(tasks, conversation_id, message, channel="home", attachmen
             raise HTTPException(404, "【读取对话】对话或附件不存在") from error
         raise provider_error(error, "准备消息") from error
     if channel == "home":
-        tasks.add_task(deliver, conversation_id)
+        run_in_background(asyncio.to_thread(deliver, conversation_id, message=result.message, caption=result.caption))
     return {
         "message": result.message,
         "user_message_id": result.user_message_id,

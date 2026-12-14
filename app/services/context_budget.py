@@ -62,7 +62,13 @@ def reference_budget(history, system):
     """Keep the current question and up to 4k tokens of recent turns ahead of extras."""
     recent = sum(estimate_tokens(m["content"]) + 4 for m in history[:-1])
     fixed = estimate_tokens(system) + estimate_tokens(history[-1]["content"]) + 4
-    return max(0, text_budget() - fixed - min(recent, 4096))
+    budget = text_budget()
+    if fixed > budget:
+        raise ValueError(
+            f"本轮消息和系统提示约需 {fixed} 个文本 token，超过预算 {budget}。"
+            "原文已保留，尚未调用模型。请缩短本轮内容或调整文本预算。"
+        )
+    return max(0, budget - fixed - min(recent, 4096))
 
 
 def bounded_history(history: list[dict], system: str = "", supplements: str = "", *, reserved_tokens: int = 0) -> tuple[list[dict], dict]:

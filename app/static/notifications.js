@@ -2,21 +2,60 @@ export function initNotifications({ $, api, toast, openNotificationChat, syncCha
   const status = $("#pushStatus");
   const toggle = $("#pushSwitch");
   const test = $("#pushTest");
+  const style = $("#pushStyle");
+  const preferences = $("#pushPreferences");
+  let savedStyle = "private";
   const worker = navigator.serviceWorker;
   let registration, key, subscription;
 
   if (worker) {
-    worker.register("/sw.js").then(async () => {
-      const old = await worker.getRegistration("/assets/");
-      if (old?.scope === location.origin + "/assets/") await old.unregister();
-    }).catch(error => toast("小家后台未启动：" + error.message));
+    const release = $("#releaseStatus");
+    const page = release.dataset.release;
+    const checkRelease = () => worker.controller?.postMessage({ type: "release" });
+    worker.addEventListener("controllerchange", checkRelease);
     worker.addEventListener("message", event => {
+      if (event.source === worker.controller && event.data?.release) {
+        const ready = Number(event.data.release.slice(1)) > Number(page.slice(1));
+        release.toggleAttribute("data-ready", ready);
+        release.textContent = ready ? "刷新更新" : "检查更新";
+      }
       if (event.data?.updatedChat) syncChats(event.data.updatedChat);
       if (event.data?.chat) openNotificationChat(event.data.chat).catch(error => toast(error.message));
     });
+    checkRelease();
+    worker.register("/sw.js").then(async reg => {
+      release.hidden = false;
+      release.onclick = async () => {
+        // Never reload an open chat or draft without an explicit tap.
+        if (release.hasAttribute("data-ready")) return location.reload();
+        release.disabled = true;
+        try {
+          await reg.update();
+          checkRelease();
+          if (release.hasAttribute("data-ready")) return;
+          const installing = reg.installing;
+          if (!installing) {
+            toast(reg.waiting ? "新版正在启用" : "已是最新版本 · " + page);
+            return;
+          }
+          toast("正在下载新版，完成后可点「刷新更新」");
+          installing.addEventListener("statechange", () => {
+            if (installing.state === "redundant") toast("更新未完成，已保留当前版本");
+          });
+        } catch {
+          toast("暂时无法检查更新，请稍后再试");
+        } finally {
+          release.disabled = false;
+        }
+      };
+      const old = await worker.getRegistration("/assets/");
+      if (old?.scope === location.origin + "/assets/") await old.unregister();
+    }).catch(error => toast("小家后台未启动：" + error.message));
   }
 
   function update() {
+    preferences.hidden = !subscription;
+    style.value = savedStyle;
     toggle.hidden = false;
     toggle.textContent = subscription ? "关闭本机通知" : "开启通知";
     test.hidden = !subscription;
@@ -29,7 +68,7 @@ export function initNotifications({ $, api, toast, openNotificationChat, syncCha
 
   $("#openPush").onclick = async () => {
     $("#pushSheet").showModal();
-    toggle.hidden = test.hidden = true;
+    preferences.hidden = toggle.hidden = test.hidden = true;
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     if (ios && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) {
@@ -51,7 +90,7 @@ export function initNotifications({ $, api, toast, openNotificationChat, syncCha
       const encoded = (await api("/api/push/key")).key.replaceAll("-", "+").replaceAll("_", "/");
       key = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
       subscription = await registration.pushManager.getSubscription();
-      if (subscription) await request("subscription", "PUT", subscription);
+      if (subscription) savedStyle = (await request("subscription", "PUT", subscription)).style;
       update();
     } catch (error) { status.textContent = error.message; }
   };
@@ -67,12 +106,28 @@ export function initNotifications({ $, api, toast, openNotificationChat, syncCha
         const device = await registration.pushManager.subscribe({
           userVisibleOnly: true, applicationServerKey: key,
         });
-        await request("subscription", "PUT", device);
+        savedStyle = (await request("subscription", "PUT", device)).style;
         subscription = device;
       }
       update();
     } catch (error) { status.textContent = "通知设置失败：" + error.message; }
     finally { toggle.disabled = false; }
+  };
+
+  style.onchange = async () => {
+    if (!subscription) return;
+    if (style.value !== "private" && !confirm("锁屏上可能显示聊天内容。要在这台设备上启用吗？")) {
+      style.value = savedStyle;
+      return;
+    }
+    toggle.disabled = style.disabled = true;
+    try {
+      savedStyle = (await request("style", "PUT", { endpoint: subscription.endpoint, style: style.value })).style;
+      status.textContent = "这台设备的锁屏设置已保存。";
+    } catch (error) {
+      style.value = savedStyle;
+      status.textContent = error.message;
+    } finally { toggle.disabled = style.disabled = false; }
   };
 
   test.onclick = async () => {

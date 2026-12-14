@@ -12,9 +12,10 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=54" />
-    <link rel="stylesheet" href="/assets/choices.css?v=38" />
-    <link rel="stylesheet" href="/assets/aero.css?v=58" />
+    <link rel="stylesheet" href="/assets/styles.css?v=75" />
+    <link rel="stylesheet" href="/assets/choices.css?v=75" />
+    <link rel="stylesheet" href="/assets/aero.css?v=75" />
+    <link rel="stylesheet" href="/assets/motion.css?v=75" />
     <style id="themeTokens">:root {}</style>
     <style id="customCss"></style>
     <title>Casper 小家</title>
@@ -80,7 +81,6 @@
         <form class="composer" id="composer">
           <div class="reply-controls">
             <button type="button" id="manualMode" aria-pressed="false">即时回复</button>
-            <button type="button" id="generateNow" hidden>开始生成 ↑</button>
           </div>
           <div class="composer-box">
             <div class="attachment-bar" id="attachmentBar">
@@ -89,6 +89,7 @@
             <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发消息" required></textarea>
             <button type="button" class="plain composer-attach" id="attachButton" aria-label="添加图片或文件" title="最多 4 个附件，每个 16 MB"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
             <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.txt,.md,.json,.csv" multiple hidden />
+            <button class="send-button" id="generateNow" type="button" aria-label="开始生成" hidden>生成</button>
             <button class="send-button" id="sendButton" type="submit" aria-label="发送"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
           </div>
         </form>
@@ -115,7 +116,10 @@
     <dialog class="action-sheet" id="settingsSheet">
       <div class="dialog-head"><h2>小家设置</h2><button class="plain" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="sheet-items">
-          <small id="runtimeStatus"></small>
+          <div class="settings-meta">
+            <small id="runtimeStatus"></small>
+            <button type="button" id="releaseStatus" data-release="v75" hidden>检查更新</button>
+          </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
             <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip" />
@@ -125,12 +129,55 @@
           <button class="ghost full" id="openProvider">模型配置</button>
           <button class="ghost full" id="openPush">回复通知</button>
           <button class="ghost full" id="openTheme">装扮小家</button>
+          <button class="ghost" id="openPlugins">插件管理<span aria-hidden="true">›</span></button>
+      </div>
+    </dialog>
+    <dialog class="action-sheet" id="pluginSheet" aria-labelledby="pluginTitle">
+      <div class="dialog-head"><h2 id="pluginTitle">插件管理</h2><button class="plain" aria-label="关闭">×</button></div>
+      <div class="sheet-items">
+        <small id="pluginFeedback" role="status"></small>
+        <fieldset id="pluginOptions" aria-label="上下文插件"></fieldset>
+        <form id="activityForm" class="plugin-note" hidden>
+          <label>回复气泡<select name="bubbles" aria-label="回复气泡">
+            <option value="1">单条回复</option><option value="2">自然分条 · 最多 2 条</option>
+            <option value="3">自然分条 · 最多 3 条</option><option value="4">自然分条 · 最多 4 条</option>
+          </select></label>
+          <details>
+            <summary>自主活动</summary>
+            <small id="pluginCheckIn"></small>
+            <button class="pill" type="button" id="stopActivity">关闭主动问候</button>
+            <label>活动方式<select name="mode" aria-label="活动方式">
+              <option value="plans">仅跟进当天安排</option><option value="chat">也可以接着上次聊</option>
+              <option value="free">自由聊聊 · 可另起话题</option>
+            </select></label>
+            <div class="activity-grid">
+              <label>开始（时）<input type="number" name="start" min="0" max="23" required></label>
+              <label>结束（时）<input type="number" name="end" min="0" max="23" required></label>
+              <label>空闲（分钟）<input type="number" name="idle" min="15" max="1440" required></label>
+              <label>间隔（分钟）<input type="number" name="cooldown" min="15" max="1440" required></label>
+            </div>
+            <label>每日调用上限（1–12 次）<input type="number" name="limit" min="1" max="12" required></label>
+            <label class="activity-wait">上次问候后等我回复<input type="checkbox" name="wait_reply"></label>
+            <label>暂停至（按本设备时间，清空恢复）<input type="datetime-local" name="paused_until"></label>
+            <small>可跨午夜。电脑运行时约每 15 分钟检查一次。模型决定不打扰或请求失败也占一次尝试，可能消耗额度。</small>
+          </details>
+          <button type="submit" class="primary">保存回复与活动设置</button>
+          <small id="activityFeedback" role="status"></small>
+        </form>
       </div>
     </dialog>
     <dialog class="action-sheet" id="pushSheet">
       <div class="dialog-head"><h2>回复通知</h2><button class="plain" aria-label="关闭">×</button></div>
       <div class="message-editor">
-        <small>小家生成回复后，在这台设备上提醒。通知不显示聊天内容。</small>
+        <small>只设置这台设备的通知。关闭推送不会关闭站内主动问候。</small>
+        <div id="pushPreferences" hidden>
+          <label>锁屏内容<select id="pushStyle" aria-label="锁屏内容">
+            <option value="private">私密提醒 · 不含聊天内容</option>
+            <option value="casper">Casper 写一句</option>
+            <option value="preview">正文预览</option>
+          </select></label>
+          <small>个性短句可能透露聊天话题，正文预览会在锁屏显示原话。</small>
+        </div>
         <span id="pushStatus" role="status"></span>
         <button class="primary" id="pushSwitch" hidden>开启通知</button>
         <button class="ghost" id="pushTest" hidden>发送测试通知</button>
@@ -410,17 +457,11 @@
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
-    <dialog id="choiceDialog" aria-labelledby="choiceTitle">
-      <header>
-        <h2 id="choiceTitle"></h2>
-        <button type="button" class="plain" aria-label="关闭选项" id="choiceClose">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
-        </button>
-      </header>
+    <div id="choiceMenu" popover="manual" role="group" hidden>
       <input id="choiceSearch" type="search" aria-label="搜索选项" placeholder="搜索选项" autocomplete="off" />
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
-    </dialog>
-    <script src="/assets/app.js?v=57" type="module"></script>
+    </div>
+    <script src="/assets/app.js?v=75" type="module"></script>
   </body>
 </html>

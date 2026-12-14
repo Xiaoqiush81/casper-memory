@@ -31,6 +31,10 @@ void main() {
 function createLens() {
   const gl = document.createElement("canvas").getContext("webgl", { premultipliedAlpha:false, antialias:false });
   if (!gl) return;
+  gl.canvas.addEventListener("webglcontextlost", () => {
+    lens = null;
+    document.querySelectorAll(".lens").forEach(el => el.remove());
+  });
   const program = gl.createProgram();
   function shader(type, source) {
     const part = gl.createShader(type);
@@ -75,19 +79,24 @@ function createLens() {
 }
 
 let lens, frame;
+let revision = 0;
+const painted = new WeakMap();
 const photo = new Image();
 function render() {
   frame = 0;
-  if (!lens || !photo.naturalWidth || !root.hasAttribute("data-aero")) return;
-  const dialog = document.querySelector("dialog[open]:not(#choiceDialog)");
+  if (document.hidden || !lens || !photo.naturalWidth || !root.hasAttribute("data-aero")) return;
+  const dialog = document.querySelector("dialog[open]");
   const chat = document.querySelector(".chat-panel");
   const box = (dialog ? root : chat).getBoundingClientRect();
   const wide = !dialog && matchMedia("(min-aspect-ratio: 3/2)").matches;
   const size = wide ? box.height : Math.max(box.width, box.height);
   const left = box.left + (box.width - size) * (wide ? 1 : .56);
   const top = box.top + (box.height - size) / 2;
-  for (const pane of (dialog || chat).querySelectorAll(targets)) {
-    const bounds = pane.getBoundingClientRect();
+  // Read layout together before inserting/resizing any canvases.
+  const panes = [...(dialog || chat).querySelectorAll(targets)].map(pane => ({
+    pane, bounds: pane.getBoundingClientRect(), radius: parseFloat(getComputedStyle(pane).borderTopLeftRadius),
+  }));
+  for (const { pane, bounds, radius } of panes) {
     if (!bounds.height || !bounds.width || bounds.bottom < 0 || bounds.top > innerHeight) continue;
     let canvas = pane.querySelector(":scope > .lens");
     if (!canvas) {
@@ -96,31 +105,38 @@ function render() {
       canvas.ariaHidden = "true";
       pane.append(canvas);
     }
-    canvas.width = Math.round(bounds.width);
-    canvas.height = Math.round(bounds.height);
-    lens.draw(canvas, parseFloat(getComputedStyle(pane).borderTopLeftRadius),
+    const width = Math.round(bounds.width), height = Math.round(bounds.height);
+    const signature = [width, height, radius, bounds.left - left, bounds.top - top, size, revision].join(",");
+    if (painted.get(canvas) === signature) continue;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    canvas.getContext("2d").clearRect(0, 0, width, height);
+    lens.draw(canvas, radius,
       bounds.left - left, bounds.top - top, size);
+    painted.set(canvas, signature);
   }
 }
 
 function schedule() {
-  if (lens && photo.complete && !frame) frame = requestAnimationFrame(render);
+  if (!document.hidden && root.hasAttribute("data-aero") && lens && photo.complete && !frame) frame = requestAnimationFrame(render);
 }
 
 export function initGlass() {
+  // Touch devices keep the CSS glass: no GPU-to-2D copies during panel scrolling.
+  if (matchMedia("(pointer: coarse)").matches) return;
   let style;
   function loadScene() {
     if (style === root.dataset.surfaceStyle) return;
     style = root.dataset.surfaceStyle;
     document.querySelectorAll(".lens").forEach(el => el.remove());
     if (!root.hasAttribute("data-aero")) {
-      lens = null;
       return;
     }
     lens ??= createLens();
     if (lens) photo.src = new URL(style === "lagoon" ? "./lagoon.webp" : "./aqua-2003.webp", import.meta.url);
   }
   photo.onload = () => {
+    revision++;
     lens?.upload(photo);
     schedule();
   };
@@ -133,6 +149,7 @@ export function initGlass() {
     changes.observe(pane, { attributes: true, subtree: true, attributeFilter: ["open", "hidden"] });
   }
   window.addEventListener("resize", schedule);
+  document.addEventListener("visibilitychange", schedule);
   document.addEventListener("scroll", e => {
     if (e.target.closest?.("dialog[open]")) schedule();
   }, true);

@@ -1,6 +1,7 @@
 """Extract a short, attributed timeline from visible, displaced turns."""
 import re
 from collections import deque
+from functools import lru_cache
 
 from ..db import database
 from ..services.context_budget import ContextPart, estimate_tokens
@@ -8,6 +9,20 @@ from ..services.recall import history_context, search_history
 from ..services.semantic import semantic_match
 
 MARKER = re.compile("最终确定|最终用|改用|决定|约定|下一步|待办|以后|记住|改成|确定用|已完成|已修复|已验证|还需要|尚未|取消|改为")
+
+
+def _fragments(body):
+    positions = deque((m.start() for m in MARKER.finditer(body)), maxlen=6)
+    for pos in reversed(positions):
+        start = max(0, pos - 48)
+        start = max(start, body.rfind("。", start, pos) + 1, body.rfind("\n", start, pos) + 1)
+        yield re.split(r"(?<=[。！？!?\n])", body[start:pos + 132], maxsplit=1)[0].strip().rstrip("。")
+
+
+@lru_cache(maxsize=512)
+def _cached_fragments(body):
+    # Cache extraction only. Each turn rechecks visibility and resolves revisions anew.
+    return tuple(_fragments(body))
 
 
 def provide(conversation_id: str, before: str, query: str, spare: int, *, displaced=0, current=None) -> ContextPart | None:
@@ -30,20 +45,20 @@ def _timeline(conversation_id, before, query, spare):
             """SELECT id, role, content FROM visible_messages
                WHERE conversation_id=? AND role IN ('user','assistant') AND (created_at,id) <
                    (SELECT created_at,id FROM messages WHERE id=? AND conversation_id=?)
-               ORDER BY created_at DESC,id DESC LIMIT 96""",
+               ORDER BY created_at DESC,id DESC LIMIT 384""",
             (conversation_id, before, conversation_id),
         )
         candidates = []
         seen = {query.strip()}
         replaced = set()
+        scanned = 0
         for row in rows:
             body = row["content"]
-            # Keep bounded fragments around markers, even deep inside a single paragraph.
-            positions = deque((m.start() for m in MARKER.finditer(body)), maxlen=6)
-            for pos in reversed(positions):
-                start = max(0, pos - 48)
-                start = max(start, body.rfind("。", start, pos) + 1, body.rfind("\n", start, pos) + 1)
-                text = re.split(r"(?<=[。！？!?\n])", body[start:pos + 132], maxsplit=1)[0].strip().rstrip("。")
+            scanned += len(body)
+            if scanned > 1_000_000 and scanned > len(body):
+                break
+            fragments = _cached_fragments(body) if len(body) <= 4096 else _fragments(body)
+            for text in fragments:
                 if len(text) < 6 or text in seen:
                     continue
                 # Collapse only explicit user revisions of the same named subject.

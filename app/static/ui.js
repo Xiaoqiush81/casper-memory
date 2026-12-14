@@ -13,7 +13,15 @@ export async function api(path, options = {}) {
   const send = ({ token }) => {
     if (token) headers.set("Authorization", "Bearer " + token);
     else headers.delete("Authorization");
-    return fetch(path, { ...requestOptions, headers }).catch(error => {
+    const request = () => fetch(path, { ...requestOptions, headers });
+    // A 525 can be transient between the edge and the tunnel. Never replay writes.
+    return request().then(response => {
+      if (response.status === 525 && (options.method || "GET").toUpperCase() === "GET") {
+        return request();
+      }
+      return response;
+    }).catch(error => {
+      if (error.name === "AbortError") throw error;
       throw new Error(`【连接小家】${path.split("?")[0]} · ${error.message}，请检查网络和本机服务`);
     });
   };
@@ -39,6 +47,11 @@ export async function api(path, options = {}) {
     localStorage.setItem(tokenKey, sent.token);
     savedToken = sent.token;
   }
+  if (response.status === 525) {
+    const error = new Error("小家远程连接暂时失败（525），请稍后再试");
+    error.status = 525;
+    throw error;
+  }
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
     const reason = Array.isArray(detail.detail)
@@ -63,15 +76,25 @@ export function toast(message) {
   toast.timer = setTimeout(() => notice.classList.remove("show"), 2600);
 }
 
+// The owning action handles errors; this helper only owns the control's lifetime.
+export async function busyAction(button, action) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try { return await action(); }
+  finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
 export function historyButton(label, load) {
   const button = document.createElement("button");
   button.className = "ghost history-more";
   button.textContent = label;
   button.addEventListener("click", async () => {
-    button.disabled = true;
-    try { await load(button); }
+    try { await busyAction(button, () => load(button)); }
     catch (error) { toast(error.message); }
-    finally { button.disabled = false; }
   });
   return button;
 }

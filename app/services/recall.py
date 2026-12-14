@@ -15,6 +15,9 @@ def topic_query(text: str, history=()) -> str:
     text = text.strip().rstrip("。？！!?").strip()
     if re.fullmatch(r"(?:咪+|早安|晚安|你好|爸爸|粑粑|嘿嘿+)", text):
         return ""
+    # Sample the introduction and final request for retrieval only.
+    if len(text) > 512:
+        return text[:256] + " " + text[-255:]
     short = len(text) <= 14 and re.match(r"继续|接着[聊说]|那[个她他它]|[她他它]呢|然后", text)
     refers_back = re.match(r"(?:那|所以|还有).*(?:它|那个|这件事|刚才|上面)", text)
     if history and (short or refers_back):

@@ -1,13 +1,14 @@
-import { initGlass } from "./glass.js";
-import { enhanceChoices } from "./choices.js?v=38";
-import { bindOrb, bindRipples, enterPage } from "./motion.js?v=53";
-import { initLibrary } from "./library.js?v=53";
-import { $, api, toast } from "./ui.js";
-import { initChat } from "./chat.js?v=51";
+import { initPluginPanel } from "./plugin_panel.js?v=75";
+import { initGlass } from "./glass.js?v=75";
+import { enhanceChoices } from "./choices.js?v=75";
+import { bindOrb, bindRipples, enterPage } from "./motion.js?v=59";
+import { initLibrary } from "./library.js?v=59";
+import { $, api, toast, busyAction } from "./ui.js";
+import { initChat } from "./chat.js?v=75";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
-import { initNotifications } from "./notifications.js?v=2";
-import { initProviderPanel } from "./provider_panel.js?v=48";
-import { initTheme } from "./theme.js?v=53";
+import { initNotifications } from "./notifications.js?v=75";
+import { initProviderPanel } from "./provider_panel.js?v=75";
+import { initTheme } from "./theme.js?v=60";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
 
@@ -63,7 +64,7 @@ async function refreshHealth() {
       throw error;
     }
     elements.model.textContent = "本地运行时未连接";
-    elements.status.textContent = "服务离线 · 请运行 start-background.ps1";
+    elements.status.textContent = error.status === 525 ? "远程连接暂时失败" : "暂时无法连接小家";
     elements.status.classList.add("offline");
     throw error;
   }
@@ -71,6 +72,7 @@ async function refreshHealth() {
 
 function openSidebar() {
   if (!matchMedia("(max-width: 760px)").matches) return;
+  elements.sidebar.inert = false;
   $(".chat-panel").inert = true;
   elements.sidebar.classList.add("open");
   $("#openSearch").focus();
@@ -79,10 +81,14 @@ function openSidebar() {
 }
 
 function closeSidebar() {
+  const mobile = matchMedia("(max-width: 760px)").matches;
+  const restoreFocus = mobile && elements.sidebar.contains(document.activeElement);
   $(".chat-panel").inert = false;
+  elements.sidebar.inert = mobile;
   elements.sidebar.classList.remove("open");
   $("#menuButton").setAttribute("aria-expanded", "false");
   elements.sidebarBackdrop.classList.remove("open");
+  if (restoreFocus) $("#menuButton").focus({ preventScroll: true });
 }
 
 function syncProjectSelect() {
@@ -216,13 +222,14 @@ const { reloadMessages, syncMessages } = initChat({
 });
 initPersonality({ elements, closeSidebar });
 initGlass();
+initPluginPanel(state);
 bindOrb($(".orb"), elements.input);
 bindRipples(elements.emptyState);
 bindRipples($(".theme-preview"));
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
 for (const id of ["#newChat", "#quickChat"]) {
-  $(id).addEventListener("click", () => createConversation(id === "#quickChat" ? state.currentConversationProjectId || null : null).catch(error => toast(error.message)));
+  $(id).addEventListener("click", () => busyAction($(id), () => createConversation(id === "#quickChat" ? state.currentConversationProjectId || null : null)).catch(error => toast(error.message)));
 }
 $("#modelButton").addEventListener("click", () => openProvider().catch(error => toast(error.message)));
 $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
@@ -233,7 +240,7 @@ function showCheckIn({ chat, available }) {
   checkIn.disabled = !available && !checkIn.checked;
   const move = chat && !checkIn.checked ? "开启将从另一对话移到这里。" : "";
   checkInHint.textContent = available
-    ? move + "当天有安排且空闲 90 分钟后，9–21 点最多调用当前模型一次，消耗额度。手机弹窗需另开回复通知。"
+    ? move + "活动方式、时间和调用上限见「插件管理」。会消耗模型额度，手机提醒需另开回复通知。"
     : "近期生活插件已关闭。";
 }
 checkIn.onchange = async () => {
@@ -296,11 +303,14 @@ $("#deleteConversation").addEventListener("click", async () => {
 });
 for (const sheet of document.querySelectorAll(".action-sheet")) {
   sheet.addEventListener("click", event => {
-    if (event.target === sheet || event.target.closest(".dialog-head button, .sheet-items button")) sheet.close();
+    if (event.target === sheet || event.target.closest(".dialog-head button, .sheet-items > button")) sheet.close();
   });
 }
 $("#closeProject").addEventListener("click", () => elements.projectDialog.close());
-$("#projectForm").addEventListener("submit", (event) => saveProject(event).catch((error) => toast(error.message)));
+$("#projectForm").addEventListener("submit", event => {
+  event.preventDefault();
+  busyAction(event.submitter || $("#projectForm button[type=submit]"), () => saveProject(event)).catch(error => toast(error.message));
+});
 $("#deleteProjectButton").addEventListener("click", () => deleteCurrentProject().catch((error) => toast(error.message)));
 elements.conversationProject.addEventListener("change", async () => {
   if (!state.currentId) return;
@@ -321,6 +331,7 @@ elements.conversationProject.addEventListener("change", async () => {
 $("#renameConversation").addEventListener("click", () => renameConversation().catch((error) => toast(error.message)));
 $("#menuButton").addEventListener("click", openSidebar);
 matchMedia("(max-width: 760px)").addEventListener("change", closeSidebar);
+closeSidebar();
 for (const button of document.querySelectorAll("[data-open]")) {
   button.onclick = () => document.getElementById(button.dataset.open).click();
 }
@@ -345,6 +356,16 @@ $("#importFile").addEventListener("change", (event) => {
   event.target.value = "";
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Tab" && elements.sidebar.classList.contains("open") && !$("dialog[open]")) {
+    const controls = [...elements.sidebar.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled)")]
+      .filter(el => el.getClientRects().length);
+    const next = event.shiftKey ? controls.at(-1) : controls[0];
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (document.activeElement === edge || !elements.sidebar.contains(document.activeElement)) {
+      event.preventDefault();
+      next?.focus();
+    }
+  }
   if (event.key === "Escape" && !$("dialog[open]")) {
     if (elements.sidebar.classList.contains("open")) closeSidebar();
     else library.back();

@@ -17,6 +17,7 @@ from .conversation_history import (
 )
 from .memory_extraction import split_candidate
 from .orchestration import capability_prompt, generate_supervised_reply
+from .reply_style import ReplyStyle, reply_style
 from .turn_context import prepare_context
 
 
@@ -31,6 +32,7 @@ class RuntimeResult:
     worker_thread_id: str | None = None
     context_stats: dict | None = None
     usage: dict[str, Any] | None = None
+    caption: str = ""
 
 
 _busy_chats: set[str] = set()
@@ -94,12 +96,13 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     else:
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
+    style = reply_style() if channel == "home" else ReplyStyle()
     mode = configured_worker_mode(channel)
     explicit = content.lstrip().startswith("/委派")
     with _stage("组装上下文"):
         context = await asyncio.to_thread(
             prepare_context, conversation_id, content, history, attachments, images, settings,
-            capability_prompt(settings.provider, mode, explicit),
+            capability_prompt(settings.provider, mode, explicit) + style.instructions(),
         )
     turn_usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
 
@@ -139,7 +142,9 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
     with _stage("保存回复"):
         answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
+        answer, breaks, caption = style.parse(answer)
         message = save_reply(conversation_id, answer, {
+            "breaks": breaks,
             "provider": reply.provider,
             "model": reply.model,
             "memory_ids": [item["id"] for item in context.memories],
@@ -147,7 +152,8 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
             "usage": usage_payload,
         }, drafts, candidate)
     return RuntimeResult(
-        message=message,
+        message={**message, "breaks": breaks},
+        caption=caption,
         user_message_id=user_id,
         provider=reply.provider,
         model=reply.model,

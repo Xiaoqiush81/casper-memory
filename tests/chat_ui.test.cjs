@@ -5,29 +5,43 @@ const vm = require('node:vm');
 const source = readFileSync(`${__dirname}/../app/static/chat.js`, 'utf8');
 // Exercise the actual async event handler without needing a browser or DOM library.
 const handler = source.slice(source.indexOf('async function sendMessage('), source.indexOf('function resizeInput('));
+const queueSource = readFileSync(`${__dirname}/../app/static/frame_queue.js`, 'utf8').replace('export function', 'function');
 
 for (const fails of [false, true]) {
-  test(`a late ${fails ? 'error' : 'reply'} stays out of another conversation`, async () => {
+ for (const queued of [false, true]) {
+  test(`a late ${fails ? 'error' : 'reply'} stays out of another conversation (queued: ${queued})`, async () => {
     let resolve, reject, sent, preview;
     const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
     const messages = [];
+    const frames = new Map();
+    const synced = [];
     const context = {
+      pageRequest: 1, syncMessages: async id => synced.push(id),
       state: { currentId: 'original', attachments: [] },
       elements: { input: { value: 'hello', focus() {} }, send: {}, attach: {}, model: {} },
       api: async (path, options) => { preview = options.onDelta; sent = JSON.parse(options.body); return pending; },
       addMessage: (...args) => messages.push(args),
       renderAttachments() {}, resizeInput() {}, toast() {}, loadConversations: async () => {}, refreshHealth: async () => {},
+      requestAnimationFrame(fn) { frames.set(1, fn); return 1; },
+      cancelAnimationFrame(id) { frames.delete(id); },
     };
     vm.createContext(context);
-    vm.runInContext(handler, context);
+    vm.runInContext(queueSource + '\n' + handler, context);
     const running = context.sendMessage({ preventDefault() {} });
-    context.state.currentId = 'other';
+    if (queued) preview('queued while original was active');
+    context.pageRequest += 2;
+    context.state.currentId = queued ? 'original' : 'other';
     preview('late text');
+    if (!queued) assert.equal(frames.size, 0);
+    for (const callback of frames.values()) callback();
+    frames.clear();
     if (fails) reject(new Error('network failed'));
     else resolve({ message: { content: 'reply' }, memories: [], model: 'test', provider: 'test' });
     await running;
+    assert.deepEqual(synced, [context.state.currentId]);
     assert.equal(sent.conversation_id, 'original');
     assert.deepEqual(messages.map(row => row[0]), ['user']);
     assert.equal(context.elements.send.disabled, false);
   });
+ }
 }

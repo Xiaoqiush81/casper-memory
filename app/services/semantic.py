@@ -54,11 +54,7 @@ class Encoder:
 
 @lru_cache(maxsize=1)
 def _encoder(directory):
-    try:
-        return Encoder(directory)
-    except Exception:
-        logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
-        return None
+    return Encoder(directory)
 
 
 def semantic_match(query, rows):
@@ -68,6 +64,9 @@ def semantic_match(query, rows):
     if not (directory / "model.onnx").is_file():
         return None
     with _lock:
-        encoder = _encoder(directory)
-        if encoder:
-            return encoder.match(query, rows[:_MAX_DOCUMENTS])
+        try:
+            encoder = _encoder(directory)
+        except Exception:
+            logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
+            return None
+        return encoder.match(query, rows[:_MAX_DOCUMENTS])

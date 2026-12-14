@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 from ..db import database
@@ -189,9 +190,9 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
         return message
 
 
-def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], candidate=None) -> dict:
+def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], candidate=None, *, connection=None) -> dict:
     # Publish the pending messages and their answer in the same transaction.
-    with database() as db:
+    with (database() if connection is None else nullcontext(connection)) as db:
         db.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
                        [(draft["id"],) for draft in drafts])
         db.executemany("UPDATE memories SET last_used_at=? WHERE id=? AND status='active'",
@@ -216,6 +217,7 @@ def change_message(chat: str, message_id: str, text: str | None) -> None:
             if not text.strip():
                 raise ValueError("消息不能为空")
             metadata = json.loads(row["metadata_json"])
+            metadata.pop("breaks", None)
             metadata["edited"] = True
             db.execute("UPDATE messages SET content=?, metadata_json=? WHERE id=?",
                        (text.strip(), json.dumps(metadata, ensure_ascii=False), message_id))

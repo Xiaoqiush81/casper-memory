@@ -180,11 +180,24 @@ export function initTheme({ elements, closeSidebar }) {
     return { version: 1, name: $("#themeName").value.trim(), tokens, custom_css: editor.value, css_enabled: enabled.checked };
   }
 
+  // Only the last server-confirmed appearance, never chats or unsaved previews.
+  const themeCache = "casper-theme-document";
+  function acceptTheme(document) {
+    try { localStorage.setItem(themeCache, JSON.stringify(document)); } catch { /* Optional cache. */ }
+    saved = recovery ? { ...document, css_enabled: false } : document;
+    applyThemeDocument(saved);
+  }
+  try {
+    const cached = JSON.parse(localStorage.getItem(themeCache));
+    if (cached && typeof cached.name === "string" && cached.tokens && typeof cached.tokens === "object") {
+      saved = recovery ? { ...cached, css_enabled: false } : cached;
+      applyThemeDocument(saved);
+    }
+  } catch { /* Missing, corrupt or unavailable storage falls back to the server. */ }
+
   async function loadTheme() {
     const payload = await api("/api/theme");
-    saved = payload.document;
-    if (recovery) saved.css_enabled = false;
-    applyThemeDocument(saved);
+    acceptTheme(payload.document);
     return saved;
   }
 
@@ -198,8 +211,7 @@ export function initTheme({ elements, closeSidebar }) {
   async function saveTheme(event) {
     event.preventDefault();
     const payload = await api("/api/theme", { method: "PUT", body: JSON.stringify(themeFromForm()) });
-    saved = payload.document;
-    applyThemeDocument(saved);
+    acceptTheme(payload.document);
     toast(`主题“${payload.document.name}”已住进宅邸`);
   }
 

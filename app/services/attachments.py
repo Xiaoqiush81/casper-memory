@@ -3,6 +3,7 @@ import base64
 import hashlib
 import re
 import time
+from tempfile import NamedTemporaryFile
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,6 +22,22 @@ def attachment_path(identifier: str) -> Path:
     return get_settings().data_dir / 'attachments' / identifier
 
 
+def _store_original(path: Path, content: bytes) -> None:
+    try:
+        if path.stat().st_size == len(content) and path.read_bytes() == content:
+            return
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    output = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(content)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def save_attachment(stream, filename: str) -> dict:
     name = Path(filename).name
     media_type = TYPES.get(Path(name).suffix.lower())
@@ -33,6 +50,7 @@ def save_attachment(stream, filename: str) -> dict:
     with database() as db:
         existing = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
     if existing is not None:
+        _store_original(attachment_path(identifier), content)
         return {**dict(existing), 'reused': True}
     text = None
     if not media_type.startswith('image/'):
@@ -40,10 +58,7 @@ def save_attachment(stream, filename: str) -> dict:
             text = content.decode('utf-8-sig')
         except UnicodeDecodeError as error:
             raise ValueError('文本文件请使用 UTF-8 编码') from error
-    path = attachment_path(identifier)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_bytes(content)
+    _store_original(attachment_path(identifier), content)
     with database() as db:
         result = db.execute(
             'INSERT OR IGNORE INTO attachments VALUES (?, ?, ?, ?, ?, ?)',

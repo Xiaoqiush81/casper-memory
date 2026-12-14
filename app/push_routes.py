@@ -1,7 +1,8 @@
-"""Device opt-in and encrypted Web Push. No chat text leaves in notifications."""
+"""Device opt-in and encrypted Web Push. Preview text requires a per-device opt-in."""
 import base64
 import json
 import logging
+from typing import Literal
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -28,6 +29,19 @@ class Keys(BaseModel):
     auth: str
 
 
+class PushStyle(Device):
+    style: Literal["private", "casper", "preview"]
+
+
+@router.put("/style")
+def change_style(payload: PushStyle):
+    with database() as db:
+        if not db.execute("UPDATE push_subscriptions SET style=? WHERE endpoint=?",
+                          (payload.style, payload.endpoint)).rowcount:
+            raise HTTPException(404, "请重新开启通知")
+    return {"style": payload.style}
+
+
 class Subscription(Device):
     keys: Keys
 
@@ -49,9 +63,12 @@ def subscribe(device: Subscription):
     if url.scheme != "https" or url.netloc not in hosts or not url.path.strip("/"):
         raise HTTPException(400, "暂不支持这个浏览器的推送服务")
     with database() as db:
-        db.execute("INSERT OR REPLACE INTO push_subscriptions VALUES (?,?,?)",
+        db.execute("""INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES (?,?,?)
+                      ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,
+                      style=CASE WHEN p256dh=excluded.p256dh AND auth=excluded.auth THEN style ELSE 'private' END""",
                    (device.endpoint, device.keys.p256dh, device.keys.auth))
-    return {"ok": True}
+        style = db.execute("SELECT style FROM push_subscriptions WHERE endpoint=?", (device.endpoint,)).fetchone()[0]
+    return {"ok": True, "style": style}
 
 
 @router.delete("/subscription")
@@ -61,7 +78,20 @@ def unsubscribe(device: Device):
     return {"ok": True}
 
 
-def deliver(chat: str | None, endpoint: str | None = None) -> int:
+def notification(chat, message, style, caption):
+    if not chat or not message:
+        return {"chat": chat}
+    payload = {"chat": chat, "id": message["id"]}
+    if style == "casper" and caption:
+        payload["body"] = caption
+    elif style == "preview":
+        text = " ".join(message["content"].split())
+        if not any(word in text for word in ("MEMORY_CANDIDATE:", "SEARCH_HISTORY:", "PUSH_TEXT:", "://")):
+            payload["body"] = text[:64] + ("…" if len(text) > 64 else "")
+    return payload
+
+
+def deliver(chat: str | None, endpoint: str | None = None, *, message=None, caption="") -> int:
     with database() as db:
         devices = db.execute("SELECT * FROM push_subscriptions WHERE ? IS NULL OR endpoint=?",
                              (endpoint, endpoint)).fetchall()
@@ -69,9 +99,10 @@ def deliver(chat: str | None, endpoint: str | None = None) -> int:
     for row in devices:
         target = dict(row)
         address = target.pop("endpoint")
+        payload = notification(chat, message, target.pop("style"), caption)
         try:
             webpush(subscription_info={"endpoint": address, "keys": target},
-                    data=json.dumps({"chat": chat}), vapid_private_key=signing_key(),
+                    data=json.dumps(payload, ensure_ascii=False), vapid_private_key=signing_key(),
                     vapid_claims={"sub": SUBJECT}, ttl=3600, timeout=10)
             sent += 1
         except WebPushException as error:

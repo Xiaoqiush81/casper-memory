@@ -102,8 +102,9 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     context_stats["history_start"] = cursor
     displaced = stats["history_chars_available"] - stats["history_chars_sent"]
     # Don't let an inferred topic drown out the latest decision on “继续”.
-    add_context_parts(parts, conversation_id, cursor, query if topic_query(content) else "", displaced,
-                      current=history[-1])
+    context_stats["plugins"] = add_context_parts(
+        parts, conversation_id, cursor, query if topic_query(content) else "", displaced, current=history[-1],
+    )
     references = parts.render()
     cost = estimate_tokens(references)
     stats["estimated_text_tokens"] += cost - stats["reference_tokens"]

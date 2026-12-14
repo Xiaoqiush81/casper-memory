@@ -1,11 +1,13 @@
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const pages = new WeakMap();
 
 export function enterPage(element, back = false) {
+  pages.get(element)?.cancel();
   if (reduced.matches) return;
-  element.animate([
+  pages.set(element, element.animate([
     { opacity: .35, translate: back ? "-24px" : "24px" },
     { opacity: 1, translate: "0px" },
-  ], { duration: 220, easing: "cubic-bezier(.2,.78,.24,1)" });
+  ], { duration: 220, easing: "cubic-bezier(.2,.78,.24,1)" }));
 }
 
 // A short drag stretches the drop without taking over vertical scrolling.

@@ -440,6 +440,8 @@ def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, mon
 
     ctx = build()
     text = ctx.history[-1]["content"]
+    assert ctx.stats["plugins"]["summary"] == "included"
+    assert ctx.stats["parts"][-1]["plugin"] == "summary"
     assert "薄荷绿" in text and "助手：已完成首页改色" in text
     assert text.endswith("继续") and ctx.stats["parts"][-1]["tokens"] > 0
     change_message(chat, old["id"], "决定使用淡紫色。")
@@ -450,6 +452,7 @@ def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, mon
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "broken,renamed")
     monkeypatch.setattr(plugins, "CONTEXT_PLUGINS", {"broken": ".missing", "renamed": ".summary"})
     ctx = build()
+    assert ctx.stats["plugins"] == {"broken": "error", "renamed": "included"}
     assert {"label": "broken", "error": "ModuleNotFoundError"} in ctx.stats["parts"]
     assert "淡紫色" in ctx.history[-1]["content"]
     from app.services.recall import reply_sources
@@ -595,13 +598,18 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
         calls.append(history)
         assert "拔牙" in history[-1]["content"]
         if len(calls) == 2:
+            runtime.append_user_message(create_conversation()["id"], "另一个窗口正在说话")
+        if len(calls) == 3:
             runtime.append_user_message(chat, "今天改期啦")
+        if len(calls) == 4:
+            from app.plugins import set_enabled
+            set_enabled("life", False)
         return providers.ProviderReply("拔牙的事还顺利吗？", "codex-cli", "test", 40, 10)
 
     def idle():
         with sqlite3.connect(path) as db:
             db.execute("UPDATE conversations SET updated_at=0")
-            db.execute("DELETE FROM runtime_preferences WHERE key='proactive_attempt'")
+            db.execute("DELETE FROM activity_attempts")
 
     monkeypatch.setattr(proactive, "datetime", Clock)
     monkeypatch.setattr(proactive, "generate_reply", generate)
@@ -610,6 +618,8 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
     idle()
     assert not asyncio.run(proactive.check_in())
     proactive.configure(chat)
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO runtime_preferences VALUES ('activity', ?)", ('{"wait_reply":false}',))
     assert not asyncio.run(proactive.check_in()) and not calls
     runtime.append_user_message(chat, "今天下午要去拔牙。")
     save_reply(chat, "收到", {}, [])
@@ -620,9 +630,97 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
     assert not asyncio.run(proactive.check_in()) and len(calls) == 1
     idle()
     assert not asyncio.run(proactive.check_in()) and len(calls) == 2
+    idle()
+    assert not asyncio.run(proactive.check_in()) and len(calls) == 3
     messages = message_page(chat)
     assert len(messages) == 6 and messages[-1]["role"] == "user"
     assert messages[-2]["metadata"]["proactive"]
-    proactive.configure(None)
+    runtime.append_user_message(chat, "今天下午要去拔牙。")
+    save_reply(chat, "收到", {}, [])
     idle()
-    assert not asyncio.run(proactive.check_in()) and len(calls) == 2
+    assert not asyncio.run(proactive.check_in()) and len(calls) == 4
+    assert proactive.target() is None
+    assert message_page(chat)[-1]["content"] == "收到"
+
+
+def test_long_history_and_pending_batch_budget(tmp_path, monkeypatch):
+    import pytest
+    from app.services.recall import topic_query
+
+    path = _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_SEMANTIC", "0")
+    monkeypatch.setenv("CASPER_TEXT_TOKENS", "16384")
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary,time,life")
+    sent = []
+
+    async def capture(settings, history, context, **kwargs):
+        sent.append(history)
+        return SupervisedReply(providers.ProviderReply("ok", "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", capture)
+    chat = create_conversation("long history")["id"]
+    for i in range(40):
+        prefix = "项目最终确定使用松绿色。" if not i else str(i)
+        runtime.append_user_message(chat, prefix.ljust(10000, "甲"))
+    result = asyncio.run(runtime.run_turn(chat, "继续"))
+    assert result.context_stats["estimated_text_tokens"] <= 16384
+    assert "松绿色" in sent[-1][-1]["content"]
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM messages WHERE length(content)=10000").fetchone()[0] == 40
+
+    chat = create_conversation("batch")["id"]
+    batch = [str(i).ljust(298, "乙") + str(i) for i in range(40)]
+    for text in batch:
+        runtime.append_user_message(chat, text, pending=True)
+    joined = "\n\n".join(batch)
+    query = topic_query(joined)
+    assert len(query) <= 512 and query.startswith("0乙") and query.endswith("乙39")
+    result = asyncio.run(runtime.run_turn(chat, None))
+    assert result.context_stats["estimated_text_tokens"] <= 16384
+    assert sent[-1][-1]["content"].endswith(joined)
+    assert not runtime.pending_messages(chat)
+
+    for i in range(40):
+        runtime.append_user_message(chat, "丙" * 10000, pending=True)
+    with pytest.raises(ValueError, match="超过预算"):
+        asyncio.run(runtime.run_turn(chat, None))
+    assert len(sent) == 2
+    assert len(runtime.pending_messages(chat)) == 40
+
+
+def test_plugin_controls_and_check_in(tmp_path, monkeypatch):
+    import pytest
+    import httpx
+    from app.main import app
+    from app.plugins import enabled_plugins, proactive, add_context_parts
+    from app.services.context_budget import ContextParts
+
+    _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_APP_TOKEN", "test-token")
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary,life,unknown,")
+    chat = create_conversation("settings")["id"]
+    proactive.configure(chat)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            assert (await c.get("/api/plugins")).status_code == 401
+            c.headers["Authorization"] = "Bearer test-token"
+            assert (await c.get("/api/plugins")).json()["check_in_chat"] == chat
+            assert (await c.put("/api/plugins/time", json={"enabled": True})).status_code == 400
+            assert (await c.put("/api/plugins/unknown", json={"enabled": True})).status_code == 404
+            assert (await c.put("/api/plugins/life", json={"enabled": "false"})).status_code == 422
+            data = (await c.put("/api/plugins/life", json={"enabled": False})).json()
+            assert data["check_in_chat"] is None
+            assert (await c.put("/api/push/proactive", json={"chat": chat})).status_code == 400
+            assert (await c.put("/api/push/proactive", json={"chat": None})).status_code == 200
+
+    asyncio.run(exercise())
+    assert enabled_plugins() == {"summary"}
+    with pytest.raises(ValueError):
+        proactive.configure(chat)
+    assert add_context_parts(ContextParts(0), chat, None, "", 0, {}) == {
+        "summary": "no_budget", "time": "disabled", "life": "disabled",
+    }
+    from app.plugins import set_enabled
+    set_enabled("life", True)
+    assert enabled_plugins() == {"summary", "life"} and proactive.target() is None

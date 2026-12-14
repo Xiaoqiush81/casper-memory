@@ -1,6 +1,7 @@
 import { $, api, toast, historyButton } from "./ui.js";
+import { frameQueue } from "./frame_queue.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=45";
+import { initMessageView, renderContent } from "./message_view.js?v=75";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
@@ -11,7 +12,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
     $("#manualMode").textContent = manual ? "手动回复" : "即时回复";
     $("#manualMode").setAttribute("aria-pressed", String(manual));
     $("#generateNow").hidden = !state.pending;
-    elements.input.placeholder = manual ? "可以连发，最后点开始生成" : "给爸爸发信息……";
+    elements.input.placeholder = manual ? "可以连发，最后点生成" : "给爸爸发信息……";
     elements.send.setAttribute("aria-label", manual ? "发送并等待" : "发送");
   }
 
@@ -29,12 +30,6 @@ export function initChat({ state, elements, loadConversations, createConversatio
     article.dataset.message = message.id;
     if (message.delivery === "pending") article.dataset.pending = "";
     const label = article.querySelector(".message-label");
-    if (message.delivery === "pending") {
-      const badge = document.createElement("span");
-      badge.className = "pending-label";
-      badge.textContent = "· 待回复";
-      label.append(badge);
-    }
     if (message.metadata?.edited) label.classList.add("edited");
     const button = document.createElement("button");
     button.className = "message-action";
@@ -43,8 +38,8 @@ export function initChat({ state, elements, loadConversations, createConversatio
     button.addEventListener("click", () => {
       const imported = message.external_id != null;
       editor.dataset.message = message.id;
-      const bubble = article.querySelector(".bubble");
-      $("#editText").value = bubble.dataset.source ?? bubble.textContent;
+      $("#editText").value = [...article.querySelectorAll(".bubble")]
+        .map(bubble => bubble.dataset.source ?? bubble.textContent).join("\n\n");
       $("#editText").readOnly = imported;
       $("#saveMessage").hidden = imported;
       $("#editNote").textContent = imported ? "导入原文只读。删除仅从小家的对话与检索中隐藏。" :
@@ -70,6 +65,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         article.remove();
         if (!elements.messages.querySelector(".message")) await reloadMessages(chat);
       } else {
+        article.querySelectorAll(".bubble + .bubble").forEach(node => node.remove());
         renderContent(article.querySelector(".bubble"), text, article.classList.contains("assistant"));
         article.querySelector(".message-label").classList.add("edited");
       }
@@ -91,8 +87,17 @@ export function initChat({ state, elements, loadConversations, createConversatio
     syncReplyMode();
     releasePreviews(elements.messages);
     elements.messages.replaceChildren(elements.emptyState);
-    elements.emptyState.hidden = false;
-    if (conversationId) await loadMessagePage(conversationId, null, null, page);
+    elements.emptyState.hidden = !!conversationId;
+    elements.messages.setAttribute("aria-busy", String(!!conversationId));
+    const request = pageRequest;
+    try {
+      if (conversationId) await loadMessagePage(conversationId, null, null, page);
+    } finally {
+      if (request === pageRequest) {
+        elements.messages.removeAttribute("aria-busy");
+        elements.emptyState.hidden = !!elements.messages.querySelector(".message");
+      }
+    }
   }
 
   async function loadMessagePage(conversationId, before = null, previousButton = null, page) {
@@ -121,7 +126,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
   function renderMessages(messages, fragment) {
     for (const message of messages) {
       const article = addMessage(message.role, message.content, {
-        target: fragment, model: message.metadata?.model, attachments: message.metadata?.attachments || [],
+        breaks: message.metadata?.breaks, target: fragment, model: message.metadata?.model, attachments: message.metadata?.attachments || [],
         usage: message.metadata?.usage, stats: message.metadata?.context_stats,
       });
       article.classList.add("history-message");
@@ -171,6 +176,8 @@ export function initChat({ state, elements, loadConversations, createConversatio
       }
     }
     const conversationId = state.currentId;
+    const view = pageRequest;
+    const sameView = () => view === pageRequest && state.currentId === conversationId;
     const queue = !generate && (state.manual || state.pending);
     const attachments = [...state.attachments];
     let outgoing;
@@ -187,8 +194,8 @@ export function initChat({ state, elements, loadConversations, createConversatio
     let preview, output;
     const list = elements.messages;
     const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 60;
-    function onDelta(text) {
-      if (state.currentId !== conversationId) return;
+    const stream = frameQueue(text => {
+      if (!sameView()) return;
       const pinned = nearBottom();
       if (!preview) {
         const top = list.scrollTop;
@@ -198,6 +205,9 @@ export function initChat({ state, elements, loadConversations, createConversatio
       }
       output.appendData(text);
       if (pinned) list.scrollTop = list.scrollHeight;
+    });
+    function onDelta(text) {
+      if (sameView()) stream.push(text);
     }
     try {
       const result = generate
@@ -207,21 +217,21 @@ export function initChat({ state, elements, loadConversations, createConversatio
             method: "POST",
             body: JSON.stringify({conversation_id: conversationId, message, attachment_ids: attachments.map(item => item.id)}),
           });
+      stream.cancel();
       const readingAt = preview && !nearBottom() ? list.scrollTop : null;
       preview?.remove();
       if (queue) {
-        if (state.currentId === conversationId) {
+        if (sameView()) {
           messageActions(outgoing, {id: result.id, delivery: "pending"});
           state.pending = true;
           syncReplyMode();
         }
         return;
       }
-      if (state.currentId === conversationId) {
+      if (sameView()) {
         if (generate) {
           for (const article of elements.messages.querySelectorAll("[data-pending]")) {
             delete article.dataset.pending;
-            article.querySelector(".pending-label").remove();
           }
           state.pending = false;
           syncReplyMode();
@@ -230,6 +240,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         }
         elements.model.textContent = `${result.provider} · ${result.model}`;
         const reply = addMessage("assistant", result.message.content, {
+          breaks: result.message.breaks,
           memories: result.memories, model: result.model, usage: result.usage, stats: result.context_stats,
         });
         messageActions(reply, result.message);
@@ -237,18 +248,11 @@ export function initChat({ state, elements, loadConversations, createConversatio
       }
       loadConversations().catch(error => toast(error.message));
       if (result.usage) loadBilling().catch(error => toast(error.message));
-      if (result.context_stats && state.currentId === conversationId) {
-        const stats = result.context_stats;
-        const parts = stats.parts || [];
-        const failed = parts.filter(p => p.error).map(p => p.label);
-        const sources = parts.reduce((n, p) => n + (p.sources?.length || 0), 0);
-        const warning = failed.length ? `已跳过异常插件 ${failed.join("、")}。 ` : stats.estimated_text_tokens > stats.text_token_budget ? "已超文本预算，当前问题已完整保留。 " : "";
-        toast(`${warning}本轮：历史 ${stats.history_chars_sent} 字、核心记忆 ${stats.core_memory_chars_sent || 0} 字、动态记忆 ${stats.memory_chars_sent || 0} 字、历史参考 ${sources} 段`);
-      }
     } catch (error) {
+      stream.cancel();
       preview?.remove();
       toast(error.message);
-      if (state.currentId === conversationId) {
+      if (sameView()) {
         if (queue) {
           releasePreviews(outgoing);
           outgoing.remove();
@@ -259,10 +263,12 @@ export function initChat({ state, elements, loadConversations, createConversatio
         } else addMessage("assistant", `运行时出错：${error.message}`);
       }
     } finally {
+      stream.cancel();
       elements.send.disabled = false;
       elements.send.ariaBusy = "false";
       elements.attach.disabled = false;
-      if (state.currentId === conversationId) elements.input.focus();
+      if (sameView()) elements.input.focus();
+      else if (state.currentId) syncMessages(state.currentId).catch(error => toast(error.message));
     }
   }
 

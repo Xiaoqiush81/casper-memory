@@ -1,4 +1,4 @@
-import { enterPage } from "./motion.js?v=53";
+import { enterPage } from "./motion.js?v=59";
 import { $, api, toast, historyButton } from "./ui.js";
 
 const time = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -11,7 +11,14 @@ export function initLibrary({ state, selectConversation, createConversation, ope
   const projects = $("#projectList");
   let page = null;
   const project = () => state.projects.find(p => p.id === page?.id);
-  const report = error => toast(error.message);
+  let searchTimer;
+  const report = error => { if (error.name !== "AbortError") toast(error.message); };
+
+  function invalidate(list) {
+    list.controller?.abort();
+    list.request = null;
+    list.removeAttribute("aria-busy");
+  }
 
   async function load(list, projectId, term, before, selectFirst = false) {
     const params = new URLSearchParams();
@@ -19,8 +26,20 @@ export function initLibrary({ state, selectConversation, createConversation, ope
     if (term) params.set("search", term);
     if (before) params.set("before", before);
     const request = Symbol();
+    invalidate(list);
+    const controller = new AbortController();
+    list.controller = controller;
     list.request = request;
-    const rows = await api(`/api/conversations?${params}`);
+    list.setAttribute("aria-busy", "true");
+    let rows;
+    try {
+      rows = await api(`/api/conversations?${params}`, { signal: controller.signal });
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      throw error;
+    } finally {
+      if (request === list.request) list.removeAttribute("aria-busy");
+    }
     if (request !== list.request) return;
     if (!before) list.replaceChildren();
     list.querySelector(".history-more")?.remove();
@@ -87,6 +106,8 @@ export function initLibrary({ state, selectConversation, createConversation, ope
   }
 
   function show(next) {
+    clearTimeout(searchTimer);
+    invalidate(chats);
     const previousDepth = page?.depth || 0;
     page = next;
     closeSidebar();
@@ -140,8 +161,15 @@ export function initLibrary({ state, selectConversation, createConversation, ope
   $("#editProject").onclick = () => openProjectDialog(project());
   $("#projectChat").onclick = () => createConversation(page.id).catch(report);
   $("#parentProject").onclick = () => openProject(state.currentConversationProjectId);
-  search.oninput = e => { if (!e.isComposing) refresh(); };
-  search.oncompositionend = refresh;
+  function searchChanged(event) {
+    clearTimeout(searchTimer);
+    invalidate(chats);
+    if (event.isComposing) return;
+    if (page?.view === "projects") refresh();
+    else searchTimer = setTimeout(refresh, 180);
+  }
+  search.oninput = searchChanged;
+  search.oncompositionend = searchChanged;
 
   return { loadRecent: first => load(recent, "__none__", "", null, first), refresh, openProject, close, back };
 }
