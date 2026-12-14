@@ -1,12 +1,12 @@
 import { enhanceChoices } from "./choices.js?v=38";
-import { bindOrb, enterPage } from "./motion.js";
-import { initLibrary } from "./library.js?v=51";
+import { bindOrb, bindRipples, enterPage } from "./motion.js?v=53";
+import { initLibrary } from "./library.js?v=53";
 import { $, api, toast } from "./ui.js";
 import { initChat } from "./chat.js?v=51";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=48";
-import { initTheme } from "./theme.js?v=52";
+import { initTheme } from "./theme.js?v=53";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
 
@@ -215,6 +215,8 @@ const { reloadMessages, syncMessages } = initChat({
 });
 initPersonality({ elements, closeSidebar });
 bindOrb($(".orb"), elements.input);
+bindRipples(elements.emptyState);
+bindRipples($(".theme-preview"));
 const { loadTheme } = initTheme({ elements, closeSidebar });
 
 for (const id of ["#newChat", "#quickChat"]) {

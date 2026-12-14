@@ -1,80 +1,83 @@
-/* One static, locally hosted photograph. Keep the phone clear of the greeting. */
-.theme-presets [data-theme-preset="aero"] { grid-column: 1 / -1; }
+/* Shared glass surfaces. Each preset supplies its own light and scenery. */
+.theme-presets :is([data-theme-preset="aero"],[data-theme-preset="lagoon"]) { grid-column: 1 / -1; }
+.theme-presets [data-theme-preset="lagoon"] i { height: 90px; background: url("./lagoon.webp") center 55% / cover; }
 .theme-presets [data-theme-preset="aero"] i {
   height: 90px; background: url("./aqua-2003.webp") center 59% / cover;
 }
-:root[data-surface-style="aero"] {
-  --desk: url("./aqua-2003.webp");
+:root[data-aero] {
+  --scene: url("./aqua-2003.webp");
+  --haze: #e0edff;
   --ice: linear-gradient(155deg,#fffe,#e6eeffb8 50%,#d3f3ffba 85%,#fff);
   --gel: linear-gradient(#ffffffde,#fff4 46%,#cdeaff20 51%,#e4ffffae);
   --rim: inset 0 1px 2px white, inset 0 -2px 5px #4c67a32b, 0 3px 10px #26488024;
 }
-[data-surface-style="aero"] .chat-panel {
+[data-aero] .chat-panel {
   container-type: size;
   --veil: linear-gradient(transparent,transparent);
-  background: var(--veil), #e3edff var(--desk) 56% center / cover no-repeat;
+  background: var(--veil), #e3edff var(--scene) 56% center / cover no-repeat;
 }
-[data-surface-style="aero"] .theme-preview { background: var(--desk) center 60% / cover; }
-[data-surface-style="aero"] .sidebar {
+[data-aero] .theme-preview { background: var(--scene) center 60% / cover; }
+[data-aero] .sidebar {
   background: linear-gradient(145deg,#fffffff0,#e2eeffb5 52%,#c6ebf677),var(--panel);
   box-shadow: inset -1px 0 white; backdrop-filter: none;
 }
-[data-surface-style="aero"] .topbar {
+[data-aero] .topbar {
   background: linear-gradient(#fffefeee,#f3f8ffbd 75%,#edf6ff91);
   border-bottom: 1px solid #fffc; box-shadow: 0 2px 10px #32569014; backdrop-filter: none;
 }
-[data-surface-style="aero"] :is(dialog,.composer-box) {
+[data-aero] :is(dialog,.composer-box) {
   background: linear-gradient(160deg,#fff,transparent 30%),var(--panel);
   border: 1px solid white; box-shadow: var(--rim), 0 8px 26px #00487333;
 }
-[data-surface-style="aero"] .composer-box:focus-within { box-shadow: var(--rim), 0 0 0 3px var(--accent-strong); }
-[data-surface-style="aero"] :is(.send-button,.primary,#newChat) {
+[data-aero] .composer-box:focus-within { box-shadow: var(--rim), 0 0 0 3px var(--accent-strong); }
+[data-aero] :is(.send-button,.primary,#newChat) {
   background: var(--gel), color-mix(in srgb,var(--accent) 52%,#eafaff); color: var(--text); border: 1px solid #739bc180; box-shadow: var(--rim);
 }
-[data-surface-style="aero"] :is(#settingsButton,.icon-button,.ghost) {
+[data-aero] :is(#settingsButton,.icon-button,.ghost) {
   background: var(--ice); box-shadow: var(--rim);
 }
-[data-surface-style="aero"] .panel-tabs::before { background: var(--gel), var(--accent-strong); }
-[data-surface-style="aero"] :is(.sidebar .drawer-row, .project-item) svg {
+[data-aero] .panel-tabs::before { background: var(--gel), var(--accent-strong); }
+[data-aero] :is(.sidebar .drawer-row, .project-item) svg {
   width: 34px; height: 34px; stroke: none;
   background: url("./aero-icons.svg") var(--icon-position, 0%) center / 400% 100% no-repeat;
 }
-[data-surface-style="aero"] :is(#projects,.project-item) { --icon-position: 33.333%; }
-[data-surface-style="aero"] [data-open="openProvider"] { --icon-position: 66.667%; }
-[data-surface-style="aero"] [data-open="openTheme"] { --icon-position: 100%; }
-[data-surface-style="aero"] .sidebar .conversation-item.active {
+[data-aero] :is(#projects,.project-item) { --icon-position: 33.333%; }
+[data-aero] [data-open="openProvider"] { --icon-position: 66.667%; }
+[data-aero] [data-open="openTheme"] { --icon-position: 100%; }
+[data-aero] .sidebar .conversation-item.active {
   background: var(--ice); box-shadow: var(--rim);
 }
-[data-surface-style="aero"] .empty-state {
+[data-aero] .empty-state {
   place-content: start center; padding: clamp(0px, 10cqh - 42px, 90px) 0 0;
 }
 @container (aspect-ratio > 1) {
-  [data-surface-style="aero"] .empty-state {
+  [data-aero] .empty-state {
     place-content: center; padding: 0 46cqw 0 0;
   }
 }
 @media (min-aspect-ratio: 3/2) {
-  [data-surface-style="aero"] .chat-panel {
-    background: var(--veil), linear-gradient(90deg,#e0edff max(0px,100% - 100dvh),transparent calc(100% - 64dvh)),
-      var(--desk) right center / auto 100% no-repeat, #e0edff;
+  [data-aero] .chat-panel {
+    background: var(--veil), linear-gradient(90deg,var(--haze) max(0px,100% - 100dvh),transparent calc(100% - 64dvh)),
+      var(--scene) right center / auto 100% no-repeat, var(--haze);
   }
 }
-[data-surface-style="aero"] .theme-presets [data-theme-preset="aero"] { outline: 2px solid var(--accent); }
-[data-surface-style="aero"] .chat-panel:has(.message) {
+[data-surface-style="aero"] [data-theme-preset="aero"],
+[data-surface-style="lagoon"] [data-theme-preset="lagoon"] { outline: 2px solid var(--accent); }
+[data-aero] .chat-panel:has(.message) {
   --veil: linear-gradient(#f5f9ff75,#f3f8ffa6 67%,#f3f8ff70);
 }
-:where([data-surface-style="aero"][data-bubble-style="classic"]) .bubble {
+:where([data-aero][data-bubble-style="classic"]) .bubble {
   border: 1px solid white; background-image: linear-gradient(#ffffff92,transparent 24px); box-shadow: var(--rim);
 }
-:where([data-surface-style="aero"][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 94%,transparent); }
-[data-surface-style="aero"] :is(.message-label,.used-memory,#manualMode) {
+:where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 94%,transparent); }
+[data-aero] :is(.message-label,.used-memory,#manualMode) {
   background: #f5ffffe6; padding: 4px 10px; border-radius: 16px; color: var(--text);
 }
-[data-surface-style="aero"] #manualMode[aria-pressed=true] { background: var(--user-bubble); }
-[data-surface-style="aero"] .empty-state h2 {
+[data-aero] #manualMode[aria-pressed=true] { background: var(--user-bubble); }
+[data-aero] .empty-state h2 {
   text-shadow: 0 1px 3px white, 0 0 14px white; letter-spacing: .06em; font-size: 1.05rem; font-weight: 550;
 }
-[data-surface-style="aero"] .orb {
+[data-aero] .orb {
   --shine: radial-gradient(ellipse 55% 30% at 44% 17%,white,#ffffff70 47%,transparent 56%);
   position: relative; width: clamp(58px,10cqh,94px); height: auto; aspect-ratio: 1;
   border: 1px solid white; margin-bottom: 12px; border-radius: 50%;
@@ -82,30 +85,79 @@
   color: var(--text); font-size: 1.12rem; text-shadow: 0 1px 3px white;
   box-shadow: inset 1px 1px 6px white,inset 0 -5px 9px #658bb877,0 8px 12px #547eb043,0 0 18px #fff8;
 }
-[data-surface-style="aero"] .orb::before, [data-surface-style="aero"] .orb::after {
+[data-aero] .orb::before, [data-aero] .orb::after {
   content: ""; position: absolute; border: 1px solid white; border-radius: inherit;
   background: var(--shine),radial-gradient(circle at 60% 38%,transparent 38%, #9bffff8a 66%, white 80%);
   box-shadow: inset 0 -3px 4px #fff8, 0 3px 8px #0097dc47;
 }
-[data-surface-style="aero"] .orb::before { width: 34px; height: 34px; right: -39px; top: -14px; }
-[data-surface-style="aero"] .orb::after { width: 19px; height: 19px; left: -26px; bottom: 5px; }
+[data-aero] .orb::before { width: 34px; height: 34px; right: -39px; top: -14px; }
+[data-aero] .orb::after { width: 19px; height: 19px; left: -26px; bottom: 5px; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-surface-style="aero"] .orb { animation: rise 650ms cubic-bezier(.18,.85,.24,1.32); }
-  [data-surface-style="aero"] .orb::before { animation: rise 680ms 100ms backwards; }
-  [data-surface-style="aero"] .orb::after { animation: rise 600ms 210ms backwards; }
-  [data-surface-style="aero"] .orb { touch-action: pan-y pinch-zoom; user-select: none; }
-  [data-surface-style="aero"] .orb:active { scale: .94 1.06; }
-  [data-surface-style="aero"] .orb:is(:active,:focus-visible)::before { translate: 6px -9px; }
-  [data-surface-style="aero"] .orb:is(:active,:focus-visible)::after { translate: -6px 5px; }
-  [data-surface-style="aero"] .orb::before, [data-surface-style="aero"] .orb::after {
+  [data-aero] .orb { animation: rise 650ms cubic-bezier(.18,.85,.24,1.32); }
+  [data-aero] .orb::before { animation: rise 680ms 100ms backwards; }
+  [data-aero] .orb::after { animation: rise 600ms 210ms backwards; }
+  [data-aero] .orb { touch-action: pan-y pinch-zoom; user-select: none; }
+  [data-aero] .orb:active { scale: .94 1.06; }
+  [data-aero] .orb:is(:active,:focus-visible)::before { translate: 6px -9px; }
+  [data-aero] .orb:is(:active,:focus-visible)::after { translate: -6px 5px; }
+  [data-aero] .orb::before, [data-aero] .orb::after {
     transition: translate 320ms cubic-bezier(.2,.9,.32,1.65);
   }
-  [data-surface-style="aero"] :is(.drawer-row,.project-item) svg { transition: transform 210ms cubic-bezier(.18,.88,.3,1.55); }
-  [data-surface-style="aero"] :is(.drawer-row,.project-item):active svg { transform: rotate(-10deg) scale(.87); }
-  [data-surface-style="aero"] .composer-box:focus-within .send-button svg { animation: rise 320ms ease-out; }
+  [data-aero] :is(.drawer-row,.project-item) svg { transition: transform 210ms cubic-bezier(.18,.88,.3,1.55); }
+  [data-aero] :is(.drawer-row,.project-item):active svg { transform: rotate(-10deg) scale(.87); }
+  [data-aero] .composer-box:focus-within .send-button svg { animation: rise 320ms ease-out; }
 }
 @media (hover: hover) and (pointer: fine) {
-  [data-surface-style="aero"] .orb:hover:not(:active) { scale: 1.08; }
-  [data-surface-style="aero"] .drawer-row:hover { background: var(--ice); box-shadow: var(--rim); }
+  [data-aero] .orb:hover:not(:active) { scale: 1.08; }
+  [data-aero] .drawer-row:hover { background: var(--ice); box-shadow: var(--rim); }
 }
 @keyframes rise { from { opacity: 0; transform: translateY(22px) scale(.75); } }
+
+/* 晴氧湾 */
+:root[data-surface-style="lagoon"] {
+  --scene: url("./lagoon.webp");
+  --haze: #d6faff;
+  --ice: linear-gradient(160deg,#fff,#ffffffad 45%,#a3e9ff88 50%,#e0fffbd9);
+  --rim: inset 0 1px 3px white, inset 0 -3px 7px #039db827, 0 4px 14px #00698925;
+}
+[data-surface-style="lagoon"] .sidebar {
+  background: linear-gradient(155deg,#fff,#e4fbff 50%,#edfff4);
+}
+[data-surface-style="lagoon"] .topbar {
+  background: linear-gradient(#fffffff5,#ffffffbb 55%,#c6f6ff96);
+}
+[data-surface-style="lagoon"] .chat-panel:has(.message) {
+  --veil: linear-gradient(#f5ffff90,#f2fffdac 62%,#edffff77);
+}
+[data-surface-style="lagoon"] .orb {
+  background: var(--shine),radial-gradient(circle at 50% 34%,#f4fffebb,#b7fcff88 42%,#58e6edba 55%,#eaffcc 69%,white 75%);
+  box-shadow: inset 0 0 8px white,inset 0 -6px 10px #0486978a,0 10px 22px #046fa549;
+}
+[data-surface-style="lagoon"] .empty-state h2 { text-shadow: 0 1px 4px white,0 0 14px white; }
+[data-surface-style="lagoon"] .composer-box {
+  background: linear-gradient(#fff,#f2ffffee 55%,#dffaffed);
+  box-shadow: var(--rim),0 5px 24px #005d7d3d;
+}
+[data-surface-style="lagoon"] :is(.primary,.send-button,#newChat) {
+  background: var(--gel),linear-gradient(115deg,var(--accent-strong),var(--accent) 68%,#68e1be);
+  border-color: #298ca35c;
+}
+[data-surface-style="lagoon"] .chat-search { background: #ffffffcf; }
+[data-surface-style="lagoon"] :is(.theme-preview,.empty-state) {
+  position: relative; overflow: clip; cursor: pointer;
+}
+.water-light { position: absolute; width: 320px; height: 320px; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-surface-style="lagoon"] :is(.composer-box,.theme-presets button) { position: relative; }
+  [data-surface-style="lagoon"] :is(.composer-box:focus-within,.panel-tabs button[aria-pressed=true],.theme-presets button:active)::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: 0 0 0 2px #edffff,0 0 12px #6bf1e6; opacity: 0; animation: light-ring .62s ease-out;
+  }
+  [data-surface-style="lagoon"] .message:not(.history-message) .bubble {
+    animation: surface .32s cubic-bezier(.18,.8,.26,1.18);
+    transform-origin: bottom left;
+  }
+  [data-surface-style="lagoon"] .message.user .bubble { transform-origin: bottom right; }
+}
+@keyframes surface { from { transform: translateY(8px) scale(.94); } }
+@keyframes light-ring { from { opacity: 1; } to { transform: scale(1.025,1.2); opacity: 0; } }

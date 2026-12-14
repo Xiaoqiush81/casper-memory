@@ -21,6 +21,15 @@ const DEFAULT_STYLE = {
 };
 
 const THEME_PRESETS = {
+  lagoon: {
+    name: "晴氧湾",
+    tokens: {
+      ...DEFAULT_STYLE,
+      background: "#d9faff", panel: "#f7feff", panel_soft: "#e3f7fb", text: "#073e56",
+      muted: "#315e6d", accent: "#41c7ec", accent_strong: "#a1f5fb", secondary: "#087669",
+      user_bubble: "#c7f6bc", radius: 24, font_family: "rounded", surface_style: "lagoon",
+    },
+  },
   aero: {
     name: "水色未来 · 2003",
     tokens: {
@@ -144,6 +153,7 @@ export function initTheme({ elements, closeSidebar }) {
     style.setProperty("--msg-gap", DENSITY_GAPS[tokens.density] || DENSITY_GAPS.comfortable);
     root.dataset.bubbleStyle = tokens.bubble_style;
     root.dataset.surfaceStyle = tokens.surface_style;
+    root.toggleAttribute("data-aero", ["aero", "lagoon"].includes(tokens.surface_style));
 
     const lightTheme = brightness(tokens.background) > 0.58;
     style.colorScheme = lightTheme ? "light" : "dark";

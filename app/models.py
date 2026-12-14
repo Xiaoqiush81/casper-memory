@@ -153,7 +153,7 @@ class ThemeTokens(BaseModel):
     chat_width: Literal["compact", "standard", "wide"] = "standard"
     density: Literal["compact", "comfortable", "spacious"] = "comfortable"
     bubble_style: Literal["classic", "soft", "outline", "flat"] = "classic"
-    surface_style: Literal["glass", "solid", "ambient", "aero"] = "ambient"
+    surface_style: Literal["glass", "solid", "ambient", "aero", "lagoon"] = "ambient"
 
 
 class ThemeDocument(BaseModel):
