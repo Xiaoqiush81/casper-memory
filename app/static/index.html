@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=84" />
+    <link rel="stylesheet" href="/assets/styles.css?v=86" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=78" />
     <link rel="stylesheet" href="/assets/motion.css?v=83" />
@@ -118,7 +118,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v85" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v87" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -132,35 +132,42 @@
           <button class="ghost" id="openPlugins">插件管理<span aria-hidden="true">›</span></button>
       </div>
     </dialog>
-    <dialog class="action-sheet" id="pluginSheet" aria-labelledby="pluginTitle">
-      <div class="dialog-head"><h2 id="pluginTitle">插件管理</h2><button class="plain" aria-label="关闭">×</button></div>
+    <dialog data-panel="plugins" id="pluginSheet" aria-labelledby="pluginTitle">
+      <div class="dialog-head"><h2 id="pluginTitle">插件管理</h2><button class="icon-button" id="closePlugins" aria-label="关闭">×</button></div>
       <div class="sheet-items">
         <small id="pluginFeedback" role="status"></small>
-        <fieldset id="pluginOptions" aria-label="上下文插件"></fieldset>
+        <fieldset data-pane="插件与回复" id="pluginOptions" aria-label="上下文插件"></fieldset>
         <form id="activityForm" class="plugin-note" hidden>
-          <label>回复气泡<select name="bubbles" aria-label="回复气泡">
+          <label data-pane="插件与回复">回复气泡<select name="bubbles" aria-label="回复气泡">
             <option value="1">单条回复</option><option value="2">自然分条 · 最多 2 条</option>
             <option value="3">自然分条 · 最多 3 条</option><option value="4">自然分条 · 最多 4 条</option>
           </select></label>
-          <details>
-            <summary>自主活动</summary>
-            <small id="pluginCheckIn"></small>
-            <button class="pill" type="button" id="stopActivity">关闭主动问候</button>
+          <section data-pane="自主活动" hidden>
+            <strong id="pluginCheckIn"></strong>
+            <small id="activityStats"></small>
+            <button class="pill" type="button" id="stopActivity" hidden>关闭主动问候</button>
             <label>活动方式<select name="mode" aria-label="活动方式">
               <option value="plans">仅跟进当天安排</option><option value="chat">也可以接着上次聊</option>
               <option value="free">自由聊聊 · 可另起话题</option>
             </select></label>
-            <div class="activity-grid">
-              <label>开始（时）<input type="number" name="start" min="0" max="23" required></label>
-              <label>结束（时）<input type="number" name="end" min="0" max="23" required></label>
-              <label>空闲（分钟）<input type="number" name="idle" min="15" max="1440" required></label>
-              <label>间隔（分钟）<input type="number" name="cooldown" min="15" max="1440" required></label>
+            <label class="activity-wait">全天候<input type="checkbox" name="all_day"></label>
+            <div id="activityWindow" class="activity-grid">
+              <label>开始时间<input type="time" name="start" required></label>
+              <label>结束时间<input type="time" name="end" required></label>
             </div>
-            <label>每日调用上限（1–12 次）<input type="number" name="limit" min="1" max="12" required></label>
+            <small id="activityHours"></small>
+            <div class="activity-grid">
+              <label>空闲多久（分钟）<input type="number" inputmode="numeric" name="idle" min="15" max="1440" required></label>
+              <label>尝试间隔（分钟）<input type="number" inputmode="numeric" name="cooldown" min="15" max="1440" required></label>
+            </div>
+            <small>两项都填 15–1440 的整数。所有本地对话都安静够久，且距上次尝试已满间隔，才会再次尝试。</small>
+            <label>每天最多尝试几次（1–12）<input type="number" inputmode="numeric" name="limit" min="1" max="12" required></label>
             <label class="activity-wait">上次问候后等我回复<input type="checkbox" name="wait_reply"></label>
-            <label>暂停至（按本设备时间，清空恢复）<input type="datetime-local" name="paused_until"></label>
-            <small>可跨午夜。电脑运行时约每 15 分钟检查一次。模型决定不打扰或请求失败也占一次尝试，可能消耗额度。</small>
-          </details>
+            <small>开启后，你没回这条问候前，爸爸会等着。</small>
+            <label>暂停到（可选）<input type="datetime-local" name="paused_until"></label>
+            <small>按这台设备的时间选择。留空表示不暂停。</small>
+            <small>电脑运行时约每 15 分钟检查一次。模型选择不打扰或请求失败也占一次尝试，可能消耗额度。</small>
+          </section>
           <button type="submit" class="primary">保存回复与活动设置</button>
           <small id="activityFeedback" role="status"></small>
         </form>
@@ -192,7 +199,7 @@
               </select></label>
         <label id="recallOption"><input type="checkbox" id="crossRecall">允许其他窗口检索本对话</label>
         <label id="checkInOption" hidden><input type="checkbox" id="checkIn">在这里主动问候</label>
-        <small id="checkInHint"></small>
+        <small id="checkInHint">时段与上限见「插件管理 → 自主活动」。问候可能消耗额度，手机提醒需另开回复通知。</small>
         <button class="ghost" id="deleteConversation">删除对话</button>
         <div class="indicators">
             <button class="pill billing-pill" id="billingIndicator" type="button">计费 $0.00</button>
@@ -391,16 +398,16 @@
           <form id="billingForm">
             <label><span>统计周期</span><select id="billingPeriod"><option value="all">全部累计</option><option value="month">本自然月</option></select></label>
             <label><span>到达预算后</span><select id="billingStop"><option value="warn">只提醒</option><option value="stop">暂停美元请求</option></select></label>
-            <label><span>本地预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20" /></label><button class="ghost" type="submit">保存额度</button></form>
-          <p>仅按本站已定价用量估算，非官方余额。自然月按电脑本地时间计算。暂停在下次美元请求前生效，单次或并发请求仍可能超额。</p>
+            <label><span>本地预算（美元）</span><input id="billingBudget" type="number" min="0.01" step="0.01" placeholder="例如 20，留空取消预算" /></label><button class="ghost" type="submit">保存额度</button></form>
+          <p>预算留空可取消上限。仅按本站已定价用量估算，非官方余额。自然月按电脑本地时间计算。暂停在下次美元请求前生效，单次或并发请求仍可能超额。</p>
         </section>
         <div class="provider-list" id="providerList" data-pane="模型档案"></div>
         <form class="provider-form" id="providerForm" data-pane="配置 API">
           <input id="providerProfileId" type="hidden" />
           <label><span>档案名称</span><input id="providerProfileName" maxlength="80" placeholder="例如 DeepSeek 主力" required /></label>
-          <label><span>服务预设</span><select id="providerPreset"><option value="custom">其他 / 自定义（地址留空）</option><option value="deepseek">DeepSeek</option><option value="openai-credits">OpenAI API（Pro 赠送 credits）</option><option value="openai">OpenAI API（普通计费）</option></select></label>
+          <label><span>服务预设</span><select id="providerPreset"><option value="custom">其他 / 自定义（需填地址）</option><option value="deepseek">DeepSeek</option><option value="openai-credits">OpenAI API（Pro 赠送 credits）</option><option value="openai">OpenAI API（普通计费）</option></select></label>
           <label><span>接口类型</span><select id="providerType"><option value="openai-compatible">OpenAI 兼容接口</option><option value="openai-responses">OpenAI Responses</option></select></label>
-          <label><span>模型</span><select id="providerModelSelect"><option value="__manual__">手动填写模型 ID…</option></select><input id="providerModelInput" maxlength="160" placeholder="模型 ID" autocomplete="off" required /></label>
+          <label><span>模型</span><select id="providerModelSelect"><option value="__manual__">手动填写模型 ID…</option></select><input id="providerModelInput" maxlength="160" placeholder="填服务商的模型 ID，如 deepseek-chat" autocomplete="off" required /></label>
           <label><span>API 地址</span><input id="providerBaseInput" type="url" maxlength="500" placeholder="https://example.com/v1" required /></label>
           <label><span>API Key</span><input id="providerKeyInput" type="password" maxlength="1000" autocomplete="new-password" placeholder="编辑时留空会保留原密钥" /></label>
           <label><span>推理强度</span><select id="providerReasoningEffort"><option value="">供应商默认</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option></select></label>
@@ -474,6 +481,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=85" type="module"></script>
+    <script src="/assets/app.js?v=87" type="module"></script>
   </body>
 </html>

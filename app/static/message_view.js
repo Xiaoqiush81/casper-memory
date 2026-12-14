@@ -1,4 +1,4 @@
-import { pluginReport } from "./plugin_panel.js?v=77";
+import { pluginReport } from "./plugin_panel.js?v=86";
 import { api } from "./ui.js";
 
 export function renderContent(bubble, text, assistant) {

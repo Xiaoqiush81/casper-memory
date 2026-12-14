@@ -1,9 +1,9 @@
-import { initPluginPanel } from "./plugin_panel.js?v=77";
+import { initPluginPanel } from "./plugin_panel.js?v=86";
 import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=82";
 import { initLibrary } from "./library.js?v=82";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=83";
+import { initChat } from "./chat.js?v=86";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
 import { initProviderPanel } from "./provider_panel.js?v=79";
@@ -233,12 +233,13 @@ $("#modelButton").addEventListener("click", () => openProvider().catch(error => 
 $("#settingsButton").addEventListener("click", () => $("#settingsSheet").showModal());
 const checkIn = $("#checkIn");
 const checkInHint = $("#checkInHint");
+const defaultHint = checkInHint.textContent;
 function showCheckIn({ chat, available }) {
   checkIn.checked = chat === state.currentId;
   checkIn.disabled = !available && !checkIn.checked;
   const move = chat && !checkIn.checked ? "开启将从另一对话移到这里。" : "";
   checkInHint.textContent = available
-    ? move + "活动方式、时间和调用上限见「插件管理」。会消耗模型额度，手机提醒需另开回复通知。"
+    ? move + defaultHint
     : "近期生活插件已关闭。";
 }
 checkIn.onchange = async () => {
@@ -252,7 +253,7 @@ checkIn.onchange = async () => {
   } catch (error) {
     checkIn.checked = !checkIn.checked;
     checkIn.disabled = false;
-    toast(error.message);
+    checkInHint.textContent = error.message;
   }
 };
 
@@ -262,7 +263,8 @@ $("#chatOptions").addEventListener("click", async () => {
   $("#chatSheet").showModal();
   const id = state.currentId;
   $("#checkInOption").hidden = !id;
-  checkInHint.textContent = "";
+  checkInHint.hidden = !id;
+  checkInHint.textContent = defaultHint;
   checkIn.disabled = true;
   checkIn.checked = false;
   if (!id) return;

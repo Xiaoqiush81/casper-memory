@@ -12,6 +12,9 @@ class Activity(BaseModel):
     mode: Literal["plans", "chat", "free"] = "plans"
     start: int = Field(9, ge=0, le=23)
     end: int = Field(21, ge=0, le=23)
+    start_minute: int = Field(0, ge=0, le=59)
+    end_minute: int = Field(0, ge=0, le=59)
+    all_day: bool = False
     idle: int = Field(90, ge=15, le=1440)
     cooldown: int = Field(90, ge=15, le=1440)
     limit: int = Field(1, ge=1, le=12)
@@ -20,14 +23,19 @@ class Activity(BaseModel):
 
     @model_validator(mode="after")
     def valid_hours(self):
-        if self.start == self.end:
+        if not self.all_day and self.start == self.end and self.start_minute == self.end_minute:
             raise ValueError("开始和结束时间不能相同")
         return self
 
     def quiet(self, now):
-        return now.timestamp() < self.paused_until or (
-            (now.hour - self.start) % 24 >= (self.end - self.start) % 24
-        )
+        if now.timestamp() < self.paused_until:
+            return True
+        if self.all_day:
+            return False
+        start = self.start * 60 + self.start_minute
+        end = self.end * 60 + self.end_minute
+        current = now.hour * 60 + now.minute
+        return (current - start) % 1440 >= (end - start) % 1440
 
 
 def policy(db):

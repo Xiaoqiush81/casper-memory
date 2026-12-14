@@ -1,3 +1,4 @@
+import { panel } from "./panels.js?v=79";
 import { $, api } from "./ui.js";
 
 const plugins = {
@@ -20,6 +21,8 @@ export function pluginReport(stats) {
 
 export function initPluginPanel(state) {
   const sheet = $("#pluginSheet");
+  const selectPane = panel(sheet, ["插件与回复", "自主活动"]);
+  $("#closePlugins").onclick = () => sheet.close();
   const options = $("#pluginOptions");
   const feedback = $("#pluginFeedback");
   const checkIn = $("#pluginCheckIn");
@@ -29,17 +32,44 @@ export function initPluginPanel(state) {
   const info = $("#activityFeedback");
   const stop = $("#stopActivity");
 
+  let savedRules;
+  const clock = (rules, key) => [rules[key], rules[key + "_minute"] ?? 0]
+    .map(n => String(n).padStart(2, "0")).join(":");
+
+  function showHours() {
+    const full = fields.all_day.checked;
+    $("#activityWindow").hidden = full;
+    fields.start.disabled = fields.end.disabled = full;
+    const start = fields.start.value, end = fields.end.value;
+    const same = !full && start && start === end;
+    fields.end.setCustomValidity(same ? "全天开放请打开「全天候」，否则请选不同的时间。" : "");
+    $("#activityHours").textContent = full ? "全天 24 小时都可以尝试，仍遵守暂停、间隔和次数上限。"
+      : same ? fields.end.validationMessage
+      : !start || !end ? "请选择开始和结束时间，例如 09:30 到 21:00。"
+      : "按电脑时间，从 " + start + " 到 " + (end < start ? "次日 " : "") + end + "，到点停止。";
+  }
+  fields.all_day.onchange = fields.start.oninput = fields.end.oninput = showHours;
+  form.addEventListener("invalid", event => {
+    if (event.target.closest("[data-pane]")?.hidden) selectPane("自主活动");
+  }, true);
+
   function render(data, fill = false) {
     const life = data.plugins.find(item => item.id === "life");
     const target = data.check_in_chat;
     const { rules, status, attempts, sent, zone } = data.activity;
-    const where = target ? (target === state.currentId ? "本对话" : "其他对话") : "在「对话选项」指定窗口后才会开启";
-    checkIn.textContent = (life?.enabled ? where + " · " + status : "生活插件已关闭，活动暂停")
-      + "。今日尝试 " + attempts + " 次，已发送 " + sent + " 次。主机时间 " + zone;
+    checkIn.textContent = !life?.enabled ? "先在「插件与回复」启用近期生活与约定"
+      : !target ? "到目标对话的「对话选项」开启「在这里主动问候」"
+      : (target === state.currentId ? "本对话" : "其他对话") + " · " + status;
+    $("#activityStats").textContent = "今天尝试 " + attempts + " 次，已发送 " + sent + " 次 · 电脑 " + zone;
     stop.hidden = !target;
     if (fill) {
+      savedRules = rules;
       fields.bubbles.value = data.bubbles;
-      for (const name of ["mode", "start", "end", "idle", "cooldown", "limit"]) fields[name].value = rules[name];
+      fields.all_day.checked = rules.all_day;
+      fields.start.value = clock(rules, "start");
+      fields.end.value = clock(rules, "end");
+      showHours();
+      for (const name of ["mode", "idle", "cooldown", "limit"]) fields[name].value = rules[name];
       fields.wait_reply.checked = rules.wait_reply;
       const date = new Date(rules.paused_until * 1000);
       fields.paused_until.value = rules.paused_until > Date.now() / 1000
@@ -91,17 +121,19 @@ export function initPluginPanel(state) {
     event.preventDefault();
     const activity = { mode: fields.mode.value, wait_reply: fields.wait_reply.checked,
       paused_until: fields.paused_until.value ? new Date(fields.paused_until.value).getTime() / 1000 : 0 };
-    for (const name of ["start", "end", "idle", "cooldown", "limit"]) activity[name] = fields[name].valueAsNumber;
-    if (activity.start === activity.end) {
-      info.textContent = "开始和结束时间不能相同。";
-      return;
+    activity.all_day = fields.all_day.checked;
+    for (const name of ["start", "end"]) {
+      const time = activity.all_day ? clock(savedRules, name) : fields[name].value;
+      [activity[name], activity[name + "_minute"]] = time.split(":").map(Number);
     }
+    for (const name of ["idle", "cooldown", "limit"]) activity[name] = fields[name].valueAsNumber;
     const submit = form.querySelector("[type=submit]");
     submit.disabled = true;
     info.textContent = "正在保存…";
     try {
       const result = await api("/api/plugins", { method: "PUT",
         body: JSON.stringify({ activity, bubbles: Number(fields.bubbles.value) }) });
+      savedRules = result.activity.rules;
       render(result);
       info.textContent = "已保存，下轮生效。";
     } catch (error) { info.textContent = error.message; }
@@ -119,6 +151,7 @@ export function initPluginPanel(state) {
   };
 
   $("#openPlugins").onclick = async () => {
+    selectPane();
     sheet.showModal();
     if (options.disabled) return;
     options.disabled = true;
@@ -128,7 +161,7 @@ export function initPluginPanel(state) {
     feedback.textContent = "正在读取插件设置…";
     try {
       render(await api("/api/plugins"), true);
-      feedback.textContent = "所有对话共用，下轮回复生效。关闭插件会保留原文。";
+      feedback.textContent = "插件开关即时保存。回复与活动设置修改后请点保存。";
     } catch (error) { feedback.textContent = error.message; }
     finally { options.disabled = false; }
   };

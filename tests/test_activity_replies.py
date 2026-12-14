@@ -37,6 +37,36 @@ def test_activity_clock_and_legacy_limit(chat):
         assert counts(db, now + timedelta(days=1)) == (0, 0)
 
 
+def test_minute_windows_and_all_day(chat):
+    now = datetime(2026, 12, 14, 23, 45)
+    legacy = Activity.model_validate_json('{"start":9,"end":21}')
+    assert legacy.quiet(now) and not legacy.all_day
+    rules = Activity(start=23, start_minute=45, end=0, end_minute=15)
+    assert rules.quiet(now - timedelta(seconds=1))
+    assert not rules.quiet(now) and not rules.quiet(now + timedelta(minutes=29))
+    assert rules.quiet(now + timedelta(minutes=30))
+    assert not Activity(start=23, start_minute=40, end=23, end_minute=50).quiet(now)
+    with pytest.raises(ValueError):
+        Activity(start=0, end=0)
+    with pytest.raises(ValueError):
+        Activity(end_minute=60)
+    rules = Activity(all_day=True, start=0, end=0)
+    assert all(not rules.quiet(now + timedelta(minutes=i)) for i in range(1440))
+    assert Activity(all_day=True, paused_until=now.timestamp()+60).quiet(now)
+    with database() as db:
+        db.execute("INSERT INTO activity_attempts(day,started) VALUES (?,?)", ("2026-12-14", now.timestamp()))
+        assert blocked(db, rules, now, chat) == "今日尝试已达上限"
+
+
+def test_activity_settings_round_trip(chat):
+    from app.plugin_routes import Preferences, save_preferences, settings
+    rules = Activity(start=22, start_minute=15, end=6, end_minute=40, all_day=True)
+    save_preferences(Preferences(activity=rules, bubbles=2))
+    result = settings()
+    assert result["activity"]["rules"] == rules.model_dump()
+    assert result["check_in_chat"] is None
+
+
 def test_free_activity_does_not_double_publish(chat, monkeypatch):
     from app.services.chat_engine import set_active_engine
     set_active_engine("codex")
