@@ -15,11 +15,13 @@ function close(restore = false) {
   for (const animation of menu.getAnimations()) animation.cancel();
   const hide = () => {
     if (active) return;
+    list.style.removeProperty("--cursor-y");
+    list.style.removeProperty("--cursor-height");
     if (menu.showPopover && menu.matches(":popover-open")) menu.hidePopover();
     menu.hidden = true;
     list.replaceChildren();
   };
-  if (restore && !reduced.matches) {
+  if (!reduced.matches && menu.isConnected && !menu.hidden && !menu.closest("dialog:not([open])")) {
     menu.animate([
       { opacity: 1 },
       { opacity: 0, transform: "scale(.96)" },
@@ -146,12 +148,16 @@ function openChoices(select) {
       const changed = select.selectedIndex !== option.index;
       select.selectedIndex = option.index;
       if (changed) {
+        if (!reduced.matches) field.animate([
+          { scale: ".975 1.025" }, { scale: "1.014 .975", offset: .45 }, { scale: "1" },
+        ], {duration: 320, easing: "ease-out"});
         select.dispatchEvent(new Event("input", { bubbles: true }));
         select.dispatchEvent(new Event("change", { bubbles: true }));
       }
     };
     return row;
   }));
+  list.style.removeProperty("--cursor-height");
   menu.removeAttribute("style");
   menu.showPopover?.();
   positionMenu();
@@ -165,7 +171,18 @@ function openChoices(select) {
   ], { duration: 245, easing: "cubic-bezier(.22,.75,.3,1)" });
 }
 
+// One moving light beneath the rows. The checkmark still identifies the saved value.
+function follow(row) {
+  if (!row || row.disabled || row.hidden) return;
+  list.style.setProperty("--cursor-y", row.offsetTop + "px");
+  list.style.setProperty("--cursor-height", row.offsetHeight + "px");
+}
+list.onfocusin = event => follow(event.target.closest("button"));
+list.onpointerover = event => follow(event.target.closest("button"));
+list.onpointerleave = () => follow(list.querySelector('[aria-pressed=true]:not([hidden])'));
+
 search.oninput = () => {
+  list.style.removeProperty("--cursor-height");
   const term = search.value.trim().toLowerCase();
   for (const row of list.children) row.hidden = !row.textContent.toLowerCase().includes(term);
   $("#choiceEmpty").hidden = !!list.querySelector("button:not([hidden])");

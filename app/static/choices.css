@@ -144,3 +144,10 @@
 @media (max-width: 640px) {
   .choice-field > select { font-size: 16px; }
 }
+
+#choiceList::after {
+  content: ""; position: absolute; top: 0; inset-inline: 4px;
+  height: var(--cursor-height,0); transform: translateY(var(--cursor-y,0));
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  pointer-events: none; border-radius: clamp(9px,var(--radius),15px);
+}

@@ -28,13 +28,9 @@ void main() {
   gl_FragColor = vec4(color, (.36+.61*rim)*fade);
 }`;
 
-function createLens() {
-  const gl = document.createElement("canvas").getContext("webgl", { premultipliedAlpha:false, antialias:false });
+export function textureProgram(canvas, fragment, premultipliedAlpha = false) {
+  const gl = canvas.getContext("webgl", { premultipliedAlpha, antialias:false, depth:false });
   if (!gl) return;
-  gl.canvas.addEventListener("webglcontextlost", () => {
-    lens = null;
-    document.querySelectorAll(".lens").forEach(el => el.remove());
-  });
   const program = gl.createProgram();
   function shader(type, source) {
     const part = gl.createShader(type);
@@ -59,6 +55,21 @@ function createLens() {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   for (const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
+  return { gl, program };
+}
+
+export function wallpaper(style) {
+  return new URL(style === "lagoon" ? "./lagoon.webp" : "./aqua-2003.webp", import.meta.url);
+}
+
+function createLens() {
+  const gpu = textureProgram(document.createElement("canvas"), fragment);
+  if (!gpu) return;
+  const { gl, program } = gpu;
+  gl.canvas.addEventListener("webglcontextlost", () => {
+    lens = null;
+    document.querySelectorAll(".lens").forEach(el => el.remove());
+  });
   const [size, scene, radius] = ["size","scene","radius"].map(k => gl.getUniformLocation(program,k));
   return {
     upload(image) {
@@ -133,7 +144,7 @@ export function initGlass() {
       return;
     }
     lens ??= createLens();
-    if (lens) photo.src = new URL(style === "lagoon" ? "./lagoon.webp" : "./aqua-2003.webp", import.meta.url);
+    if (lens) photo.src = wallpaper(style);
   }
   photo.onload = () => {
     revision++;

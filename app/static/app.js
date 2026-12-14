@@ -1,13 +1,14 @@
-import { initPluginPanel } from "./plugin_panel.js?v=75";
-import { initGlass } from "./glass.js?v=75";
-import { enhanceChoices } from "./choices.js?v=75";
-import { bindOrb, bindRipples, enterPage } from "./motion.js?v=59";
+import { initPluginPanel } from "./plugin_panel.js?v=77";
+import { initGlass } from "./glass.js?v=77";
+import { enhanceChoices } from "./choices.js?v=77";
+import { bindWater } from "./water.js?v=77";
+import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=77";
 import { initLibrary } from "./library.js?v=59";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=75";
+import { initChat } from "./chat.js?v=77";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
-import { initNotifications } from "./notifications.js?v=75";
-import { initProviderPanel } from "./provider_panel.js?v=75";
+import { initNotifications } from "./notifications.js?v=77";
+import { initProviderPanel } from "./provider_panel.js?v=77";
 import { initTheme } from "./theme.js?v=60";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
@@ -222,9 +223,10 @@ const { reloadMessages, syncMessages } = initChat({
 });
 initPersonality({ elements, closeSidebar });
 initGlass();
+bindFeedback();
 initPluginPanel(state);
 bindOrb($(".orb"), elements.input);
-bindRipples(elements.emptyState);
+bindWater($(".chat-panel"));
 bindRipples($(".theme-preview"));
 const { loadTheme } = initTheme({ elements, closeSidebar });
 

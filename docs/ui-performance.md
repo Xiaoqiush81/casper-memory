@@ -12,3 +12,11 @@
 - Mobile sidebar closure makes its controls inert. Opening keeps keyboard focus inside the drawer; closing returns focus to its trigger when appropriate.
 
 Verification: Node regression tests cover stream batching/cancellation, late responses and busy actions. A read-only fixture preview was checked in desktop Chrome and a 393 × 852 viewport for sidebar, search, conversation navigation, dialog close and theme tabs. This is not iPhone/Safari hardware testing or an FPS benchmark.
+
+## Chat water and control feedback
+
+The Aero and Lagoon presets draw a pointer-transparent layer behind the chat. The GPU program samples only the bundled wallpaper. Text, attachments and controls stay in the DOM. Six overlapping wave packets share a frame callback and a scissored draw. A passive touch listener preserves scrolling. Reduced motion, backgrounding and resize stop the effect. Without WebGL a 2D canvas draws light rings.
+
+Keep press and release behavior in motion.css and motion.js. The selection cursor is transient and the checkmark follows the native value. Interaction references include [toskaUI selectors](https://github.com/TangfanOvO/toskaUI/blob/main/materials/cloud/src/comps/select.js) and [fuyue motion](https://github.com/TangfanOvO/fuyue/blob/main/packages/ui/src/motion.ts).
+
+For [soft button](https://github.com/TangfanOvO/toskaUI/blob/main/materials/cloud/src/comps/button.js) and [loading](https://github.com/TangfanOvO/toskaUI/blob/main/materials/cloud/src/comps/button-styles.js) feedback, sample the initial contact once. Native active state handles cancellation. Only the busy send button loops, tied to the request lifecycle. No per-button drawing surfaces or animation timers are required.

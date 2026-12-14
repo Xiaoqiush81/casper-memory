@@ -1,11 +1,11 @@
 // One release owns its HTML and all static dependencies. Bump on every UI release.
-const CACHE = "casper-memory-v75";
+const CACHE = "casper-memory-v78";
 const ASSETS = [
   "/",
   ...[
     "app.js", "attachments.js", "billing.js", "chat.js", "choices.js",
     "frame_queue.js", "glass.js", "library.js", "memory_panel.js", "message_view.js",
-    "motion.js", "notifications.js", "panels.js", "plugin_panel.js", "personality.js", "provider_panel.js",
+    "water.js", "motion.js", "notifications.js", "panels.js", "plugin_panel.js", "personality.js", "provider_panel.js",
     "theme.js", "ui.js", "zip_import.js",
     "styles.css", "aero.css", "choices.css", "motion.css",
     "aero-icons.svg", "lagoon-icons.svg", "lagoon.webp", "aqua-2003.webp",

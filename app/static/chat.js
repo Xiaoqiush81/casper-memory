@@ -1,7 +1,7 @@
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=75";
+import { initMessageView, renderContent } from "./message_view.js?v=77";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});

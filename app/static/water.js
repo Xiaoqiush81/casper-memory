@@ -1,0 +1,176 @@
+import { textureProgram, wallpaper } from "./glass.js?v=77";
+
+// A finite packet of travelling waves. Add slopes before sampling the photo,
+// so intersecting wakes refract the same pixel together.
+const fragment = `
+precision highp float;
+uniform sampler2D photo;
+uniform vec2 size;
+uniform vec3 scene;
+uniform vec4 drops[6];
+uniform int count;
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, size.y-gl_FragCoord.y);
+  vec2 slope = vec2(0.);
+  float crest = 0.;
+  for (int i=0; i<6; i++) {
+    if (i>=count) break;
+    vec4 drop = drops[i];
+    vec2 d = p-drop.xy;
+    float r = length(d);
+    float phase = r - drop.z;
+    if (abs(phase)>80.) continue;
+    float w = drop.w * (1.-smoothstep(0.,80.,abs(phase))) * smoothstep(0.,14.,r);
+    slope += d/max(r,1.) * sin(phase*.163) * w;
+    crest += cos(phase*.163) * w;
+  }
+  float power = min(1.,length(slope)+abs(crest));
+  vec2 uv = (p+scene.xy-13.*slope)/scene.z;
+  float alpha = smoothstep(0.,.36,power)*smoothstep(0.,.13,uv.x);
+  vec3 rgb = texture2D(photo,uv).rgb;
+  float glint = max(0.,crest*.82+dot(slope,vec2(-.52,-.46)));
+  rgb += vec3(.42,.53,.59)*glint*glint - vec3(.24,.15,.10)*max(0.,-crest);
+  gl_FragColor = vec4(clamp(rgb,0.,1.)*alpha,alpha);
+}`;
+
+function renderer(canvas) {
+  const gpu = textureProgram(canvas, fragment, true);
+  if (!gpu) return;
+  const { gl, program } = gpu;
+  const loc = key => gl.getUniformLocation(program, key);
+  const size = loc("size"), scene = loc("scene"), drops = loc("drops[0]"), count = loc("count");
+  const values = new Float32Array(24);
+  let loaded;
+  return (image, waves, width, height, wide) => {
+    if (loaded !== image) {
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      loaded = image;
+    }
+    const side = wide ? height : Math.max(width,height);
+    const scale = canvas.width / width;
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.uniform2f(size,canvas.width,canvas.height);
+    gl.uniform3f(scene,(side-width)*(wide ? 1 : .56)*scale,(side-height)*.5*scale,side*scale);
+    let l=width, t=height, r=0, b=0;
+    waves.forEach(({x,y,radius,strength},i) => {
+      const reach = radius+82;
+      l=Math.min(l,x-reach); t=Math.min(t,y-reach);
+      r=Math.max(r,x+reach); b=Math.max(b,y+reach);
+      values[i*4] = x*scale; values[i*4+1] = y*scale;
+      values[i*4+2] = radius*scale; values[i*4+3] = strength;
+    });
+    gl.uniform4fv(drops,values);
+    gl.uniform1i(count,waves.length);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.floor(l*scale),Math.floor((height-b)*scale),Math.ceil((r-l)*scale)+2,Math.ceil((b-t)*scale)+2);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.disable(gl.SCISSOR_TEST);
+  };
+}
+
+// Browsers without WebGL keep the same input and lifetime, using light only.
+function lightRenderer(canvas) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  return (_, waves, width, height) => {
+    ctx.clearRect(0,0,width,height);
+    for (const {x,y,radius,strength} of waves) {
+      ctx.globalAlpha = Math.min(1,strength);
+      for (const lag of [0,34,68]) {
+        const r = radius-lag;
+        if (r < 1) continue;
+        ctx.beginPath();
+        ctx.arc(x,y,r,0,Math.PI*2);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = "#2189ae45";
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffffee";
+        ctx.stroke();
+      }
+    }
+  };
+}
+
+export function bindWater(panel) {
+  const root = document.documentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const wide = matchMedia("(min-aspect-ratio: 3/2)");
+  const waves = [];
+  let canvas, draw, image, frame, box, last;
+  function stop() {
+    cancelAnimationFrame(frame);
+    frame = last = null;
+    waves.length = 0;
+    if (canvas) canvas.hidden = true;
+  }
+  function paint(now) {
+    frame = null;
+    while (waves.length && now-waves[0].start >= 1450) waves.shift();
+    if (!waves.length || panel.hidden || document.hidden || reduced.matches) return stop();
+    for (const wave of waves) {
+      const age = Math.max(0,now-wave.start)/1450;
+      wave.radius = 244*age*(1.36-.36*age);
+      wave.strength = wave.force*(1-age)**1.45;
+    }
+    if (image?.naturalWidth) {
+      canvas.hidden = false;
+      draw(image,waves,box.width,box.height,wide.matches);
+    }
+    frame = requestAnimationFrame(paint);
+  }
+  function disturb(event, force) {
+    if (!image || reduced.matches || document.hidden) return;
+    if (frame == null) {
+      box = panel.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      if (canvas.width !== Math.round(box.width)) canvas.width = Math.round(box.width);
+      if (canvas.height !== Math.round(box.height)) canvas.height = Math.round(box.height);
+    }
+    const x = event.clientX-box.left, y = event.clientY-box.top;
+    const start = performance.now();
+    if (force < 1 && last && (start-last.start < 44 || Math.hypot(x-last.x,y-last.y)<18)) return;
+    last = {x,y,start,force};
+    waves.push(last);
+    if (waves.length>6) waves.shift();
+    frame ??= requestAnimationFrame(paint);
+  }
+  function scene() {
+    stop();
+    image = null;
+    if (reduced.matches || !root.hasAttribute("data-aero")) return;
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      draw = renderer(canvas);
+      if (!draw) {
+        canvas = document.createElement("canvas");
+        draw = lightRenderer(canvas);
+        if (!draw) { canvas = null; return; }
+      }
+      canvas.className = "chat-water";
+      canvas.ariaHidden = "true";
+      canvas.hidden = true;
+      canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); stop(); image = null; });
+      canvas.addEventListener("webglcontextrestored", () => { canvas.remove(); canvas = null; scene(); });
+      panel.prepend(canvas);
+    }
+    image = new Image();
+    image.src = wallpaper(root.dataset.surfaceStyle);
+  }
+  panel.addEventListener("pointerdown", e => {
+    if (!e.button && !e.target.closest("input,textarea,button,a,summary")) disturb(e,1);
+  }, {passive:true});
+  panel.addEventListener("pointermove", e => {
+    if (e.pointerType !== "touch" && e.buttons === 1 && !e.target.closest("textarea,input")) disturb(e,.54);
+  }, {passive:true});
+  // Safari cancels pointermove when it takes over a scroll. Never block that scroll.
+  panel.addEventListener("touchmove", e => {
+    if (e.touches.length === 1 && !e.target.closest("textarea,input,button,a")) disturb(e.touches[0],.54);
+  }, {passive:true});
+  document.addEventListener("visibilitychange",stop);
+  new ResizeObserver(stop).observe(panel);
+  new MutationObserver(scene).observe(root,{attributeFilter:["data-surface-style"]});
+  reduced.addEventListener("change",scene);
+  scene();
+}

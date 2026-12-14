@@ -18,7 +18,9 @@
   --readable: 0 1px 2px #fffe,0 0 6px white;
   --tint: color-mix(in srgb,var(--haze) 22%,transparent);
 }
+.chat-water { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
 [data-aero] .chat-panel {
+  position: relative; isolation: isolate;
   container-type: size;
   --veil: linear-gradient(transparent,transparent);
   background: var(--veil), #e3edff var(--scene) 56% center / cover no-repeat;
@@ -122,7 +124,7 @@
   }
   [data-aero] :is(.drawer-row,.project-item) svg { transition: rotate .22s, scale .22s, transform 210ms cubic-bezier(.18,.88,.3,1.55); }
   [data-aero] :is(.drawer-row,.project-item):active svg { transform: rotate(-10deg) scale(.87); }
-  [data-aero] .composer-box:focus-within .send-button svg { animation: rise 320ms ease-out; }
+  [data-aero] #sendButton[aria-busy=false] svg { animation: rise 320ms ease-out; }
 }
 @media (hover: hover) and (pointer: fine) {
   [data-aero] .orb:hover:not(:active) { scale: 1.08; }
@@ -288,12 +290,9 @@
 [data-aero] :is(.topbar,.library-head) .plain { border: 1px solid white; }
 [data-aero] .topbar { gap: 4px; }
 [data-aero] :is(.file-button.compact,#manualMode) { background: var(--ice); box-shadow: var(--rim); }
-[data-aero] .theme-form { padding-bottom: 0; }
-[data-aero] #themeDialog { scroll-padding-bottom: 84px; }
 [data-aero] .theme-actions {
-  position: sticky; bottom: 0; z-index: 1; gap: 8px;
-  margin-inline: calc(-1 * var(--panel-space)); padding: 10px var(--panel-space);
-  border-top: 1px solid white; background: var(--ice),#ffffff63;
+  gap: 8px;
+  border-top-color: white; background: var(--ice),#ffffff63;
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   box-shadow: 0 -5px 20px #2458990c;
 }
@@ -344,7 +343,6 @@
 
 @media (max-height: 510px) {
   [data-aero] dialog .dialog-head { position: static; }
-  [data-aero] .theme-actions { position: static; }
 }
 
 /* Keep the photograph underneath native controls and their focus rings. */

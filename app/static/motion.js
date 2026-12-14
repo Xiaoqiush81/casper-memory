@@ -129,3 +129,40 @@ export function bindRipples(surface) {
     frame = requestAnimationFrame(draw);
   });
 }
+
+// Delegate once so async rows, file labels and keyboard activation share the same release.
+export function bindFeedback() {
+  const releases = new WeakMap();
+  const gel = ".primary, .send-button, #newChat, #manualMode, #attachButton, #quickChat";
+  // Sample the contact once. Native :active handles lift, cancellation and scrolling.
+  document.addEventListener("pointerdown", event => {
+    if (reduced.matches || !event.isPrimary || event.button !== 0) return;
+    const hit = event.target.closest(gel);
+    if (!hit || hit.disabled || hit.getAttribute("aria-busy") === "true") return;
+    releases.get(hit)?.cancel();
+    const box = hit.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (event.clientX-box.left)/box.width));
+    const y = Math.max(0, Math.min(1, (event.clientY-box.top)/box.height));
+    hit.style.setProperty("--contact", x*100 + "% " + y*100 + "%");
+    hit.style.setProperty("--tilt", (x-.5)*Math.min(7, 420/box.width) + "deg");
+  }, {passive:true, capture:true});
+  document.addEventListener("click", event => {
+    if (reduced.matches) return;
+    const hit = event.target.closest("button, summary, a[href], .file-button, input[type=checkbox], input[type=radio]");
+    if (!hit || hit.matches(":disabled, .orb, .sidebar-backdrop, .choice-trigger, [aria-busy=true]")) return;
+    releases.get(hit)?.cancel();
+    const compact = hit.matches(".plain, .icon-button, .send-button, input, .message-action, .reply-toggle");
+    const soft = hit.matches(gel);
+    const animation = hit.animate(soft ? [
+      { scale: "1.025 .9" },
+      { scale: ".975 1.065", offset: .35 },
+      { scale: "1.01 .984", offset: .68 },
+      { scale: "1" },
+    ] : [
+      { scale: compact ? ".91" : ".98 .95" },
+      { scale: compact ? "1.055" : "1.008 1.025", offset: .51 },
+      { scale: "1" },
+    ], { duration: soft ? 365 : 275, easing: "cubic-bezier(.25,.7,.36,1)" });
+    releases.set(hit,animation);
+  }, true);
+}
