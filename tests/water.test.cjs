@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const {readFileSync} = require("node:fs");
 
-function surface(reduce = false) {
+function surface(reduce = false, rain = false) {
   const handlers = {}, frames = new Map(), arcs = [];
   let time = 0, id = 0;
   const listen = (name, fn) => { handlers[name] = fn; };
@@ -14,7 +14,7 @@ function surface(reduce = false) {
     getBoundingClientRect: () => ({width:390,height:844,left:10,top:20}),
   };
   const sandbox = {
-    AbortController, panel, textureProgram(){}, wallpaper(){}, Image: class { naturalWidth = 900; },
+    AbortController, panel, rain, textureProgram(){}, wallpaper(){}, Image: class { naturalWidth = 900; },
     document: {createElement: () => canvas, addEventListener: listen,
       documentElement:{dataset:{surfaceStyle:"aero"},hasAttribute:()=>true}},
     ResizeObserver: class {observe(){} disconnect(){}}, MutationObserver: class {observe(){} disconnect(){}},
@@ -24,7 +24,7 @@ function surface(reduce = false) {
     cancelAnimationFrame(key){frames.delete(key);},
   };
   const src = readFileSync(__dirname+"/../app/static/water.js","utf8");
-  const dispose = vm.runInNewContext(src.replace(/^import .*/,"").replace("export function","function")+"\nbindWater(panel)",sandbox);
+  const dispose = vm.runInNewContext(src.replace(/^import .*/,"").replace("export function","function")+"\nbindWater(panel, () => true, () => rain)",sandbox);
   return {dispose,frames,canvas,arcs,handlers,
     tap(x,control=false){handlers.pointerdown({target:{closest:()=>control},clientX:x,clientY:120});},
     tick(t){time=t; const pending=[...frames.values()]; frames.clear(); pending.forEach(fn=>fn(t));}};
@@ -62,4 +62,19 @@ test("unmount cancels pending water and releases the canvas exactly once",()=>{
   w.dispose();
   assert.equal(w.frames.size,0);
   assert.equal(w.canvas.removed,true);
+});
+
+test("tap rain shares the bounded wake pool and leaves no idle frame",()=>{
+  const w=surface(false,true);
+  w.tap(100);
+  w.tick(860);
+  assert.equal(w.arcs.length,12);
+  w.arcs.length=0;
+  for(let i=0;i<10;i++) w.tap(150+i);
+  assert.equal(w.frames.size,1);
+  w.tick(1720);
+  assert.equal(w.arcs.length,18);
+  w.tick(2400);
+  assert.equal(w.frames.size,0);
+  assert.equal(w.canvas.hidden,true);
 });

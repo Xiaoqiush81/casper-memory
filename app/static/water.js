@@ -105,7 +105,7 @@ function lightRenderer(canvas) {
   };
 }
 
-export function bindWater(panel, light = () => true) {
+export function bindWater(panel, light = () => true, rain = () => false) {
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const wide = matchMedia("(min-aspect-ratio: 3/2)");
@@ -121,11 +121,17 @@ export function bindWater(panel, light = () => true) {
   }
   function paint(now) {
     frame = null;
-    while (waves.length && now-waves[0].start >= 1450) waves.shift();
+    for (let i = waves.length-1; i >= 0; i--) {
+      if (now-waves[i].start >= waves[i].life) waves.splice(i,1);
+    }
     if (!waves.length || panel.hidden || document.hidden || reduced.matches) return stop();
     for (const wave of waves) {
-      const age = Math.max(0,now-wave.start)/1450;
-      wave.radius = 244*age*(1.36-.36*age);
+      const age = (now-wave.start)/wave.life;
+      if (age <= 0) {
+        wave.radius = wave.strength = 0;
+        continue;
+      }
+      wave.radius = wave.life/1450*244*age*(1.36-.36*age);
       wave.strength = wave.force*(1-age)**1.45;
     }
     if (image?.naturalWidth) {
@@ -145,9 +151,16 @@ export function bindWater(panel, light = () => true) {
     const x = event.clientX-box.left, y = event.clientY-box.top;
     const start = performance.now();
     if (force < 1 && last && (start-last.start < 44 || Math.hypot(x-last.x,y-last.y)<18)) return;
-    last = {x,y,start,force};
+    if (force === 1 && rain()) {
+      for (let i=1; i<=3; i++) {
+        const angle = Math.random()*Math.PI*2;
+        waves.push({x:x+Math.cos(angle)*32*i, y:y+Math.sin(angle)*32*i,
+          start:start+i*158, force:.52, life:740});
+      }
+    }
+    last = {x,y,start,force,life:1450};
     waves.push(last);
-    if (waves.length>6) waves.shift();
+    if (waves.length>6) waves.splice(0,waves.length-6);
     frame ??= requestAnimationFrame(paint);
   }
   let style;

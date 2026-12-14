@@ -789,3 +789,16 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 .environment input { width: 22px; height: 22px; accent-color: var(--teal); }
 .environment label:has(:disabled) { opacity: .65; cursor: default; }
 .environment small { color: var(--muted); line-height: 1.55; }
+
+.whale-visitor {
+  position: absolute; inset: 0 auto auto 0; z-index: -1; pointer-events: none;
+  width: 84px; height: 60px; opacity: 0;
+}
+.whale-visitor svg { display: block; width: 100%; height: 100%; stroke: none; }
+.whale-visitor .flukes { transform-origin: 29px 54px; }
+[data-aero][data-light] .chat-panel::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(160deg,#fff3ce38,transparent 55%,#86dff521);
+}
+[data-light="dusk"] .chat-panel::before { background: linear-gradient(150deg,#ffc27950,#ed97b72e 52%,#698bde36); }
+[data-light="night"] .chat-panel::before { background: linear-gradient(160deg,#23397564,#4e70b930 64%,#7260ad42); }

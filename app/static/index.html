@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=82" />
+    <link rel="stylesheet" href="/assets/styles.css?v=84" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=78" />
     <link rel="stylesheet" href="/assets/motion.css?v=83" />
@@ -118,7 +118,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v83" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v84" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -351,6 +351,10 @@
           <label>互动水面<input type="checkbox" id="waterEnabled" checked /></label>
           <label>水下光影<input type="checkbox" id="lightEnabled" checked /></label>
           <label>桌面玻璃折射<input type="checkbox" id="glassEnabled" checked /></label>
+          <label>轻点落雨<input type="checkbox" id="rainEnabled" /></label>
+          <label>昼夜色调<input type="checkbox" id="daylightEnabled" /></label>
+          <label>小白鲸来访<input type="checkbox" id="whaleEnabled" /></label>
+          <small>轻点聊天空白处招呼小白鲸。昼夜色调跟随设备时间，打开或回到小家时更新。</small>
           <small id="effectHint" role="status">使用晴氧湾或水色未来体验水面。正在准备效果…</small>
         </section>
         <section class="theme-section css-editor" data-pane="CSS">
@@ -470,6 +474,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=83" type="module"></script>
+    <script src="/assets/app.js?v=84" type="module"></script>
   </body>
 </html>
