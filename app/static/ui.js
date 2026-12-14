@@ -53,10 +53,14 @@ export async function api(path, options = {}) {
 }
 
 export function toast(message) {
-  $("#toast").textContent = message;
-  $("#toast").classList.add("show");
+  const notice = $("#toast");
+  // A modal is above every body z-index. Keep its feedback in the same layer.
+  const host = document.querySelector("dialog[open]") || document.body;
+  if (notice.parentNode !== host) host.append(notice);
+  notice.textContent = message;
+  notice.classList.add("show");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => $("#toast").classList.remove("show"), 2600);
+  toast.timer = setTimeout(() => notice.classList.remove("show"), 2600);
 }
 
 export function historyButton(label, load) {

@@ -12,9 +12,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=2" />
     <link rel="icon" href="/assets/icon.svg?v=2" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=51" />
+    <link rel="stylesheet" href="/assets/styles.css?v=54" />
     <link rel="stylesheet" href="/assets/choices.css?v=38" />
-    <link rel="stylesheet" href="/assets/aero.css?v=53" />
+    <link rel="stylesheet" href="/assets/aero.css?v=54" />
     <style id="themeTokens">:root {}</style>
     <style id="customCss"></style>
     <title>Casper 小家</title>
@@ -117,7 +117,7 @@
       <div class="sheet-items">
           <small id="runtimeStatus"></small>
           <label class="file-button" id="importButton">
-            <span>增量导入 ChatGPT</span>
+            <span>导入 ChatGPT</span>
             <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip" />
           </label>
           <button class="ghost full" id="openMemory">记忆管理</button>
@@ -174,32 +174,32 @@
         <input id="memoryTitle" placeholder="记忆标题" maxlength="160" required />
         <textarea id="memoryContent" placeholder="记忆内容" maxlength="20000" required></textarea>
         <div class="form-row">
-          <select id="memoryKind" aria-label="记忆类型">
+          <label class="memory-option"><span>记忆类型</span><select id="memoryKind" aria-label="记忆类型">
             <option value="fact">事实</option>
             <option value="relationship">关系</option>
             <option value="project">项目</option>
             <option value="preference">偏好</option>
             <option value="episode">共同经历</option>
-          </select>
-          <select id="memoryStatus" aria-label="记忆状态">
+          </select></label>
+          <label class="memory-option"><span>记忆状态</span><select id="memoryStatus" aria-label="记忆状态">
             <option value="candidate">候选</option>
             <option value="active">已审核启用</option>
             <option value="archived">已归档</option>
             <option value="rejected">已拒绝</option>
-          </select>
-          <select id="memoryImportance" aria-label="重要度">
+          </select></label>
+          <label class="memory-option"><span>重要度</span><select id="memoryImportance" aria-label="重要度">
             <option value="5">★5 核心常驻（全窗口）</option>
             <option value="4">★4 高（偏好与关系常驻）</option>
             <option value="3" selected>★3 普通（按需）</option>
             <option value="2">★2 较低（按需）</option>
             <option value="1">★1 备忘（按需）</option>
-          </select>
+          </select></label>
           <button class="primary" id="saveMemoryButton" type="submit">新建记忆</button>
         </div>
         <button class="ghost" id="cancelMemoryEdit" type="button" hidden>取消编辑</button>
       </form>
       <section data-pane="我的记忆">
-        <div class="memory-toolbar"><label>查看 <select id="memoryFilter"><option value="">全部记忆</option><option value="active">已启用</option><option value="candidate">候选</option><option value="archived">已删除 / 归档</option><option value="rejected">已拒绝</option></select></label></div>
+        <div class="memory-toolbar"><label>查看 <select id="memoryFilter" aria-label="记忆筛选"><option value="">全部记忆</option><option value="active">已启用</option><option value="candidate">候选</option><option value="archived">已删除 / 归档</option><option value="rejected">已拒绝</option></select></label></div>
         <div class="memory-list" id="memoryList"></div>
       </section>
     </dialog>

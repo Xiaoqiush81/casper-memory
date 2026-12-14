@@ -7,6 +7,13 @@
 :root[data-aero] {
   --scene: url("./aqua-2003.webp");
   --haze: #e0edff;
+  --light: #eee7ff;
+  --edge: #729dc658;
+  --glass: linear-gradient(145deg,#ffffffe8,#ffffff70 41%,#fff2 42%,#ffffff8f 87%),
+    linear-gradient(12deg,#c4eaff52,transparent 38%);
+  --well: inset 0 2px 5px #2458991c, 0 1px 0 white;
+  --frost: linear-gradient(145deg,#fffefaf2, color-mix(in srgb,var(--haze) 87%,transparent) 53%,
+    color-mix(in srgb,var(--light) 78%,transparent)), var(--scene) center / cover;
   --ice: linear-gradient(155deg,#fffe,#e6eeffb8 50%,#d3f3ffba 85%,#fff);
   --gel: linear-gradient(#ffffffde,#fff4 46%,#cdeaff20 51%,#e4ffffae);
   --rim: inset 0 1px 2px white, inset 0 -2px 5px #4c67a32b, 0 3px 10px #26488024;
@@ -18,14 +25,14 @@
 }
 [data-aero] .theme-preview { background: var(--scene) center 60% / cover; }
 [data-aero] .sidebar {
-  background: linear-gradient(145deg,#fffffff0,#e2eeffb5 52%,#c6ebf677),var(--panel);
+  background: linear-gradient(145deg,#ffffffed,#e2eeffed 52%,#c6ebf6bc),var(--scene) 64% center / cover;
   box-shadow: inset -1px 0 white; backdrop-filter: none;
 }
 [data-aero] .topbar {
   background: linear-gradient(#fffefeee,#f3f8ffbd 75%,#edf6ff91);
   border-bottom: 1px solid #fffc; box-shadow: 0 2px 10px #32569014; backdrop-filter: none;
 }
-[data-aero] :is(dialog,.composer-box) {
+[data-aero] .composer-box {
   background: linear-gradient(160deg,#fff,transparent 30%),var(--panel);
   border: 1px solid white; box-shadow: var(--rim), 0 8px 26px #00487333;
 }
@@ -37,13 +44,21 @@
   background: var(--ice); box-shadow: var(--rim);
 }
 [data-aero] .panel-tabs::before { background: var(--gel), var(--accent-strong); }
-[data-aero] :is(.sidebar .drawer-row, .project-item) svg {
-  width: 34px; height: 34px; stroke: none;
-  background: url("./aero-icons.svg") var(--icon-position, 0%) center / 400% 100% no-repeat;
+/* One two-row sprite shared by the drawer, launcher and panel titles. */
+[data-aero] :is(#projects,.project-item,#projectDialog) { --icon-x: 33.333%; }
+[data-aero] :is([data-open="openProvider"],#openProvider,#providerDialog) { --icon-x: 66.667%; }
+[data-aero] :is([data-open="openTheme"],#openTheme,#themeDialog) { --icon-x: 100%; }
+[data-aero] :is(#openPersonality,#personalityDialog,#openPush,#pushSheet,#importButton,#chatSheet,#messageEditor) { --icon-y: 100%; }
+[data-aero] :is(#openPush,#pushSheet) { --icon-x: 33.333%; }
+[data-aero] #importButton { --icon-x: 66.667%; }
+[data-aero] :is(#chatSheet,#messageEditor) { --icon-x: 100%; }
+[data-aero] :is(.sidebar .drawer-row,.project-item) svg,
+[data-aero] :is(.dialog-head h2,#settingsSheet .sheet-items > :is(button,label))::before {
+  content: ""; width: var(--icon-size,34px); height: var(--icon-size,34px); flex: none; stroke: none;
+  background: url("./aero-icons.svg?v=54") var(--icon-x,0%) var(--icon-y,0%) / 400% 200% no-repeat;
 }
-[data-aero] :is(#projects,.project-item) { --icon-position: 33.333%; }
-[data-aero] [data-open="openProvider"] { --icon-position: 66.667%; }
-[data-aero] [data-open="openTheme"] { --icon-position: 100%; }
+[data-aero] .dialog-head h2 { display: flex; align-items: center; gap: 9px; }
+[data-aero] #settingsSheet h2::before { display: none; }
 [data-aero] .sidebar .conversation-item.active {
   background: var(--ice); box-shadow: var(--rim);
 }
@@ -117,11 +132,14 @@
 :root[data-surface-style="lagoon"] {
   --scene: url("./lagoon.webp");
   --haze: #d6faff;
+  --light: #dcffdf;
+  --edge: #399f985c;
+  --glass: linear-gradient(155deg,#ffffffef,#ffffff9c 46%,#dcffed87 90%,#fff8);
   --ice: linear-gradient(160deg,#fff,#ffffffad 45%,#a3e9ff88 50%,#e0fffbd9);
   --rim: inset 0 1px 3px white, inset 0 -3px 7px #039db827, 0 4px 14px #00698925;
 }
 [data-surface-style="lagoon"] .sidebar {
-  background: linear-gradient(155deg,#fff,#e4fbff 50%,#edfff4);
+  background: linear-gradient(155deg,#fffffff5,#e4fbfff2 50%,#edfff4cd),var(--scene) center / cover;
 }
 [data-surface-style="lagoon"] .topbar {
   background: linear-gradient(#fffffff5,#ffffffbb 55%,#c6f6ff96);
@@ -148,16 +166,176 @@
 }
 .water-light { position: absolute; width: 320px; height: 320px; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-surface-style="lagoon"] :is(.composer-box,.theme-presets button) { position: relative; }
-  [data-surface-style="lagoon"] :is(.composer-box:focus-within,.panel-tabs button[aria-pressed=true],.theme-presets button:active)::after {
+  [data-aero] :is(.composer-box,.theme-presets button) { position: relative; }
+  [data-aero] :is(.composer-box:focus-within,.panel-tabs button[aria-pressed=true],.theme-presets button:active)::after {
     content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-    box-shadow: 0 0 0 2px #edffff,0 0 12px #6bf1e6; opacity: 0; animation: light-ring .62s ease-out;
+    box-shadow: 0 0 0 2px #edffff,0 0 12px var(--accent-strong); opacity: 0; animation: light-ring .62s ease-out;
   }
-  [data-surface-style="lagoon"] .message:not(.history-message) .bubble {
+  [data-aero] .message:not(.history-message) .bubble {
     animation: surface .32s cubic-bezier(.18,.8,.26,1.18);
     transform-origin: bottom left;
   }
-  [data-surface-style="lagoon"] .message.user .bubble { transform-origin: bottom right; }
+  [data-aero] .message.user .bubble { transform-origin: bottom right; }
 }
 @keyframes surface { from { transform: translateY(8px) scale(.94); } }
 @keyframes light-ring { from { opacity: 1; } to { transform: scale(1.025,1.2); opacity: 0; } }
+
+/* Dialogs and dedicated library pages */
+[data-aero] :is(dialog,#choiceDialog,#library) {
+  background: var(--frost);
+  border: 1px solid #fffe;
+  box-shadow: var(--rim),0 14px 54px #12326142;
+}
+[data-aero] dialog::backdrop { background: #12375b46; backdrop-filter: blur(4px); }
+[data-aero] #choiceDialog::backdrop { background: #12375b38; backdrop-filter: blur(2px); }
+[data-aero] .dialog-head {
+  background: linear-gradient(#fffffff5,#ffffffab),var(--haze);
+  border-bottom: 1px solid white; backdrop-filter: none;
+}
+[data-aero] .panel-tabs { background: #32608714; box-shadow: var(--well); border: 1px solid #fffa; }
+[data-aero] .panel-tabs::before { box-shadow: var(--rim); border: 1px solid #ffffffe0; }
+[data-aero] :is(.provider-card,.memory-card,.billing-card,.theme-sliders,.theme-colors label,
+  .theme-presets button,.recall-sources,.project-item,#libraryChats .conversation-item) {
+  background: var(--glass); border: 1px solid white; border-radius: 18px;
+  box-shadow: var(--rim); min-width: 0;
+}
+[data-aero] .provider-card.active { border-color: var(--accent); }
+[data-aero] :is(.provider-card,.memory-card) header { flex-wrap: wrap; }
+[data-aero] :is(.provider-card,.memory-card) strong { overflow-wrap: anywhere; }
+[data-aero] .memory-card-actions button { min-height: 42px; }
+[data-aero] .provider-card-actions button { flex: 1; }
+[data-aero] .provider-form label { min-width: 0; }
+[data-aero] .memory-form textarea { min-height: clamp(108px,21dvh,240px); }
+[data-aero] .memory-form .form-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+[data-aero] .memory-form :is(.memory-option:last-of-type,.primary) { grid-column: 1/-1; }
+[data-aero] #library { padding-inline: clamp(14px,3vw,30px); }
+[data-aero] .library-scroll { padding: 6px 5px 12px; margin-inline: -5px; }
+[data-aero] :is(.project-item,#libraryChats .conversation-item) { margin-bottom: 10px; padding: 14px; }
+[data-aero] #library .drawer-row { background: var(--ice); box-shadow: var(--rim); margin-block: 4px; }
+
+/* Settings launcher and conversation controls */
+[data-aero] #settingsSheet .sheet-items { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+[data-aero] #runtimeStatus { grid-column: 1/-1; text-align: center; overflow-wrap: anywhere; }
+[data-aero] #settingsSheet .sheet-items > :is(button,label) {
+  --icon-size: 44px;
+  flex-direction: column; justify-content: center; gap: 5px;
+  min-height: 98px; padding: 10px 4px; font-size: .93rem; font-weight: 550;
+  border-radius: 20px; background: var(--glass); box-shadow: var(--rim); border: 1px solid white;
+}
+[data-aero] #settingsSheet .sheet-items button::after { content: none; }
+[data-aero] #chatSheet .sheet-items > :is(button,label) {
+  background: var(--glass); min-height: 52px; gap: 8px; box-shadow: var(--rim);
+}
+[data-aero] :is(#deleteConversation,#removeMessage) { color: #af2949; }
+[data-aero] .indicators > button { color: var(--text); flex: 1; background: var(--ice); box-shadow: var(--rim); }
+[data-aero] dialog input[type=checkbox] {
+  appearance: none; width: 46px; height: 27px; flex: none; cursor: pointer;
+  border-radius: 24px; border: 1px solid var(--edge); padding: 2px;
+  background: #c9d9e6; box-shadow: var(--well); margin: 0;
+}
+[data-aero] dialog input[type=checkbox]:checked { background: var(--accent); }
+[data-aero] dialog input[type=checkbox]::before {
+  content: ""; display: block; width: 21px; height: 21px; border-radius: 50%;
+  background: radial-gradient(circle at 36% 25%,white 23%,#def2ff 64%,#abc5d8);
+  box-shadow: 0 1px 4px #244c7580, inset 0 0 2px white;
+  transition: transform .2s ease-out;
+}
+[data-aero] dialog input[type=checkbox]:checked::before { transform: translateX(19px); }
+[data-aero] #chatSheet label input[type=checkbox] { order: 1; }
+
+/* Inset fields and shared option sheet */
+[data-aero] :is(dialog textarea,dialog input:not([type]),dialog input:is([type=text],[type=url],[type=number],[type=password]),
+  #choiceSearch,.chat-search,.choice-field select) {
+  background: #ffffffad; border: 1px solid var(--edge); box-shadow: var(--well); border-radius: 15px;
+}
+[data-aero] :is(dialog textarea,dialog input,.choice-field select):focus-visible {
+  outline: 2px solid var(--teal); outline-offset: 2px;
+}
+[data-aero] .choice-field select { padding-right: 48px; background: var(--glass); box-shadow: var(--rim); }
+[data-aero] .choice-field::before {
+  content: ""; position: absolute; top: 50%; right: 8px; margin-top: -14px;
+  width: 28px; height: 28px; border-radius: 50%; pointer-events: none;
+  background: var(--gel),var(--accent-strong); box-shadow: var(--rim);
+}
+[data-aero] .choice-field::after { right: 18px; border-color: var(--text); }
+[data-aero] #choiceList { padding: 3px; }
+[data-aero] #choiceList button { gap: 10px; justify-content: start; min-height: 52px; }
+[data-aero] #choiceList button::before {
+  content: ""; flex: none; border-radius: 50%; width: 17px; height: 17px;
+  background: #fff9; box-shadow: var(--well); border: 1px solid var(--edge);
+}
+[data-aero] #choiceList button[aria-pressed=true] {
+  background: var(--glass); box-shadow: var(--rim);
+}
+[data-aero] #choiceList button[aria-pressed=true]::before {
+  background: radial-gradient(circle at 36% 25%,white,var(--accent) 40%,var(--teal));
+  box-shadow: 0 0 0 3px #fff9;
+}
+[data-aero] #choiceList button[aria-pressed=true]::after { display: none; }
+[data-aero] :is(#choiceClose,.dialog-head .plain,.topbar .plain,.library-head .plain) {
+  border-radius: 50%; background: var(--ice); box-shadow: var(--rim);
+}
+[data-aero] :is(.topbar,.library-head) .plain { border: 1px solid white; }
+[data-aero] .topbar { gap: 4px; }
+[data-aero] :is(.file-button.compact,#manualMode) { background: var(--ice); box-shadow: var(--rim); }
+[data-aero] .theme-form { padding-bottom: 0; }
+[data-aero] #themeDialog { scroll-padding-bottom: 84px; }
+[data-aero] .theme-actions {
+  position: sticky; bottom: 0; z-index: 1; gap: 8px;
+  margin-inline: calc(-1 * var(--panel-space)); padding: 10px var(--panel-space);
+  border-top: 1px solid white; background: linear-gradient(#ffffffb5,var(--panel)),var(--haze);
+  box-shadow: 0 -5px 20px #2458990c;
+}
+[data-aero] .theme-actions > * { min-height: 44px; padding: 0 7px; }
+[data-aero] .theme-actions .file-button span { color: var(--text); margin: 0; font-size: inherit; }
+[data-aero] #projectForm label { display: flex; align-items: center; gap: 10px; }
+[data-aero] .theme-preview { box-shadow: var(--well); border: 1px solid white; }
+[data-aero] .theme-preview .message { animation: none; }
+@media (max-width: 420px) {
+  [data-aero] .theme-actions > * { font-size: .84rem; }
+  [data-aero] .theme-presets { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (min-width: 800px) {
+  [data-aero] .theme-form { grid-template-columns: 2fr 3fr; align-items: start; gap: 16px 24px; }
+  [data-aero] .theme-preview { grid-area: 1 / 1; min-height: 250px; align-content: space-between; }
+  [data-aero] .theme-name { grid-area: 2 / 1; }
+  [data-aero] .theme-section { grid-area: 1 / 2 / 4 / 3; min-width: 0; }
+  [data-aero] .theme-actions { grid-column: 1/-1; }
+  [data-aero] .theme-colors { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  [data-aero] .theme-layout-grid { grid-template-columns: minmax(0,1fr); }
+  [data-aero] #projectList { display: grid; gap: 0 14px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 640px) {
+  [data-aero] :is(.action-sheet,#choiceDialog) {
+    width: calc(100% - 16px); margin: auto auto max(8px,env(safe-area-inset-bottom));
+    border-radius: 28px; padding-bottom: 6px;
+  }
+  [data-aero] .sheet-items { padding: 12px 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-aero] :is(.choice-field,.sheet-items > label,.project-item,#choiceList button) {
+    transition: transform .2s cubic-bezier(.2,.8,.22,1.4);
+  }
+  [data-aero] :is(.choice-field,.sheet-items > label,.project-item,#choiceList button):active { transform: scale(.97); }
+  [data-aero] :is(.provider-card.active,#settingsSheet .sheet-items > :is(button,label)) {
+    position: relative; overflow: clip;
+  }
+  [data-aero] :is(.provider-card.active,#settingsSheet[open] .sheet-items > :is(button,label))::after {
+    content: ""; display: block; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(115deg,transparent 32%,#fff8 49%,transparent 65%);
+    opacity: 0; animation: refract 720ms ease-out;
+  }
+  [data-aero] #settingsSheet[open] .sheet-items > :nth-child(2n)::after { animation-delay: 85ms; }
+  [data-aero] #settingsSheet[open] .sheet-items > :is(button,label)::before {
+    animation: rise .38s cubic-bezier(.2,.8,.23,1.35) backwards;
+  }
+  [data-aero] #choiceDialog[open] #choiceList button[aria-pressed=true]::before {
+    animation: rise .3s cubic-bezier(.2,.8,.23,1.35);
+  }
+}
+@keyframes refract { from { transform: translateX(-100%); opacity: 1; } to { transform: translateX(100%); opacity: 1; } }
+
+@media (max-height: 510px) {
+  [data-aero] dialog .dialog-head { position: static; }
+  [data-aero] .theme-actions { position: static; }
+}
