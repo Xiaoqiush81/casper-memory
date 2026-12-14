@@ -1,9 +1,9 @@
 import { initPluginPanel } from "./plugin_panel.js?v=86";
 import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=82";
-import { initLibrary } from "./library.js?v=82";
+import { initLibrary } from "./library.js?v=89";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=86";
+import { initChat } from "./chat.js?v=89";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
 import { initProviderPanel } from "./provider_panel.js?v=79";
@@ -147,7 +147,9 @@ async function deleteCurrentProject() {
   toast("项目已删除，对话已保留在未归类");
 }
 
-async function selectConversation(conversation) {
+async function selectConversation(conversation, page, request = Symbol()) {
+  state.navigation = request;
+  $("#retryNotification").hidden = true;
   library.close();
   state.currentId = conversation.id;
   $("#crossRecall").checked = Boolean(conversation.cross_recall ?? true);
@@ -158,7 +160,7 @@ async function selectConversation(conversation) {
   elements.title.textContent = conversation.title;
   syncProjectSelect();
   closeSidebar();
-  await reloadMessages(conversation.id);
+  await reloadMessages(conversation.id, page);
   if (state.currentId === conversation.id) enterPage(elements.messages);
   for (const button of elements.conversationList.querySelectorAll(".conversation-item")) {
     button.classList.toggle("active", button.dataset.id === state.currentId);
@@ -373,9 +375,29 @@ document.addEventListener("keydown", (event) => {
 });
 
 async function openNotificationChat(id) {
-  if (id === state.currentId && elements.send.disabled) return closeSidebar();
-  const conversation = await api("/api/conversations/" + encodeURIComponent(id));
-  await selectConversation(conversation);
+  const request = state.navigation = Symbol();
+  const retry = $("#retryNotification");
+  retry.hidden = true;
+  const path = "/api/conversations/" + encodeURIComponent(id);
+  try {
+    // A push follows persistence. Read the committed page even if a suspended
+    // stream still owns the send button. Leave the current chat intact on failure.
+    const [conversation, page] = await Promise.all([api(path), api(path + "/messages")]);
+    if (request !== state.navigation) return;
+    for (const sheet of document.querySelectorAll(".action-sheet[open]")) sheet.close();
+    await selectConversation(conversation, page, request);
+    if (request !== state.navigation) return;
+    const url = new URL(location.href);
+    if (url.searchParams.has("chat")) {
+      url.searchParams.delete("chat");
+      history.replaceState(history.state, "", url);
+    }
+  } catch (error) {
+    if (state.navigation !== request) return;
+    retry.hidden = false;
+    retry.onclick = () => openNotificationChat(id);
+    toast(error.message);
+  }
 }
 
 enhanceChoices(document);
@@ -399,10 +421,7 @@ import("./effects.js?v=85").then(module => module.initEffects()).catch(error => 
 const linkedChat = new URLSearchParams(location.search).get("chat");
 loadBilling().catch(error => toast(error.message));
 loadTheme().catch(error => toast(error.message));
-Promise.all([loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
-  .then(async () => {
-    if (linkedChat) {
-      history.replaceState(null, "", location.pathname);
-      await openNotificationChat(linkedChat);
-    }
-  }).catch(error => toast(error.message));
+if (linkedChat) openNotificationChat(linkedChat);
+for (const task of [loadProjects(), refreshHealth(), loadConversations(!linkedChat)]) {
+  task.catch(error => toast(error.message));
+}

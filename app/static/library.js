@@ -69,7 +69,7 @@ export function initLibrary({ state, selectConversation, createConversation, ope
     }
     if (rows.length === 50) list.append(historyButton("加载更早的对话", () =>
       load(list, projectId, term, rows.at(-1).id)));
-    if (selectFirst && !state.currentId && rows.length && !page) await selectConversation(rows[0]);
+    if (selectFirst && !state.navigation && !state.currentId && rows.length && !page) await selectConversation(rows[0]);
   }
 
   function refresh() {

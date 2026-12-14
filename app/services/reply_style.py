@@ -16,8 +16,9 @@ class ReplyStyle:
     def instructions(self):
         lines = []
         if self.bubbles > 1:
-            lines.append(f"可以自然地分成 1 至 {self.bubbles} 条聊天气泡，气泡之间单独一行写 {BREAK}。"
-                         "不必强行分条，代码、表格和连贯长文保持完整。")
+            lines.append(f"小家聊天已开启自然分条。日常聊天里，先回应、再接话或追问等独立语意优先分成不同气泡，最多 {self.bubbles} 条。"
+                         f"两条之间必须单独一行写 {BREAK}，例如：\n第一条内容\n{BREAK}\n第二条内容\n"
+                         "不要输出示例占位文字。单个意思用一条，颜文字跟随前句。代码、表格和连贯长文保持完整。")
         if self.caption:
             lines.append(f"可在最终回复末尾另起一行写 {CAPTION} 后接给小猪的锁屏短句，最多 36 字。"
                          "要自然，避免具体隐私、健康、地点、人名、链接与敏感信息。如有记忆候选，通知行放在候选前。")
@@ -27,6 +28,7 @@ class ReplyStyle:
         if not (self.bubbles > 1 or self.caption):
             return text, [], ""
         chunks = [[]]
+        has_content = False
         caption = ""
         fence = None
         for line in text.splitlines(keepends=True):
@@ -41,15 +43,30 @@ class ReplyStyle:
                     caption = clean[len(CAPTION):].strip()
                 continue
             elif clean == BREAK:
-                if len(chunks) < self.bubbles:
-                    chunks.append([])
-                else:
-                    chunks[-1].append("\n")
+                if has_content:
+                    has_content = False
+                    if len(chunks) < self.bubbles:
+                        chunks.append([])
+                    else:
+                        chunks[-1].append("\n")
                 continue
+            has_content |= bool(clean)
             chunks[-1].append(line)
-        blocks = ["".join(chunk).strip() for chunk in chunks if "".join(chunk).strip()]
+        blocks = [part for chunk in chunks if (part := "".join(chunk).strip())]
         if not blocks:
             raise ValueError("模型没有返回可显示的正文")
+        # Accept short, separate chat paragraphs when the model omitted the marker.
+        # Never cut on punctuation or reinterpret structured text as chat.
+        if self.bubbles > 1 and len(blocks) == 1 and len(blocks[0]) <= 240:
+            parts = re.split(r"\r?\n[ \t]*\r?\n", blocks[0])
+            if 1 < len(parts) <= 4 and all(
+                2 <= len(part) <= 80 and re.search(r"[a-zA-Z0-9一-鿿]", part)
+                and not re.search(r"[\n\r`~|<>#]|https?://|^\s*(?:[-*+>]|\d+[.)、])", part)
+                for part in parts
+            ):
+                blocks = parts
+                if len(blocks) > self.bubbles:
+                    blocks[self.bubbles - 1:] = ["\n\n".join(blocks[self.bubbles - 1:])]
         offsets = []
         body = blocks[0]
         for block in blocks[1:]:

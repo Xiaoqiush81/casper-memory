@@ -49,7 +49,7 @@ function worker(missing) {
     await Promise.all(pending);
     return response;
   }
-  return { dispatch, stores, caches, requests, context,
+  return { dispatch, stores, caches, requests, context, handlers,
     offline: () => { offline = true; }, fail: () => { status = 503; },
     skipped: () => skipped };
 }
@@ -158,4 +158,23 @@ test("a missing water module leaves the chat shell installable", async () => {
   app.offline();
   assert.equal((await app.dispatch("fetch", "/assets/app.js")).status, 200);
   assert.equal((await app.dispatch("fetch", "/assets/water.js")).status, 503);
+});
+
+test("notification click recovers from a lost window and preserves the target", async () => {
+  const { context, handlers } = worker();
+  const opened = [], posted = [];
+  const client = {url: origin + "/", focus: async () => client, postMessage: data => posted.push(data.chat)};
+  Object.assign(context.self.clients, {
+    matchAll: async () => [client], openWindow: async url => opened.push(url),
+  });
+  async function click() {
+    let done;
+    handlers.notificationclick({notification:{data:{chat:"a b"}, close(){}}, waitUntil:p=>done=p});
+    await done;
+  }
+  await click();
+  assert.deepEqual(posted, ["a b"]);
+  client.focus = async () => {throw Error("suspended")};
+  await click();
+  assert.deepEqual(opened, ["/?chat=a%20b"]);
 });

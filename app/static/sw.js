@@ -1,5 +1,5 @@
 // One release owns its HTML and all static dependencies. Bump on every UI release.
-const CACHE = "casper-memory-v87";
+const CACHE = "casper-memory-v89";
 const ASSETS = [
   "/",
   ...[
@@ -80,15 +80,18 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const { chat } = event.notification.data;
+  const chat = event.notification.data?.chat;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window" });
     const client = windows.find(item => new URL(item.url).pathname === "/");
     if (client) {
-      await client.focus();
-      if (chat) client.postMessage({ chat });
-    } else {
-      await self.clients.openWindow(chat ? "/?chat=" + encodeURIComponent(chat) : "/");
+      try {
+        // A suspended window may disappear between enumeration and focus.
+        const focused = await client.focus();
+        if (chat) (focused || client).postMessage({ chat });
+        return;
+      } catch { /* Open the deep link if the old client is gone. */ }
     }
+    await self.clients.openWindow(chat ? "/?chat=" + encodeURIComponent(chat) : "/");
   })());
 });

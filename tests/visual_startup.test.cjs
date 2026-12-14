@@ -9,7 +9,7 @@ for (const slow of [false,true]) {
     const noop = async () => {};
     vm.runInNewContext(source.slice(source.indexOf("const linkedChat =")), {
       location:{search:"?chat=demo",pathname:"/"}, URLSearchParams, history:{replaceState:noop},
-      loadBilling:noop, loadProjects:noop, refreshHealth:noop, loadConversations:noop, toast:noop,
+      loadBilling:noop, loadProjects:()=>Promise.reject(Error("projects offline")), refreshHealth:()=>new Promise(()=>{}), loadConversations:noop, toast:noop,
       loadTheme:()=>slow ? new Promise(()=>{}) : Promise.reject(Error("offline")),
       openNotificationChat:id=>opened.push(id),
     });
@@ -37,4 +37,37 @@ test("late visual imports cannot resurrect a disabled effect", async () => {
     await toggle(false);
   }
   assert.deepEqual([mounts, removals], [20, 20]);
+});
+
+test("a push refreshes a busy chat, preserves the link on failure and ignores late clicks", async () => {
+  let fail = true, resolveOld;
+  const selected = [], retry = {}, urls = [];
+  const context = {
+    URL, location: {href:"https://home.test/?chat=same&no-css=1"},
+    state: {currentId:"same"}, elements: {send:{disabled:true}},
+    document: {querySelectorAll:()=>[]}, $:()=>retry, toast(){},
+    history: {replaceState:(_,__,url)=>urls.push(url.search)},
+    api: async path => {
+      if (path.endsWith("/old")) return new Promise(done=>resolveOld=done);
+      if (path.endsWith("/messages")) {
+        if (fail) throw Error("offline");
+        return [{id:"delivered"}];
+      }
+      return {id:path.split("/").pop()};
+    },
+    selectConversation: async (chat, page) => selected.push([chat.id, page[0].id]),
+  };
+  vm.runInNewContext(source.slice(source.indexOf("async function openNotificationChat"),source.indexOf("enhanceChoices(document)")),context);
+  await context.openNotificationChat("same");
+  assert.equal(retry.hidden,false);
+  assert.deepEqual(urls,[]);
+  assert.deepEqual(selected,[]);
+  fail = false;
+  await retry.onclick();
+  assert.deepEqual(urls,["?no-css=1"]);
+  const old = context.openNotificationChat("old");
+  await context.openNotificationChat("latest");
+  resolveOld({id:"old"});
+  await old;
+  assert.deepEqual(selected,[["same","delivered"],["latest","delivered"]]);
 });

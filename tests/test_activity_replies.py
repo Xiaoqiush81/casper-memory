@@ -119,6 +119,7 @@ def test_device_privacy_and_caption(chat, monkeypatch):
     message = result.message
     assert message["breaks"] == [4] and message["content"] == "你好🐷\n\n好久不见"
     assert len(message_page(chat)) == 2
+    assert message_page(chat)[-1]["metadata"]["breaks"] == message["breaks"]
     assert push_routes.deliver(chat, message=message, caption=result.caption) == 3
     assert [p.get("body") for p in payloads.values()] == [None, "咪！", "你好🐷 好久不见"]
     assert all(p["id"] == message["id"] for p in payloads.values())
@@ -158,3 +159,13 @@ def test_incremental_summary_rechecks_scope_and_edits(chat):
     assert _cached_fragments.cache_info().hits > hits
     change_message(chat, first["id"], None)
     assert provide(chat, cursor, "", 200) is None
+
+def test_chat_paragraphs_and_marker_limits():
+    style = ReplyStyle(2)
+    assert style.parse("你好🐷\n\n回家啦？") == ("你好🐷\n\n回家啦？", [4], "")
+    assert style.parse("早安\n\n吃饭啦？\n\n等你。")[1] == [2]
+    assert style.parse("[[BUBBLE]]\n咪\n[[BUBBLE]]\n[[BUBBLE]]\n见到你啦")[1] == [1]
+    for text in ["一句话。第二句。", "好呀\n\n(ﾟωﾟ)", "示例\n\nhttps://example.org",
+                 "1. 原因\n\n2. 方法", "第一行\n第二行\n\n末尾", "~~~txt\n\n你好\n~~~"]:
+        assert style.parse(text) == (text, [], "")
+    assert ReplyStyle(1).parse("早安\n\n吃饭啦？")[1] == []

@@ -80,6 +80,7 @@
 
         <form class="composer" id="composer">
           <div class="reply-controls">
+            <button type="button" id="retryNotification" hidden>重新打开通知对话</button>
             <button type="button" id="manualMode" aria-pressed="false">即时回复</button>
           </div>
           <div class="composer-box">
@@ -118,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v87" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v89" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -481,6 +482,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=87" type="module"></script>
+    <script src="/assets/app.js?v=89" type="module"></script>
   </body>
 </html>

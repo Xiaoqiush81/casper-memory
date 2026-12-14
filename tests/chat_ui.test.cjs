@@ -12,7 +12,7 @@ for (const fails of [false, true]) {
   test(`a late ${fails ? 'error' : 'reply'} stays out of another conversation (queued: ${queued})`, async () => {
     let resolve, reject, sent, preview;
     const pending = new Promise((yes, no) => { resolve = yes; reject = no; });
-    const messages = [];
+    const messages = [], notices = [];
     const frames = new Map();
     const synced = [];
     const context = {
@@ -21,7 +21,7 @@ for (const fails of [false, true]) {
       elements: { input: { value: 'hello', focus() {} }, send: {}, attach: {}, model: {} },
       api: async (path, options) => { preview = options.onDelta; sent = JSON.parse(options.body); return pending; },
       addMessage: (...args) => messages.push(args),
-      renderAttachments() {}, resizeInput() {}, toast() {}, loadConversations: async () => {}, refreshHealth: async () => {},
+      renderAttachments() {}, resizeInput() {}, toast(text) { notices.push(text); }, loadConversations: async () => {}, refreshHealth: async () => {},
       requestAnimationFrame(fn) { frames.set(1, fn); return 1; },
       cancelAnimationFrame(id) { frames.delete(id); },
     };
@@ -38,6 +38,7 @@ for (const fails of [false, true]) {
     if (fails) reject(new Error('network failed'));
     else resolve({ message: { content: 'reply' }, memories: [], model: 'test', provider: 'test' });
     await running;
+    assert.deepEqual(notices, []);
     assert.deepEqual(synced, [context.state.currentId]);
     assert.equal(sent.conversation_id, 'original');
     assert.deepEqual(messages.map(row => row[0]), ['user']);

@@ -252,7 +252,9 @@ export function initChat({ state, elements, loadConversations, createConversatio
     } catch (error) {
       stream.cancel();
       preview?.remove();
-      toast(error.message);
+      // A notification may already have restored the committed reply while
+      // the previous preview connection was suspended.
+      if (sameView() || queue) toast(error.message);
       if (sameView()) {
         if (queue) {
           releasePreviews(outgoing);
