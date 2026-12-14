@@ -74,7 +74,7 @@ The PWA uses the authenticated HTTP surface. Codex uses a local stdio MCP adapte
 
 The MCP adapter exposes bounded reads for subject state, active memories, and conversation evidence. Projectless MCP listing and direct reads follow the same cross-window and project visibility rules as a global chat. Codex's own local memory is the default destination for ordinary remember requests. Its only write creates a shared `candidate` memory after an explicit Runtime/Casper Home promotion request; it cannot activate, overwrite, or delete long-term memory. There is no automatic two-way synchronization, so local working memory and reviewed cross-client memory remain separate.
 
-The current home theme is a portable validated JSON document owned by the local runtime. Clients may preview tokens locally, but saving and loading go through the authenticated API so every device entering the same home sees the same theme. Theme files cannot contain arbitrary CSS.
+The current home theme is a portable validated JSON document owned by the local runtime. Clients may preview tokens locally, but saving and loading go through the authenticated API so every device entering the same home sees the same theme. Theme documents support optional custom CSS. Open with `?no-css` to recover from a saved style. See the [visual effects audit](visual-effects-audit-2026-12-15.md) for the proposed client-side boundaries.
 
 ## Trust boundaries
 
