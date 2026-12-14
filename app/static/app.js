@@ -393,7 +393,8 @@ window.addEventListener("online", () => syncChats());
 initNotifications({ $, api, toast, openNotificationChat, syncChats });
 const linkedChat = new URLSearchParams(location.search).get("chat");
 loadBilling().catch(error => toast(error.message));
-Promise.all([loadTheme(), loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
+loadTheme().catch(error => toast(error.message));
+Promise.all([loadProjects(), refreshHealth(), loadConversations(!linkedChat)])
   .then(async () => {
     if (linkedChat) {
       history.replaceState(null, "", location.pathname);
