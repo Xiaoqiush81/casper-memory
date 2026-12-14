@@ -594,6 +594,11 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
         def now(cls):
             return datetime.now().replace(hour=12)
 
+    # Keep message timestamps on the same simulated noon as the idle check.
+    from types import SimpleNamespace
+    from app.services import conversation_history
+    monkeypatch.setattr(conversation_history, "time", SimpleNamespace(time=lambda: Clock.now().timestamp()))
+
     async def generate(settings, history, system):
         calls.append(history)
         assert "拔牙" in history[-1]["content"]
