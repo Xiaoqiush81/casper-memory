@@ -7,7 +7,7 @@
       <stop stop-color="#fffdb4"/><stop offset=".44" stop-color="#ffdd52"/><stop offset="1" stop-color="#ff9518"/>
     </linearGradient>
     <linearGradient id="lime" x2="0" y2="1">
-      <stop stop-color="#e4ff9c"/><stop offset=".5" stop-color="#81ce13"/><stop offset="1" stop-color="#10943e"/>
+      <stop stop-color="#f3ffff"/><stop offset=".5" stop-color="#97c8ed"/><stop offset="1" stop-color="#486dbe"/>
     </linearGradient>
     <linearGradient id="glass" x2="0" y2="1">
       <stop stop-color="white"/><stop offset=".5" stop-color="#fff" stop-opacity=".32"/><stop offset=".52" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/>
@@ -29,20 +29,22 @@
   </g>
   <!-- Folder with paper inserts -->
   <g transform="translate(64)">
-    <path d="M7 51 4 13q0-5 5-5h14l7 7h22q5 0 5 5v32Z" fill="url(#gold)" stroke="#c1780a" stroke-width="2"/>
+    <path d="M7 51 4 13q0-5 5-5h14l7 7h22q5 0 5 5v32Z" fill="url(#blue)" stroke="#426699" stroke-width="2"/>
     <rect x="10" y="16" width="42" height="29" rx="3" fill="#bdedff" transform="rotate(-8 32 31)"/>
-    <rect x="11" y="20" width="43" height="29" rx="2" fill="white" stroke="#e5ba57"/>
-    <path d="M6 51l5-22q1-4 5-4h41q5 0 4 5l-6 22q-1 4-6 4H10q-5 0-4-5Z" fill="url(#gold)" stroke="#c07806" stroke-width="2"/>
+    <rect x="11" y="20" width="43" height="29" rx="2" fill="white" stroke="#759ecc"/>
+    <path d="M6 51l5-22q1-4 5-4h41q5 0 4 5l-6 22q-1 4-6 4H10q-5 0-4-5Z" fill="url(#blue)" stroke="#315688" stroke-width="2"/>
     <path d="M9 44l4-14q1-4 5-4h39q4 0 2 5Z" fill="url(#glass)"/>
-    <path d="M12 53h38" stroke="#fff6b3" stroke-width="2"/>
+    <path d="M12 53h38" stroke="#afffff" stroke-width="2"/>
+    <circle cx="43" cy="40" r="8" fill="#e6faff" stroke="#4075aa"/>
+    <circle cx="43" cy="40" r="3" fill="#64abe7"/>
   </g>
   <!-- Three glass server trays -->
   <g transform="translate(128)">
     <g id="tray">
-      <rect x="6" y="17" width="52" height="16" rx="5" fill="url(#lime)" stroke="#247635" stroke-width="2"/>
-      <path d="M7 19 16 7h32l9 12Z" fill="#bcf575" stroke="#45871e"/>
+      <rect x="6" y="17" width="52" height="16" rx="5" fill="url(#lime)" stroke="#36639f" stroke-width="2"/>
+      <path d="M7 19 16 7h32l9 12Z" fill="#dfedff" stroke="#4a709e"/>
       <rect x="7" y="19" width="50" height="11" rx="4" fill="url(#glass)"/>
-      <rect x="13" y="23" width="22" height="4" rx="2" fill="#16664f"/>
+      <rect x="13" y="23" width="22" height="4" rx="2" fill="#26476c"/>
       <circle cx="49" cy="25" r="3" fill="#fff77a" stroke="white"/>
     </g>
     <use href="#tray" y="26"/><use href="#tray" y="13"/>
@@ -73,7 +75,7 @@
   <g transform="translate(128 64)" stroke-width="2">
     <path d="M4 38 12 26H52L60 38V55H4Z" fill="url(#blue)" stroke="#1265b4"/>
     <path d="M6 39H58V53H6Z" fill="url(#glass)"/>
-    <path d="M24 5H40V22H52L32 42 12 22H24Z" fill="url(#lime)" stroke="#28853b"/>
+    <path d="M24 5H40V22H52L32 42 12 22H24Z" fill="url(#lime)" stroke="#305897"/>
     <path d="M27 9H37V19H27Z" fill="url(#glass)"/>
     <circle cx="50" cy="47" r="3" fill="#fff"/>
   </g>

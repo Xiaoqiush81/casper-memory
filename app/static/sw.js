@@ -1,7 +1,7 @@
-const CACHE = "casper-memory-v56";
+const CACHE = "casper-memory-v57";
 // CSS/JS URLs come from the page and are cached on successful fetch; do not
 // maintain a second, easily stale copy of their version numbers here.
-const ASSETS = ["/", "/assets/icon.svg?v=2", "/assets/icon-180.png", "/assets/manifest.webmanifest?v=2"];
+const ASSETS = ["/", "/assets/icon.svg?v=3", "/assets/icon-180.png?v=3", "/assets/manifest.webmanifest?v=3"];
 
 self.addEventListener("install", (event) => event.waitUntil(
   caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
@@ -29,7 +29,7 @@ self.addEventListener("push", event => {
     }),
     self.registration.showNotification("Casper 小家", {
       body: chat ? "爸爸回消息啦，点这里查看。" : "小猪，通知接通啦！",
-      icon: "/assets/icon-192.png",
+      icon: "/assets/icon-192.png?v=3",
       data: { chat },
     }),
   ]));

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 128">
+  <defs>
+    <radialGradient id="sea" cx=".44" cy=".32" r=".68">
+      <stop stop-color="#86f7db"/><stop offset=".65" stop-color="#00afbb"/>
+      <stop offset=".88" stop-color="#05799f"/><stop offset="1" stop-color="#8effdf"/>
+    </radialGradient>
+    <g id="drop">
+      <circle cx="32" cy="32" r="28" fill="url(#sea)" stroke="#167493"/>
+      <path fill="white" opacity=".64" d="M9 27C15 1 50 1 54 23Q40 14 9 27"/>
+      <path fill="none" stroke="#cdfff5" stroke-width="2" d="M29 56Q44 58 52 44"/>
+    </g>
+  </defs>
+  <use href="#drop"/><use href="#drop" x="64"/><use href="#drop" x="128"/><use href="#drop" x="192"/>
+  <use href="#drop" y="64"/><use href="#drop" x="64" y="64"/><use href="#drop" x="128" y="64"/><use href="#drop" x="192" y="64"/>
+  <g fill="#f8ffff" stroke="#08657a" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M32 25Q25 19 15 21V43Q25 41 32 47Q39 41 49 43V21Q39 19 32 25V47"/>
+    <path fill="#dfff8e" d="M78 44V20H91L96 25H112V44Z"/>
+    <path d="M78 44L82 29H115L110 44Z"/>
+    <path fill="#65ce73" d="M95 41Q87 32 105 31Q104 42 95 41Z"/>
+    <path d="M160 14L179 25V41L160 51L141 41V25ZM141 25L160 35L179 25M160 35V51"/>
+    <path fill="#c5ff7f" d="M208 45Q204 21 240 18Q239 51 215 45L232 26Z"/>
+    <circle cx="32" cy="89" r="9"/><path d="M15 109Q32 85 49 109Q32 119 15 109"/>
+    <path fill="#ffed87" d="M91 108Q96 119 101 108M79 107Q85 102 85 94Q86 78 96 81Q108 80 108 95Q108 102 113 107Z"/>
+    <path d="M154 80H166V95H175L160 109L145 95H154ZM143 105V113H177V105" />
+    <path d="M207 96Q207 81 224 81Q241 81 241 95Q241 109 222 108L211 114L213 105Q207 102 207 96Z"/>
+  </g>
+  <path stroke="#009799" stroke-width="4" stroke-linecap="round" d="M217 95h.1M224 95h.1M231 95h.1"/>
+</svg>
