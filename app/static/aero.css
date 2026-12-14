@@ -1,24 +1,27 @@
-/* The landscape is local. Keep it on one stationary surface behind the scroll view. */
+/* One static, locally hosted photograph. Keep the phone clear of the greeting. */
 .theme-presets [data-theme-preset="aero"] { grid-column: 1 / -1; }
 .theme-presets [data-theme-preset="aero"] i {
-  height: 72px; background: url("./aero.svg") center 67% / cover;
+  height: 90px; background: url("./aqua-2003.webp") center 59% / cover;
 }
 :root[data-surface-style="aero"] {
-  --lake: var(--background) url("./aero.svg") center / 100% 100% no-repeat;
-  --ice: linear-gradient(#fffffff5, #ffffffa8 48%, #ffffff50 51%, #ffffffad), var(--panel-soft);
-  --gel: linear-gradient(#ffffffda, #ffffff60 46%, #ffffff06 49%, #ffffff12 68%, #ffffff88);
-  --rim: inset 0 1px 2px white, inset 0 -2px 5px #0075c330, 0 3px 9px #005b9826;
+  --desk: url("./aqua-2003.webp");
+  --ice: linear-gradient(155deg,#fffe,#e6eeffb8 50%,#d3f3ffba 85%,#fff);
+  --gel: linear-gradient(#ffffffde,#fff4 46%,#cdeaff20 51%,#e4ffffae);
+  --rim: inset 0 1px 2px white, inset 0 -2px 5px #4c67a32b, 0 3px 10px #26488024;
 }
-:where([data-surface-style="aero"]) .chat-panel,
-:where([data-surface-style="aero"]) .theme-preview { background: var(--lake); }
-[data-surface-style="aero"] .sidebar.open ~ .chat-panel { background: var(--lake); }
+[data-surface-style="aero"] .chat-panel {
+  container-type: size;
+  --veil: linear-gradient(transparent,transparent);
+  background: var(--veil), #e3edff var(--desk) 56% center / cover no-repeat;
+}
+[data-surface-style="aero"] .theme-preview { background: var(--desk) center 60% / cover; }
 [data-surface-style="aero"] .sidebar {
-  background: linear-gradient(160deg, #fff9, transparent 36%, #72ddff44), var(--panel-soft);
+  background: linear-gradient(145deg,#fffffff0,#e2eeffb5 52%,#c6ebf677),var(--panel);
   box-shadow: inset -1px 0 white; backdrop-filter: none;
 }
 [data-surface-style="aero"] .topbar {
-  background: linear-gradient(#ffffffed, #ffffff85 51%, #d7f5ff9c 52%, #efffffca);
-  border-bottom: 1px solid #fff9; box-shadow: 0 2px 10px #006eab26; backdrop-filter: none;
+  background: linear-gradient(#fffefeee,#f3f8ffbd 75%,#edf6ff91);
+  border-bottom: 1px solid #fffc; box-shadow: 0 2px 10px #32569014; backdrop-filter: none;
 }
 [data-surface-style="aero"] :is(dialog,.composer-box) {
   background: linear-gradient(160deg,#fff,transparent 30%),var(--panel);
@@ -26,7 +29,7 @@
 }
 [data-surface-style="aero"] .composer-box:focus-within { box-shadow: var(--rim), 0 0 0 3px var(--accent-strong); }
 [data-surface-style="aero"] :is(.send-button,.primary,#newChat) {
-  background: var(--gel), var(--accent); color: var(--text); border: 1px solid #0072aa80; box-shadow: var(--rim);
+  background: var(--gel), color-mix(in srgb,var(--accent) 52%,#eafaff); color: var(--text); border: 1px solid #739bc180; box-shadow: var(--rim);
 }
 [data-surface-style="aero"] :is(#settingsButton,.icon-button,.ghost) {
   background: var(--ice); box-shadow: var(--rim);
@@ -42,28 +45,42 @@
 [data-surface-style="aero"] .sidebar .conversation-item.active {
   background: var(--ice); box-shadow: var(--rim);
 }
-[data-surface-style="aero"] .empty-state { padding-bottom: clamp(24px, 10dvh, 110px); }
+[data-surface-style="aero"] .empty-state {
+  place-content: start center; padding: clamp(0px, 10cqh - 42px, 90px) 0 0;
+}
+@container (aspect-ratio > 1) {
+  [data-surface-style="aero"] .empty-state {
+    place-content: center; padding: 0 46cqw 0 0;
+  }
+}
+@media (min-aspect-ratio: 3/2) {
+  [data-surface-style="aero"] .chat-panel {
+    background: var(--veil), linear-gradient(90deg,#e0edff max(0px,100% - 100dvh),transparent calc(100% - 64dvh)),
+      var(--desk) right center / auto 100% no-repeat, #e0edff;
+  }
+}
 [data-surface-style="aero"] .theme-presets [data-theme-preset="aero"] { outline: 2px solid var(--accent); }
-[data-surface-style="aero"] .messages:has(.message) {
-  background: linear-gradient(#e4faff66,#efffff80 62%,transparent);
+[data-surface-style="aero"] .chat-panel:has(.message) {
+  --veil: linear-gradient(#f5f9ff75,#f3f8ffa6 67%,#f3f8ff70);
 }
 :where([data-surface-style="aero"][data-bubble-style="classic"]) .bubble {
   border: 1px solid white; background-image: linear-gradient(#ffffff92,transparent 24px); box-shadow: var(--rim);
 }
-:where([data-surface-style="aero"][data-bubble-style="classic"]) .assistant .bubble { background-color: var(--panel); }
+:where([data-surface-style="aero"][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 94%,transparent); }
 [data-surface-style="aero"] :is(.message-label,.used-memory,#manualMode) {
   background: #f5ffffe6; padding: 4px 10px; border-radius: 16px; color: var(--text);
 }
 [data-surface-style="aero"] #manualMode[aria-pressed=true] { background: var(--user-bubble); }
 [data-surface-style="aero"] .empty-state h2 {
-  text-shadow: 0 1px 2px white, 0 0 14px white; letter-spacing: .04em;
+  text-shadow: 0 1px 3px white, 0 0 14px white; letter-spacing: .06em; font-size: 1.05rem; font-weight: 550;
 }
 [data-surface-style="aero"] .orb {
-  --shine: radial-gradient(ellipse 65% 38% at 47% 18%, white, #ffffff87 54%, transparent 58%);
-  position: relative; width: 112px; height: 112px; border: 1px solid white;
-  background: var(--shine), radial-gradient(ellipse at 55% 88%,#caffea 1%, #5cffe1 15%, #00bde8 38%, #0089db 63%,#005ab9 80%);
-  color: white; font-size: 1.45rem; border-radius: 50%; text-shadow: 0 1px 4px #0070af;
-  box-shadow: inset 0 1px 7px white, inset 0 -4px 14px #0059b9ad, 0 12px 24px #0066be47, 0 0 42px #fff9;
+  --shine: radial-gradient(ellipse 55% 30% at 44% 17%,white,#ffffff70 47%,transparent 56%);
+  position: relative; width: clamp(58px,10cqh,94px); height: auto; aspect-ratio: 1;
+  border: 1px solid white; margin-bottom: 12px; border-radius: 50%;
+  background: var(--shine), radial-gradient(circle at 52% 32%,#ffffff47 26%,#90bbee61 49%,#92f4f3a3 64%,#ffffffed 73%,#8cbadf);
+  color: var(--text); font-size: 1.12rem; text-shadow: 0 1px 3px white;
+  box-shadow: inset 1px 1px 6px white,inset 0 -5px 9px #658bb877,0 8px 12px #547eb043,0 0 18px #fff8;
 }
 [data-surface-style="aero"] .orb::before, [data-surface-style="aero"] .orb::after {
   content: ""; position: absolute; border: 1px solid white; border-radius: inherit;

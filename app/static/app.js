@@ -6,7 +6,7 @@ import { initChat } from "./chat.js?v=51";
 import { initMemoryPanel } from "./memory_panel.js?v=48";
 import { initNotifications } from "./notifications.js?v=2";
 import { initProviderPanel } from "./provider_panel.js?v=48";
-import { initTheme } from "./theme.js?v=50";
+import { initTheme } from "./theme.js?v=52";
 import { initPersonality } from "./personality.js";
 import { importChatGPT } from "./zip_import.js?v=28";
 

@@ -22,12 +22,12 @@ const DEFAULT_STYLE = {
 
 const THEME_PRESETS = {
   aero: {
-    name: "晴空物语",
+    name: "水色未来 · 2003",
     tokens: {
       ...DEFAULT_STYLE,
-      background: "#bcefff", panel: "#f4fcff", panel_soft: "#def4fd", text: "#063c62",
-      muted: "#315c76", accent: "#1da8ec", accent_strong: "#8cefff", secondary: "#076883",
-      user_bubble: "#b7f589", radius: 24, font_family: "rounded", surface_style: "aero",
+      background: "#e1ebfb", panel: "#f7faff", panel_soft: "#e5eefb", text: "#243c62",
+      muted: "#465e80", accent: "#79b2ec", accent_strong: "#b3eaf8", secondary: "#365f8b",
+      user_bubble: "#c2e4ff", radius: 24, font_family: "rounded", surface_style: "aero",
     },
   },
   mansion: {
