@@ -7,16 +7,16 @@
 :root[data-aero] {
   --scene: url("./aqua-2003.webp");
   --haze: #e0edff;
-  --light: #eee7ff;
-  --edge: #729dc658;
-  --glass: linear-gradient(145deg,#ffffffe8,#ffffff70 41%,#fff2 42%,#ffffff8f 87%),
-    linear-gradient(12deg,#c4eaff52,transparent 38%);
-  --well: inset 0 2px 5px #2458991c, 0 1px 0 white;
-  --frost: linear-gradient(145deg,#fffefaf2, color-mix(in srgb,var(--haze) 87%,transparent) 53%,
-    color-mix(in srgb,var(--light) 78%,transparent)), var(--scene) center / cover;
-  --ice: linear-gradient(155deg,#fffe,#e6eeffb8 50%,#d3f3ffba 85%,#fff);
-  --gel: linear-gradient(#ffffffde,#fff4 46%,#cdeaff20 51%,#e4ffffae);
-  --rim: inset 0 1px 2px white, inset 0 -2px 5px #4c67a32b, 0 3px 10px #26488024;
+  --edge: #4a79a958;
+  --glass: linear-gradient(128deg,#fff6,transparent 22%,#fff2 38%,transparent 38.5% 80%,#c3faff4a),
+    linear-gradient(180deg,#fff4,#ffffff09 26%,#ffffff14 80%,#fff6);
+  --well: inset 0 2px 5px #24589930, inset 0 -1px 1px #fff9, 0 1px 0 white;
+  --ice: linear-gradient(160deg,#ffffff9c,#e6eeff38 48%,#a4dfff33 50%,#ffffff82);
+  --gel: linear-gradient(#ffffffbd,#fff3 45%,#2560a314 48%,transparent 70%,#fff7);
+  --rim: inset 0 1px 0 white,inset 2px 1px 3px #fffd,inset -2px -2px 3px #e7ffffa8,
+    inset 0 -5px 8px #5696de28,0 0 0 1px #497caa4a,0 4px 9px #254d8036;
+  --readable: 0 1px 2px #fffe,0 0 6px white;
+  --tint: color-mix(in srgb,var(--haze) 22%,transparent);
 }
 [data-aero] .chat-panel {
   container-type: size;
@@ -25,16 +25,17 @@
 }
 [data-aero] .theme-preview { background: var(--scene) center 60% / cover; }
 [data-aero] .sidebar {
-  background: linear-gradient(145deg,#ffffffed,#e2eeffed 52%,#c6ebf6bc),var(--scene) 64% center / cover;
+  background: linear-gradient(145deg,#ffffffe0,#e2eeff98 52%,#c6ebf686),var(--scene) 64% center / cover;
   box-shadow: inset -1px 0 white; backdrop-filter: none;
 }
 [data-aero] .topbar {
-  background: linear-gradient(#fffefeee,#f3f8ffbd 75%,#edf6ff91);
+  background: linear-gradient(#fff9,#f3f8ff38 75%,#edf6ff61);
   border-bottom: 1px solid #fffc; box-shadow: 0 2px 10px #32569014; backdrop-filter: none;
 }
 [data-aero] .composer-box {
-  background: linear-gradient(160deg,#fff,transparent 30%),var(--panel);
-  border: 1px solid white; box-shadow: var(--rim), 0 8px 26px #00487333;
+  background: var(--glass),#ffffff3d;
+  -webkit-backdrop-filter: blur(3px) saturate(1.3); backdrop-filter: blur(3px) saturate(1.3);
+  border: 1px solid #fffc; box-shadow: var(--rim), 0 8px 26px #00487333;
 }
 [data-aero] .composer-box:focus-within { box-shadow: var(--rim), 0 0 0 3px var(--accent-strong); }
 [data-aero] :is(.send-button,.primary,#newChat) {
@@ -79,14 +80,15 @@
 [data-surface-style="aero"] [data-theme-preset="aero"],
 [data-surface-style="lagoon"] [data-theme-preset="lagoon"] { outline: 2px solid var(--accent); }
 [data-aero] .chat-panel:has(.message) {
-  --veil: linear-gradient(#f5f9ff75,#f3f8ffa6 67%,#f3f8ff70);
+  --veil: linear-gradient(#f5f9ff32,#f3f8ff62 67%,#f3f8ff25);
 }
 :where([data-aero][data-bubble-style="classic"]) .bubble {
-  border: 1px solid white; background-image: linear-gradient(#ffffff92,transparent 24px); box-shadow: var(--rim);
+  border: 1px solid white; background-image: var(--glass); box-shadow: var(--rim);
 }
-:where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 94%,transparent); }
+:where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 51%,transparent); }
+:where([data-aero][data-bubble-style="classic"]) .user .bubble { background-color: color-mix(in srgb,var(--user-bubble) 65%,transparent); }
 [data-aero] :is(.message-label,.used-memory,#manualMode) {
-  background: #f5ffffe6; padding: 4px 10px; border-radius: 16px; color: var(--text);
+  background: #f5ffffa8; padding: 4px 10px; border-radius: 16px; color: var(--text);
 }
 [data-aero] #manualMode[aria-pressed=true] { background: var(--user-bubble); }
 [data-aero] .empty-state h2 {
@@ -132,30 +134,24 @@
 :root[data-surface-style="lagoon"] {
   --scene: url("./lagoon.webp");
   --haze: #d6faff;
-  --light: #dcffdf;
   --edge: #399f985c;
-  --glass: linear-gradient(155deg,#ffffffef,#ffffff9c 46%,#dcffed87 90%,#fff8);
-  --ice: linear-gradient(160deg,#fff,#ffffffad 45%,#a3e9ff88 50%,#e0fffbd9);
-  --rim: inset 0 1px 3px white, inset 0 -3px 7px #039db827, 0 4px 14px #00698925;
+  --tint: #dbfff943;
+  --ice: linear-gradient(160deg,#fff9,#ffffff52 45%,#a3e9ff44 50%,#e0fffb8a);
 }
 [data-surface-style="lagoon"] .sidebar {
-  background: linear-gradient(155deg,#fffffff5,#e4fbfff2 50%,#edfff4cd),var(--scene) center / cover;
+  background: linear-gradient(155deg,#ffffffdc,#e4fbff96 50%,#edfff490),var(--scene) center / cover;
 }
 [data-surface-style="lagoon"] .topbar {
-  background: linear-gradient(#fffffff5,#ffffffbb 55%,#c6f6ff96);
+  background: linear-gradient(#ffffffaa,#ffffff44 55%,#c6f6ff65);
 }
 [data-surface-style="lagoon"] .chat-panel:has(.message) {
-  --veil: linear-gradient(#f5ffff90,#f2fffdac 62%,#edffff77);
+  --veil: linear-gradient(#f5ffff52,#f2fffd72 62%,#edffff40);
 }
 [data-surface-style="lagoon"] .orb {
   background: var(--shine),radial-gradient(circle at 50% 34%,#f4fffebb,#b7fcff88 42%,#58e6edba 55%,#eaffcc 69%,white 75%);
   box-shadow: inset 0 0 8px white,inset 0 -6px 10px #0486978a,0 10px 22px #046fa549;
 }
 [data-surface-style="lagoon"] .empty-state h2 { text-shadow: 0 1px 4px white,0 0 14px white; }
-[data-surface-style="lagoon"] .composer-box {
-  background: linear-gradient(#fff,#f2ffffee 55%,#dffaffed);
-  box-shadow: var(--rim),0 5px 24px #005d7d3d;
-}
 [data-surface-style="lagoon"] :is(.primary,.send-button,#newChat) {
   background: var(--gel),linear-gradient(115deg,var(--accent-strong),var(--accent) 68%,#68e1be);
   border-color: #298ca35c;
@@ -181,22 +177,38 @@
 @keyframes light-ring { from { opacity: 1; } to { transform: scale(1.025,1.2); opacity: 0; } }
 
 /* Dialogs and dedicated library pages */
+/* Blur one surface beneath the controls, never each row of a long list. */
 [data-aero] :is(dialog,#choiceDialog,#library) {
-  background: var(--frost);
-  border: 1px solid #fffe;
+  background: var(--glass),var(--tint);
+  border: 1px solid #fffc; text-shadow: var(--readable);
   box-shadow: var(--rim),0 14px 54px #12326142;
 }
-[data-aero] dialog::backdrop { background: #12375b46; backdrop-filter: blur(4px); }
-[data-aero] #choiceDialog::backdrop { background: #12375b38; backdrop-filter: blur(2px); }
+[data-aero] #library {
+  background: var(--glass),linear-gradient(#fff6,#fff3),var(--scene) center / cover;
+}
+[data-aero] dialog::backdrop {
+  background: #16325c28;
+  -webkit-backdrop-filter: blur(2px) saturate(1.35); backdrop-filter: blur(2px) saturate(1.35);
+}
+[data-aero] body:has(dialog[open]) :is(.chat-panel,.sidebar,#library) > * { opacity: .15; }
+[data-aero] #choiceDialog::backdrop {
+  background: #25416829;
+  -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px);
+}
+[data-aero] :is(.sidebar,.topbar,.message-label,.used-memory,.bubble,dialog button,dialog label,#choiceList) {
+  text-shadow: var(--readable);
+}
+[data-aero] dialog :is(input,textarea)::placeholder { color: var(--muted); opacity: .88; }
 [data-aero] .dialog-head {
-  background: linear-gradient(#fffffff5,#ffffffab),var(--haze);
-  border-bottom: 1px solid white; backdrop-filter: none;
+  background: linear-gradient(#ffffff78,#ffffff30);
+  border-bottom: 1px solid #fff9;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
 [data-aero] .panel-tabs { background: #32608714; box-shadow: var(--well); border: 1px solid #fffa; }
 [data-aero] .panel-tabs::before { box-shadow: var(--rim); border: 1px solid #ffffffe0; }
 [data-aero] :is(.provider-card,.memory-card,.billing-card,.theme-sliders,.theme-colors label,
   .theme-presets button,.recall-sources,.project-item,#libraryChats .conversation-item) {
-  background: var(--glass); border: 1px solid white; border-radius: 18px;
+  background: var(--glass); border: 1px solid #fffb; border-radius: 18px;
   box-shadow: var(--rim); min-width: 0;
 }
 [data-aero] .provider-card.active { border-color: var(--accent); }
@@ -246,7 +258,7 @@
 /* Inset fields and shared option sheet */
 [data-aero] :is(dialog textarea,dialog input:not([type]),dialog input:is([type=text],[type=url],[type=number],[type=password]),
   #choiceSearch,.chat-search,.choice-field select) {
-  background: #ffffffad; border: 1px solid var(--edge); box-shadow: var(--well); border-radius: 15px;
+  background: #ffffff7a; border: 1px solid var(--edge); box-shadow: var(--well); border-radius: 15px;
 }
 [data-aero] :is(dialog textarea,dialog input,.choice-field select):focus-visible {
   outline: 2px solid var(--teal); outline-offset: 2px;
@@ -283,7 +295,8 @@
 [data-aero] .theme-actions {
   position: sticky; bottom: 0; z-index: 1; gap: 8px;
   margin-inline: calc(-1 * var(--panel-space)); padding: 10px var(--panel-space);
-  border-top: 1px solid white; background: linear-gradient(#ffffffb5,var(--panel)),var(--haze);
+  border-top: 1px solid white; background: var(--ice),#ffffff63;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   box-shadow: 0 -5px 20px #2458990c;
 }
 [data-aero] .theme-actions > * { min-height: 44px; padding: 0 7px; }
