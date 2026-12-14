@@ -1,87 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 128" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="blue" x2=".3" y2="1">
-      <stop stop-color="#88f7ff"/><stop offset=".52" stop-color="#159ae3"/><stop offset="1" stop-color="#0150ac"/>
+    <linearGradient id="glass" x2=".32" y2="1">
+      <stop stop-color="white"/><stop offset=".16" stop-color="#9fd3ff" stop-opacity=".7"/>
+      <stop offset=".48" stop-color="white" stop-opacity=".16"/>
+      <stop offset=".85" stop-color="#5094f5" stop-opacity=".68"/><stop offset="1" stop-color="white"/>
     </linearGradient>
-    <linearGradient id="gold" x2=".2" y2="1">
-      <stop stop-color="#fffdb4"/><stop offset=".44" stop-color="#ffdd52"/><stop offset="1" stop-color="#ff9518"/>
-    </linearGradient>
-    <linearGradient id="lime" x2="0" y2="1">
-      <stop stop-color="#f3ffff"/><stop offset=".5" stop-color="#97c8ed"/><stop offset="1" stop-color="#486dbe"/>
-    </linearGradient>
-    <linearGradient id="glass" x2="0" y2="1">
-      <stop stop-color="white"/><stop offset=".5" stop-color="#fff" stop-opacity=".32"/><stop offset=".52" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/>
-    </linearGradient>
-    <radialGradient id="pearl" cx=".35" cy=".25" r=".8">
-      <stop stop-color="white"/><stop offset=".55" stop-color="#ffdae9"/><stop offset="1" stop-color="#e875a4"/>
+    <radialGradient id="core" cx=".37" cy=".29" r=".74">
+      <stop stop-color="white"/><stop offset=".32" stop-color="#94ffff"/>
+      <stop offset=".8" stop-color="#008ed9"/><stop offset="1" stop-color="#3054ab"/>
     </radialGradient>
+    <linearGradient id="edge" x2=".6" y2="1">
+      <stop stop-color="#5375ac"/><stop offset=".4" stop-color="#99cef8"/>
+      <stop offset="1" stop-color="#2b5396"/>
+    </linearGradient>
   </defs>
-  <!-- Bound journal -->
-  <g transform="rotate(-9 32 32)">
-    <rect x="11" y="8" width="43" height="50" rx="6" fill="#044890"/>
-    <rect x="13" y="46" width="39" height="9" rx="4" fill="#efffff"/>
-    <rect x="11" y="5" width="43" height="45" rx="5" fill="url(#blue)" stroke="#0062ba"/>
-    <path d="M17 6v43" stroke="#00619e" stroke-width="4"/>
-    <path d="M20 7v40" stroke="white" opacity=".75"/>
-    <path d="M13 10q0-4 5-4h30q5 0 5 5v8L13 36Z" fill="url(#glass)"/>
-    <path d="M36 13l3 9 10 1-8 6 2 10-8-6-9 5 3-10-7-7 10 1Z" fill="url(#gold)" stroke="white"/>
-    <path d="M38 49h9v13l-5-4-4 4Z" fill="#ff5267"/>
+  <!-- Memory · MiniDisc -->
+  <g transform="translate(0 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M6 14Q6 6 14 6H43L58 21V50Q58 58 50 58H14Q6 58 6 50Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M49 33a17 17 0 1 1-34 0a17 17 0 1 1 34 0M38 33a6 6 0 1 1-12 0a6 6 0 1 1 12 0"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M10 27V15Q10 10 16 10H35M54 41V50Q54 54 49 54H38M19 32L29 20"/>
   </g>
-  <!-- Folder with paper inserts -->
-  <g transform="translate(64)">
-    <path d="M7 51 4 13q0-5 5-5h14l7 7h22q5 0 5 5v32Z" fill="url(#blue)" stroke="#426699" stroke-width="2"/>
-    <rect x="10" y="16" width="42" height="29" rx="3" fill="#bdedff" transform="rotate(-8 32 31)"/>
-    <rect x="11" y="20" width="43" height="29" rx="2" fill="white" stroke="#759ecc"/>
-    <path d="M6 51l5-22q1-4 5-4h41q5 0 4 5l-6 22q-1 4-6 4H10q-5 0-4-5Z" fill="url(#blue)" stroke="#315688" stroke-width="2"/>
-    <path d="M9 44l4-14q1-4 5-4h39q4 0 2 5Z" fill="url(#glass)"/>
-    <path d="M12 53h38" stroke="#afffff" stroke-width="2"/>
-    <circle cx="43" cy="40" r="8" fill="#e6faff" stroke="#4075aa"/>
-    <circle cx="43" cy="40" r="3" fill="#64abe7"/>
+  <!-- Project · acrylic document stand -->
+  <g transform="translate(64 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M6 44V17Q6 12 12 12H23L30 18H49Q55 18 55 24V47L49 55H12Q6 55 6 44Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M15 44L12 23L43 5L48 35ZM6 53L14 30H61L52 53Q51 56 45 56H10Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M17 25L40 12M16 34H55M13 50L17 39M28 52H46"/>
   </g>
-  <!-- Three glass server trays -->
-  <g transform="translate(128)">
-    <g id="tray">
-      <rect x="6" y="17" width="52" height="16" rx="5" fill="url(#lime)" stroke="#36639f" stroke-width="2"/>
-      <path d="M7 19 16 7h32l9 12Z" fill="#dfedff" stroke="#4a709e"/>
-      <rect x="7" y="19" width="50" height="11" rx="4" fill="url(#glass)"/>
-      <rect x="13" y="23" width="22" height="4" rx="2" fill="#26476c"/>
-      <circle cx="49" cy="25" r="3" fill="#fff77a" stroke="white"/>
-    </g>
-    <use href="#tray" y="26"/><use href="#tray" y="13"/>
+  <!-- Model · orbital processor -->
+  <g transform="translate(128 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M32 7C56 7 67 41 45 54C22 69-4 43 11 19Q18 7 32 7Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M43 32a11 11 0 1 1-22 0a11 11 0 1 1 22 0M13 26C-23 66 75 30 51 17C89 26-21 82 13 26Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M15 23Q21 11 35 12M43 50L48 45"/>
   </g>
-  <!-- Pearl palette and paintbrush -->
-  <g transform="translate(192)">
-    <path d="M53 29C44 31 38 37 43 44S44 58 33 58C-8 58-4 4 32 5 56 5 68 26 53 29Z" fill="url(#pearl)" stroke="#b54780" stroke-width="2"/>
-    <circle cx="15" cy="30" r="6" fill="url(#blue)"/><circle cx="25" cy="17" r="6" fill="url(#lime)"/>
-    <circle cx="41" cy="17" r="6" fill="url(#gold)"/><circle cx="20" cy="45" r="5" fill="#fe4767"/>
-    <path d="M60 6Q67 6 34 46L28 41Z" fill="url(#blue)" stroke="#125899"/>
-    <path d="m28 41 6-7 6 5-6 7Z" fill="white"/>
-    <path d="M34 46q-2 9-15 8 5-3 6-10 1-6 9 2Z" fill="#874422"/>
+  <!-- Theme · prism -->
+  <g transform="translate(192 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M26 7Q32 0 38 7L60 47Q62 55 53 55H11Q2 55 5 47Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M31 14L38 39L13 48ZM38 39L50 49H21Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M12 42L29 10M38 16L54 46M24 52H40"/>
   </g>
-  <!-- Profile, bell, import and message -->
-  <g transform="translate(0 64)" stroke="#52699b" stroke-width="1.5">
-    <circle cx="32" cy="32" r="28" fill="url(#blue)"/>
-    <path d="M9 47Q11 34 32 34T55 47Q32 69 9 47Z" fill="url(#pearl)"/>
-    <circle cx="32" cy="23" r="13" fill="#ffecd6"/>
-    <ellipse cx="32" cy="20" rx="22" ry="14" stroke="none" fill="url(#glass)"/>
+  <!-- Persona · portrait lens -->
+  <g transform="translate(0 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M57 32a25 26 0 1 1-50 0a25 26 0 1 1 50 0"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M42 24a10 10 0 1 1-20 0a10 10 0 1 1 20 0M15 46Q32 26 49 46Q32 60 15 46Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M12 31Q13 15 28 11M51 29V36"/>
   </g>
-  <g transform="translate(64 64) rotate(10 32 32)" stroke="#ab610d" stroke-width="2">
-    <circle cx="32" cy="52" r="7" fill="#f79723"/>
-    <circle cx="32" cy="10" r="5" fill="url(#gold)"/>
-    <path d="M6 48Q15 41 15 29C15 4 49 4 49 29Q49 40 58 48Q61 55 6 51Z" fill="url(#gold)"/>
-    <path d="M20 33Q20 20 28 18" stroke="white" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <path d="M10 46H54" stroke="#fffcbf"/>
+  <!-- Alerts · pager -->
+  <g transform="translate(64 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M5 21Q5 12 14 12H50Q59 12 59 21V43Q59 52 50 52H14Q5 52 5 43Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M13 20H51V39H13ZM38 43H51V48H38Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M10 32V21Q10 16 16 16H42M18 30H24L29 24L34 34L39 29H46"/>
   </g>
-  <g transform="translate(128 64)" stroke-width="2">
-    <path d="M4 38 12 26H52L60 38V55H4Z" fill="url(#blue)" stroke="#1265b4"/>
-    <path d="M6 39H58V53H6Z" fill="url(#glass)"/>
-    <path d="M24 5H40V22H52L32 42 12 22H24Z" fill="url(#lime)" stroke="#305897"/>
-    <path d="M27 9H37V19H27Z" fill="url(#glass)"/>
-    <circle cx="50" cy="47" r="3" fill="#fff"/>
+  <!-- Import · drive -->
+  <g transform="translate(128 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M6 36L14 16H50L58 36V51Q58 56 53 56H11Q6 56 6 51Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M25 5H39V22H49L32 39L15 22H25ZM13 44H51V50H13Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M10 39L14 31M28 9V21M35 53H49"/>
   </g>
+  <!-- Chat · monitor -->
   <g transform="translate(192 64)">
-    <path d="M6 28Q6 5 32 5T59 28Q59 50 32 50L14 60 17 47Q6 44 6 28Z" fill="url(#blue)" stroke="#3676ad" stroke-width="2"/>
-    <ellipse cx="32" cy="20" rx="22" ry="13" fill="url(#glass)"/>
-    <g fill="white"><circle cx="19" cy="29" r="4"/><circle cx="32" cy="29" r="4"/><circle cx="45" cy="29" r="4"/></g>
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M5 15Q5 8 12 8H52Q59 8 59 15V39Q59 46 52 46H38L21 58V46H12Q5 46 5 39Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M12 16H52V38H12Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M11 12H38M18 26H21M30 26H33M42 26H45"/>
   </g>
 </svg>

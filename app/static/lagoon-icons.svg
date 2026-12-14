@@ -1,28 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 128" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <radialGradient id="sea" cx=".44" cy=".32" r=".68">
-      <stop stop-color="#86f7db"/><stop offset=".65" stop-color="#00afbb"/>
-      <stop offset=".88" stop-color="#05799f"/><stop offset="1" stop-color="#8effdf"/>
+    <linearGradient id="glass" x2=".32" y2="1">
+      <stop stop-color="white"/><stop offset=".16" stop-color="#69e7df" stop-opacity=".7"/>
+      <stop offset=".48" stop-color="white" stop-opacity=".16"/>
+      <stop offset=".85" stop-color="#15bfa5" stop-opacity=".68"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <radialGradient id="core" cx=".37" cy=".29" r=".74">
+      <stop stop-color="white"/><stop offset=".32" stop-color="#dcff83"/>
+      <stop offset=".8" stop-color="#63c627"/><stop offset="1" stop-color="#178073"/>
     </radialGradient>
-    <g id="drop">
-      <circle cx="32" cy="32" r="28" fill="url(#sea)" stroke="#167493"/>
-      <path fill="white" opacity=".64" d="M9 27C15 1 50 1 54 23Q40 14 9 27"/>
-      <path fill="none" stroke="#cdfff5" stroke-width="2" d="M29 56Q44 58 52 44"/>
-    </g>
+    <linearGradient id="edge" x2=".6" y2="1">
+      <stop stop-color="#039a99"/><stop offset=".4" stop-color="#51cdbd"/>
+      <stop offset="1" stop-color="#007572"/>
+    </linearGradient>
   </defs>
-  <use href="#drop"/><use href="#drop" x="64"/><use href="#drop" x="128"/><use href="#drop" x="192"/>
-  <use href="#drop" y="64"/><use href="#drop" x="64" y="64"/><use href="#drop" x="128" y="64"/><use href="#drop" x="192" y="64"/>
-  <g fill="#f8ffff" stroke="#08657a" stroke-width="1.6" stroke-linejoin="round">
-    <path d="M32 25Q25 19 15 21V43Q25 41 32 47Q39 41 49 43V21Q39 19 32 25V47"/>
-    <path fill="#dfff8e" d="M78 44V20H91L96 25H112V44Z"/>
-    <path d="M78 44L82 29H115L110 44Z"/>
-    <path fill="#65ce73" d="M95 41Q87 32 105 31Q104 42 95 41Z"/>
-    <path d="M160 14L179 25V41L160 51L141 41V25ZM141 25L160 35L179 25M160 35V51"/>
-    <path fill="#c5ff7f" d="M208 45Q204 21 240 18Q239 51 215 45L232 26Z"/>
-    <circle cx="32" cy="89" r="9"/><path d="M15 109Q32 85 49 109Q32 119 15 109"/>
-    <path fill="#ffed87" d="M91 108Q96 119 101 108M79 107Q85 102 85 94Q86 78 96 81Q108 80 108 95Q108 102 113 107Z"/>
-    <path d="M154 80H166V95H175L160 109L145 95H154ZM143 105V113H177V105" />
-    <path d="M207 96Q207 81 224 81Q241 81 241 95Q241 109 222 108L211 114L213 105Q207 102 207 96Z"/>
+  <!-- Memory · pearl -->
+  <g transform="translate(0 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M19 51C-5 29 4 15 15 17Q18 5 26 11Q32 2 38 11Q46 5 49 17C62 13 68 32 45 51Q32 61 19 51Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M43 38a11 11 0 1 1-22 0a11 11 0 1 1 22 0M12 43Q32 56 52 43Q32 68 12 43Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M10 26L16 34M21 15L24 24M32 11V20M43 15L40 24M54 26L48 34"/>
   </g>
-  <path stroke="#009799" stroke-width="4" stroke-linecap="round" d="M217 95h.1M224 95h.1M231 95h.1"/>
+  <!-- Projects · terrarium -->
+  <g transform="translate(64 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M8 29Q3 29 5 37L10 52Q11 57 18 57H47Q54 57 55 52L60 35Q61 29 56 29ZM11 29V22Q11 17 16 17H26L32 23H51V29"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M30 44Q34 27 15 27Q14 40 30 39ZM31 34Q25 10 54 6Q55 30 35 30L33 45H30Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M10 33L15 50M23 53H44M36 23L47 13"/>
+  </g>
+  <!-- Model · molecular cluster -->
+  <g transform="translate(128 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M18 21Q18 4 32 4Q46 4 46 21Q46 28 54 32Q66 41 56 53Q49 62 37 55Q32 51 26 55Q11 63 6 49Q1 37 14 30Q18 28 18 21Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M40 18a8 8 0 1 1-16 0a8 8 0 1 1 16 0M26 43a8 8 0 1 1-16 0a8 8 0 1 1 16 0M54 43a8 8 0 1 1-16 0a8 8 0 1 1 16 0"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M27 9Q33 6 39 11M11 51L16 54M51 54L55 50"/>
+  </g>
+  <!-- Theme · water lily -->
+  <g transform="translate(192 0)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M32 54Q5 51 4 24Q17 22 24 29L32 11L40 29Q48 22 60 24Q59 51 32 54Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M32 49Q10 31 32 5Q54 31 32 49Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M9 29Q12 42 24 46M55 29L49 39M27 31L31 17"/>
+  </g>
+  <!-- Persona · dolphin -->
+  <g transform="translate(0 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M5 40Q17 16 29 18L23 8Q34 7 41 19Q58 22 58 35Q44 26 34 46Q17 65 5 40Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M12 40Q26 21 47 25Q31 28 28 45Q18 55 12 40Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M15 32L24 24M39 23L46 24"/>
+  </g>
+  <!-- Alerts · lily bell -->
+  <g transform="translate(64 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M9 45Q18 38 17 27Q17 13 32 13Q47 13 47 27Q46 38 55 45Q32 57 9 45Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M31 17Q26 1 48 5Q45 17 31 17ZM23 48Q32 51 41 48Q39 61 30 59Q23 57 23 48Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M22 32Q21 20 31 18M17 44L27 46"/>
+  </g>
+  <!-- Import · rain -->
+  <g transform="translate(128 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M32 4C22 16 10 29 15 40Q32 59 49 40C54 29 42 16 32 4Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M28 20H36V32H43L32 44L21 32H28ZM7 45Q32 61 57 45Q57 59 32 59Q7 59 7 45Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M19 33L23 24M40 47L45 42"/>
+  </g>
+  <!-- Chat · bubbles -->
+  <g transform="translate(192 64)">
+    <path fill="url(#glass)" stroke="url(#edge)" stroke-width="2.4" d="M6 29Q6 8 30 8Q54 8 54 29Q54 48 31 48L14 57L17 45Q6 40 6 29Z"/>
+    <path fill="url(#core)" fill-rule="evenodd" stroke="url(#edge)" stroke-width="1.2" d="M59 45a12 12 0 1 1-24 0a12 12 0 1 1 24 0M16 26H41V31H16Z"/>
+    <path fill="none" stroke="white" stroke-width="2.8" d="M12 24Q15 14 28 13M41 42L45 39"/>
+  </g>
 </svg>

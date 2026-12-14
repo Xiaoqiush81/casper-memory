@@ -5,7 +5,7 @@
   height: 90px; background: url("./aqua-2003.webp") center 59% / cover;
 }
 :root[data-aero] {
-  --icons: url("./aero-icons.svg?v=57");
+  --icons: url("./aero-icons.svg?v=58");
   --scene: url("./aqua-2003.webp");
   --haze: #e0edff;
   --edge: #4a79a958;
@@ -132,7 +132,7 @@
 
 /* 晴氧湾 */
 :root[data-surface-style="lagoon"] {
-  --icons: url("./lagoon-icons.svg");
+  --icons: url("./lagoon-icons.svg?v=58");
   --scene: url("./lagoon.webp");
   --haze: #d6faff;
   --edge: #399f985c;
