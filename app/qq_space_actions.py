@@ -121,6 +121,10 @@ async def publish(
 
 @router.post("/interact")
 async def interact(item: Interaction):
+    return await interaction(item)
+
+
+async def interaction(item, *, authorize=None):
     if (item.action == "comment") != bool(item.content) or (
         item.reply and item.action != "comment"
     ):
@@ -138,4 +142,6 @@ async def interact(item: Interaction):
             params.update(comment_id=parent["comment_id"], comment_uin=parent["uin"])
     else:
         params["abstime"] = post["time"]
-    return await submit(item.request_id, item.sid, peer, item.action + "_qzone", params)
+    return await submit(
+        item.request_id, item.sid, peer, item.action + "_qzone", params, authorize=authorize
+    )

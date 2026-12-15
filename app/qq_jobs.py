@@ -36,7 +36,7 @@ def jobs():
             FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
             JOIN channel_sessions s ON e.chat=s.chat
             WHERE e.account=? AND r.state='generating'
-              AND json_extract(e.details,'$.phase') IN ('waiting','running') ORDER BY e.seq""",
+              AND json_extract(e.details,'$.phase') IN ('waiting','running','command','changed','review') ORDER BY e.seq""",
             (qq.owner().account,),
         )
         result = [{**dict(r), "key": "job-" + str(r["seq"])} for r in active]

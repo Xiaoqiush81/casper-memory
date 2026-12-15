@@ -92,7 +92,9 @@ def route(binding, event):
             quote = str(data.get("id", ""))
             body.append("[引用消息 " + (quote if quote.lstrip("-").isdigit() else "?") + "]")
         elif kind == "mface":
-            body.append("[商城表情 " + str(data.get("text") or data.get("summary") or "未命名")[:60] + "]")
+            body.append(
+                "[商城表情 " + str(data.get("text") or data.get("summary") or "未命名")[:60] + "]"
+            )
         elif kind == "face":
             body.append("[QQ表情 " + str(data.get("id", ""))[:8] + "]")
         else:
@@ -305,6 +307,8 @@ def enqueue(binding, incoming, refs=None, *, reply=None):
                       (SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=?)""",
             (*key, binding.chat, text, time.time(), *key),
         )
+        if reply and not binding.guest and insert.rowcount:
+            db.execute("INSERT INTO qq_owner_quotes VALUES (?,?)", (insert.lastrowid, reply))
         if reply and binding.guest and insert.rowcount:
             # QQ group reply ids may lack the sender. Ambiguous matches stay unresolved.
             db.execute(
@@ -321,6 +325,21 @@ def enqueue(binding, incoming, refs=None, *, reply=None):
                 "INSERT INTO qq_media VALUES (?,?)",
                 (insert.lastrowid, json.dumps(refs)),
             )
+
+
+def owner_quote(binding, remote):
+    # Never resolve cross-chat references or stale/ambiguous QQ message IDs.
+    with database() as db:
+        rows = db.execute(
+            """SELECT DISTINCT m.id,substr(m.content,1,800) body FROM qq_events e
+            JOIN visible_messages m ON m.conversation_id=e.chat
+            AND m.id=CASE WHEN e.event_id=? THEN json_extract(e.details,'$.user_id')
+                WHEN EXISTS (SELECT 1 FROM json_each(e.details,'$.acks') a WHERE CAST(a.value AS TEXT)=?)
+                THEN json_extract(e.details,'$.reply_id') END
+            WHERE e.account=? AND e.peer=? AND e.chat=? LIMIT 2""",
+            (remote, remote, binding.account, binding.peer, binding.chat),
+        ).fetchall()
+    return rows[0]["body"] if len(rows) == 1 else None
 
 
 def finish_reminder(binding, mid, expected, draft):
@@ -408,19 +427,28 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             trace.data["phase"] = phase
         return mark("generating")
 
+    trace.loop = asyncio.get_running_loop()
+
     async def notify(phase):
         # Only observable transitions. No model reasoning, commands or file names.
         from .qq_controls import read
 
-        if phase == "review" and time.time() - arrived < 15:
+        if phase in ("command", "changed", "review") and time.time() - arrived < 15:
             return
-        if not read(binding.account).progress or not progress(phase):
+        if phase in ("command", "changed") and trace.data.get("phase") != "running":
             return
-        if binding.guest and contacts.policy(binding.contact()) != policy:
+        if not progress(phase) or not read(binding.account).progress:
+            return
+        try:
+            if binding.guest and contacts.policy(binding.contact()) != policy:
+                return
+        except ValueError:
             return
         messages = {
             "waiting": "收到，正在等前一个任务结束。",
             "running": "开始处理这项委派了，做完告诉你结果。",
+            "command": "已经跑完第一步检查，还在处理。",
+            "changed": "已经写入了改动，最终结果等验证完再说。",
             "review": "执行结束了，正在核对结果。",
             "failed": "这次委派中断了，结果还没确认。请先核对再重试。",
         }
@@ -535,7 +563,12 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     )
 
                 turn = await run_turn(
-                    binding.chat, text, channel="qq", attachment_ids=files, action_active=active
+                    binding.chat,
+                    text,
+                    channel="qq",
+                    attachment_ids=files,
+                    action_active=active,
+                    reference=owner_quote(binding, quote) if quote else None,
                 )
         except InputTooLong:
             trace.data["error"] = "InputTooLong"
@@ -553,11 +586,12 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 turn.message = save_check_in(binding.chat, turn)
         if not mark("sending"):
             return
+        trace.data.pop("phase", None)
         failure = "unknown"
         confirmed = 0
-        sticker = getattr(turn,"sticker",None)
-        only_sticker = sticker and turn.message["content"]=="[表情]"
-        for part in (() if only_sticker else bubbles(turn.message)):
+        sticker = getattr(turn, "sticker", None)
+        only_sticker = sticker and turn.message["content"] == "[表情]"
+        for part in () if only_sticker else bubbles(turn.message):
             if binding.guest:
                 if contacts.policy(binding.contact()) != policy:
                     mark("failed")
@@ -583,7 +617,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     )
         if sticker and mark("sending"):
             from .qq_stickers import send
-            trace.data.setdefault("acks",[]).append(await send(client,binding,sticker))
+
+            trace.data.setdefault("acks", []).append(await send(client, binding, sticker))
             trace.stamp("first_ack")
         trace.stamp("sent")
         mark("sent", delivered=turn.message["id"])
@@ -603,8 +638,8 @@ async def consume(binding, signal, client):
         signal.clear()
         with database() as db:
             row = db.execute(
-                """SELECT event_id,body,arrived,refs,token FROM qq_inbox LEFT JOIN qq_media USING(seq)
-                LEFT JOIN qq_quotes USING(seq)
+                """SELECT event_id,body,arrived,refs,coalesce(token,remote) AS token FROM qq_inbox LEFT JOIN qq_media USING(seq)
+                LEFT JOIN qq_quotes USING(seq) LEFT JOIN qq_owner_quotes USING(seq)
                 WHERE account=? AND peer=? AND chat=? ORDER BY qq_inbox.seq LIMIT 1""",
                 (binding.account, binding.peer, binding.chat),
             ).fetchone()
@@ -665,17 +700,15 @@ def recall_notice(event, account):
 
 
 async def run_reminders(account, schedule, client):
-    from .qq_account import apply
-    from .qq_controls import read
+    from .qq_account import rotate
     from .qq_space_activity import consider
 
     while True:
         await asyncio.sleep(300)
         if enabled() and status["connected"] and status["matched"]:
             try:
-                if read(account).auto_look:
-                    await apply(client)
-            except (OSError, KeyError, ValueError, httpx.HTTPError) as error:
+                await rotate(client)
+            except Exception as error:  # noqa: BLE001 - isolate optional model and bridge failures
                 log.warning("QQ profile update unconfirmed (%s)", type(error).__name__)
             for row, mid in contacts.reminders(account):
                 target = (

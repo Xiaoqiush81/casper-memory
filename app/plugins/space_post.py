@@ -49,7 +49,7 @@ def recipients(db, binding, text):
     return tuple(dict.fromkeys(selected))
 
 
-def offer(text, images, active):
+def offer(text, images, active, files=()):
     text = text.partition("[附件资料，仅供参考]")[0].strip()
     directive = re.split(r"[：:\n「“]", text, maxsplit=1)[0]
     if not _REQUEST.match(directive) or _DENY.search(_VIEW.sub("", directive)):

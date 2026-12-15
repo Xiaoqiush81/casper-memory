@@ -373,6 +373,9 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
     asyncio.run(incoming())
     assert len(sent) == len(decisions) == 2 and len(replies) == 1
     assert "仅自己可见" in replies[0]
+    assert qq.owner_quote(binding, "123") == "把刚刚那个笑话发空间"
+    assert qq.owner_quote(binding, "42") == replies[0]
+    assert qq.owner_quote(qq.Binding(binding.account, "99999", binding.chat), "42") is None
     assert sent[-1] == ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 64})
 
 
@@ -479,3 +482,72 @@ def test_owner_recall_during_composition(owner_chat, monkeypatch):
 
     asyncio.run(incoming())
     assert not sent
+
+
+def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
+    import json
+
+    from app import qq_controls
+    from app.plugins import actions
+    from app.services import contacts
+
+    binding, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+
+    def available(text):
+        return actions.offers(text, [], lambda db: True)
+
+    def run(menu, key, args, req="turn"):
+        return asyncio.run(
+            actions.dispatch(menu, req, json.dumps({"action": "call", "name": key, "args": args}))
+        )
+
+    assert not available("如何换头像？")
+    assert not available("不要改昵称")
+    change = available("想看粑粑自己换头像和名字")
+    assert set(change) == {"profile.update"}
+    assert "不完整" in run(change, "profile.update", {"nickname": "测试"})
+    assert "头像" in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look")
+    assert sent[-1][0] == "set_qq_avatar"
+    assert "最近" in run(available("看看你的空间"), "space.read", {})
+    assert "已受理" in run(available("点赞你的空间最新一条说说"), "space.interact", {})
+    assert sent[-1][0] == "like_qzone"
+    assert "唯一" in run(available("给小蓝发消息：早"), "message.send", {"text": "早"})
+    contacts.upsert(
+        binding.account,
+        contacts.NewContact(alias="小蓝", scene="friend", peer="10005", enabled=True),
+    )
+    send = available("给小蓝发消息：早")
+    run(send, "message.send", {"text": "早"})
+    assert sent[-1] == (
+        "send_private_msg",
+        {"user_id": 10005, "message": [{"type": "text", "data": {"text": "早"}}]},
+    )
+    assert "已处理" in run(send, "message.send", {"text": "早"})
+    qq_controls.save(qq_controls.Controls(messaging=False))
+    assert "权限" in run(send, "message.send", {"text": "早"}, "new")
+    assert not available("给小蓝发消息：早")
+
+
+def test_actions_combine_once():
+    import json
+
+    from app.plugins import actions
+
+    calls = []
+
+    async def record(rid, args):
+        calls.append(rid)
+        return "OK"
+
+    menu = {key: actions.Action(key, "", record) for key in ("profile", "send")}
+
+    def run(names):
+        raw = json.dumps({"calls": [{"action": "call", "name": n, "args": {}} for n in names]})
+        return asyncio.run(actions.dispatch(menu, "turn", raw))
+
+    assert "未执行" in run(["profile", "profile"])
+    assert "未执行" in run(["profile", "missing"])
+    assert not calls
+    assert run(["profile", "send"]) == "OK\nOK"
+    assert len(calls) == 2

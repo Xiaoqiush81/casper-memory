@@ -3,7 +3,7 @@ import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
 import { initLibrary } from "./library.js?v=95";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=114";
+import { initChat } from "./chat.js?v=115";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=77";
 import { initProviderPanel } from "./provider_panel.js?v=79";
@@ -225,7 +225,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=114")).openChannels(); }
+  try { (await import("./channel_panel.js?v=115")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);

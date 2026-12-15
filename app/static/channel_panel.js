@@ -55,9 +55,9 @@ async function jobs(){
     host.hidden=!data.length;
     host.replaceChildren(...data.map(job=>{
       const card=el("article",null,"qqCard");
-      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中"}[job.phase];
+      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果"}[job.phase];
       card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
-      if(job.phase!=="running") card.append(button("取消等待",async e=>{
+      if(["waiting","queued"].includes(job.phase)) card.append(button("取消等待",async e=>{
         if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
         e.currentTarget.disabled=true;
         try {
@@ -495,7 +495,7 @@ if(controls) {
     if(!preferences) return;
     const value={...preferences};
     for(const node of controls.elements) {
-      if(node.name) value[node.name]=node.type==="checkbox"?node.checked:Number(node.value);
+      if(node.name) value[node.name]=node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value.trim();
     }
     if(value.posts>value.decisions) return feedback("每天发布条数不能多于考虑次数。");
     const fields=controls.querySelector("fieldset");

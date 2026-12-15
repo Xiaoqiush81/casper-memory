@@ -125,20 +125,29 @@ class CodexRunner:
                     command.extend(["--image", str(file)])
             command.append("-")
             try:
-                result = subprocess.run(
-                    command,
-                    input=prompt,
-                    cwd=temp_dir
+                from . import turn_metrics
+
+                trace = turn_metrics.current.get()
+                cwd = (
+                    temp_dir
                     if (isolated and not collaboration) or search == "required"
-                    else self.workdir,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=self.timeout,
-                    check=False,
+                    else self.workdir
                 )
+                if trace and trace.notify and trace.data.get("phase") == "running":
+                    result = _observed(command, prompt, cwd, env, self.timeout, trace)
+                else:
+                    result = subprocess.run(
+                        command,
+                        input=prompt,
+                        cwd=cwd,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=self.timeout,
+                        check=False,
+                    )
             except subprocess.TimeoutExpired as error:
                 raise TimeoutError("Codex 执行超时") from error
 
@@ -158,7 +167,8 @@ class CodexRunner:
             if not content:
                 raise RuntimeError("Codex 返回了空结果")
             usage = next(
-                (e.get("usage") for e in reversed(events) if e.get("type") == "turn.completed"), None
+                (e.get("usage") for e in reversed(events) if e.get("type") == "turn.completed"),
+                None,
             )
             return CodexResult(content, _thread_id(events), usage)
 
@@ -194,3 +204,61 @@ def _error(events: list[dict[str, object]]) -> str | None:
         if isinstance(value, dict) and isinstance(value.get("message"), str):
             return value["message"]
     return None
+
+
+def _observed(command, prompt, cwd, env, timeout, trace):
+    """Drain CLI events while the normal subprocess timeout remains in force."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    def drain(stream):
+        kept = []
+        for line in stream:
+            for event in _events(line):
+                if event.get("type") != "item.completed":
+                    kept.append(line)
+                    continue
+                item = event.get("item") or {}
+                if item.get("type") == "web_search":
+                    kept.append(line)
+                    continue
+                phase = {"command_execution": "command", "file_change": "changed"}.get(
+                    item.get("type")
+                )
+                if not phase or item.get("status") != "completed":
+                    continue
+                asyncio.run_coroutine_threadsafe(trace.progress(phase), trace.loop)
+        return "".join(kept)
+
+    with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as errors:
+        source.write(prompt.encode("utf-8"))
+        source.seek(0)
+        with (
+            subprocess.Popen(
+                command,
+                stdin=source,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                cwd=cwd,
+                env=env,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ) as process,
+            ThreadPoolExecutor(1) as pool,
+        ):
+            output = pool.submit(drain, process.stdout)
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            errors.seek(0)
+            return subprocess.CompletedProcess(
+                command,
+                process.returncode,
+                output.result(),
+                errors.read().decode("utf-8", "replace"),
+            )
