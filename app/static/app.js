@@ -412,7 +412,7 @@ document.addEventListener("visibilitychange", () => syncChats());
 window.addEventListener("online", () => syncChats());
 initNotifications({ $, api, toast, openNotificationChat, syncChats });
 // Decoration failures must not interrupt chat startup or notification navigation.
-import("./effects.js?v=92").then(module => module.initEffects()).catch(error => {
+import("./effects.js?v=94").then(module => module.initEffects()).catch(error => {
   console.warn("装饰效果不可用", error);
   $("#effectHint").textContent = "效果组件未载入，暂用静态背景。";
   document.querySelectorAll(".environment input").forEach(input => input.disabled = true);

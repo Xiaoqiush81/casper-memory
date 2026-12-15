@@ -7,9 +7,9 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
   const events = new EventTarget(), frames = new Map();
   const touch = Object.assign(new EventTarget(), {matches:true});
   const rect = {left:0,top:0,width:44,height:44,bottom:44};
-  let canvas, draws = 0, releases = 0, selector;
+  let dialog = null, canvas, draws = 0, releases = 0, selector;
   const pane = {
-    matches: () => true, getBoundingClientRect: () => rect, querySelector: () => canvas,
+    matches: () => !dialog, getBoundingClientRect: () => rect, querySelector: () => canvas,
     append: node => {canvas = node;},
   };
   const chat = {
@@ -17,8 +17,8 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
     querySelectorAll: query => {selector = query; return [pane];},
   };
   const document = Object.assign(events, {
-    documentElement: {dataset:{surfaceStyle:"aero"},hasAttribute:()=>true},
-    querySelector: q => q === "dialog[open]" ? null : chat,
+    documentElement: {...chat,dataset:{surfaceStyle:"aero"},hasAttribute:()=>true},
+    querySelector: q => q === "dialog[open]" ? dialog : q === ".chat-panel" ? chat : null,
     querySelectorAll: q => q === ".lens" && canvas ? [canvas] : [],
     createElement: () => ({
       remove(){ canvas = null; },
@@ -27,7 +27,7 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
   });
   const gl = {
     canvas:new EventTarget(), getUniformLocation(){}, texImage2D(){}, viewport(){},
-    uniform1i(_,value){assert.equal(value,1);}, uniform2f(){}, uniform3f(){}, uniform1f(){}, drawArrays(){},
+    uniform1i(_,value){assert.equal(value,dialog ? 0 : 1);}, uniform2f(){}, uniform3f(){}, uniform1f(){}, drawArrays(){},
     getExtension: () => ({loseContext(){releases++;}}),
   };
   class Observer {observe(){} disconnect(){}}
@@ -52,10 +52,21 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
   document.dispatchEvent(new Event("scrollend"));
   tick();
   assert.equal(draws,1);
+  dialog = chat;
+  canvas = null;
+  document.dispatchEvent(new Event("scrollend"));
+  tick();
+  assert.match(selector,/choice-field/);
+  assert.match(selector,/panel-tabs/);
+  assert.match(selector,/theme-actions/);
+  assert.match(selector,/pluginOptions/);
+  assert.doesNotMatch(selector,/memory-card|conversation-item/);
+  assert.equal(draws,2);
   touch.matches=false;
   touch.dispatchEvent(new Event("change"));
+  document.dispatchEvent(new Event("scroll"));
   tick();
-  assert.match(selector,/provider-card/);
+  assert.equal(draws,2);
   dispose();
   dispose();
   assert.equal(canvas,null);

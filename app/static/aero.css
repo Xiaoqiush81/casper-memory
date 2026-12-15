@@ -121,7 +121,7 @@
   --veil: linear-gradient(#f5f9ff32,#f3f8ff62 67%,#f3f8ff25);
 }
 :where([data-aero][data-bubble-style="classic"]) .bubble {
-  border: 1px solid white; background-image: var(--glass); box-shadow: var(--rim);
+  border: 1px solid #ffffff80; background-image: var(--glass); box-shadow: var(--rim);
 }
 :where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 51%,transparent); }
 :where([data-aero][data-bubble-style="classic"]) .user .bubble { background-color: color-mix(in srgb,var(--user-bubble) 65%,transparent); }
@@ -244,7 +244,7 @@
 [data-aero] .panel-tabs::before { box-shadow: var(--rim); border: 1px solid #ffffffe0; }
 [data-aero] :is(.provider-card,.memory-card,.billing-card,.theme-sliders,.theme-colors label,
   .theme-presets button,.recall-sources,.project-item,#libraryChats .conversation-item) {
-  background: var(--glass); border: 1px solid #fffb; border-radius: 18px;
+  background: var(--glass),var(--tint); border: 1px solid #ffffff70; border-radius: 18px;
   box-shadow: var(--rim); min-width: 0;
 }
 [data-aero] .provider-card.active { border-color: var(--accent); }
@@ -382,7 +382,7 @@
 }
 
 /* Keep the photograph underneath native controls and their focus rings. */
-[data-aero] :is(.topbar .plain,:is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label),.choice-field):has(> .lens) {
+[data-aero] :is(button,label,.choice-field,.panel-tabs,#settingsSheet .sheet-items > *):has(> .lens) {
   position: relative;
   isolation: isolate;
   border-color: transparent;
@@ -393,6 +393,17 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+[data-aero] .sidebar .drawer-row { margin-block: 4px; }
+[data-aero] #pluginOptions label > .lens { opacity: .76; }
+[data-aero] #pluginOptions small { color: var(--text); }
+[data-aero] :is(.memory-card-actions,.provider-card-actions) .ghost {
+  background: var(--glass),var(--tint); border-color: #ffffff80;
+}
+[data-aero] :is(.primary,#newChat,#manualMode[aria-pressed=true]):has(> .lens) {
+  background: var(--gel), var(--accent);
+}
+[data-aero] :is(.primary,#newChat,#manualMode[aria-pressed=true]) > .lens { opacity: .68; }
+[data-aero] .panel-tabs:has(> .lens) button { color: var(--text); }
 [data-aero] .choice-field:has(> .lens) { border-radius: 16px; }
 [data-aero] .choice-field:has(> .lens) select { background: transparent; border-color: transparent; }
 .lens {

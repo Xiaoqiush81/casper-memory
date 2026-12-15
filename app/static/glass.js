@@ -1,7 +1,15 @@
 import { textureProgram, wallpaper } from "./texture.js?v=81";
-// Fixed controls only on touch screens. Scrolling lists never own a lens per row.
-const fixed = ".composer-box, .topbar .plain, :is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label)";
-const desktop = fixed + ", .provider-card-config .choice-field, .memory-form .choice-field";
+// Snapshot bounded controls only. History, project and memory rows stay CSS-only.
+const chatControls = ".composer-box, .topbar .plain, #manualMode";
+const panelControls = [
+  ".dialog-head :is(.plain,.icon-button)", ".panel-tabs",
+  ":is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label)",
+  ".choice-field:not(#chatSheet *)", ".primary", ".theme-actions > :is(label,button)",
+  "#pluginOptions > label", ".billing-card .ghost", "#cancelMemoryEdit", "#pushTest", "#removeMessage",
+  ":is(.provider-actions,.personality-actions,.css-toolbar,.provider-card-config) > :is(button,label.file-button)",
+].join(",");
+const drawerControls = ".drawer-head button, .drawer-row, .drawer-foot button";
+const libraryControls = ".library-head button, .chat-search, .drawer-row";
 const touch = matchMedia("(pointer: coarse)");
 const root = document.documentElement;
 const fragment = `
@@ -99,23 +107,33 @@ function render() {
   frame = 0;
   if (document.hidden || !lens || !photo.naturalWidth || !root.hasAttribute("data-aero")) return;
   const dialog = document.querySelector("dialog[open]");
-  if (touch.matches && dialog && !dialog.matches("#settingsSheet,#chatSheet")) return;
+  if (dialog) return paint(dialog, panelControls, root, .56);
+  const library = document.querySelector("#library:not([hidden])");
+  if (library) return paint(library, libraryControls, library, .5);
   const chat = document.querySelector(".chat-panel");
-  const box = (dialog ? root : chat).getBoundingClientRect();
-  const wide = !dialog && matchMedia("(min-aspect-ratio: 3/2)").matches;
+  paint(chat, chatControls, chat, .56, matchMedia("(min-aspect-ratio: 3/2)").matches);
+  const drawer = document.querySelector(".sidebar");
+  if (drawer && getComputedStyle(drawer).visibility === "visible") {
+    paint(drawer, drawerControls, drawer, root.dataset.surfaceStyle === "lagoon" ? .5 : .64);
+  }
+}
+
+// Match the background-size and position of each independently cropped wallpaper.
+function paint(container, controls, surface, anchor, wide = false) {
+  const box = surface.getBoundingClientRect();
   const size = wide ? box.height : Math.max(box.width, box.height);
-  const left = box.left + (box.width - size) * (wide ? 1 : .56);
+  const left = box.left + (box.width - size) * (wide ? 1 : anchor);
   const top = box.top + (box.height - size) / 2;
   // Read layout together before inserting/resizing any canvases.
   const scale = Math.min(window.devicePixelRatio || 1, 2);
-  const panes = [...(dialog || chat).querySelectorAll(touch.matches ? fixed : desktop)].map(pane => {
+  const panes = [...container.querySelectorAll(controls)].map(pane => {
     const bounds = pane.getBoundingClientRect();
+    if (!bounds.height || !bounds.width || bounds.bottom < 0 || bounds.top > innerHeight) return null;
     const corner = getComputedStyle(pane).borderTopLeftRadius;
     const radius = corner.endsWith("%") ? Math.min(bounds.width,bounds.height)*parseFloat(corner)/100 : parseFloat(corner);
     return {pane,bounds,radius};
-  });
+  }).filter(Boolean);
   for (const { pane, bounds, radius } of panes) {
-    if (!bounds.height || !bounds.width || bounds.bottom < 0 || bounds.top > innerHeight) continue;
     let canvas = pane.querySelector(":scope > .lens");
     if (!canvas) {
       canvas = document.createElement("canvas");
@@ -165,21 +183,24 @@ export function initGlass() {
   const { signal } = controller;
   const sizes = new ResizeObserver(schedule);
   sizes.observe(document.querySelector(".chat-panel"));
-  const changes = new MutationObserver(schedule);
+  // Async panels replace controls after opening. Ignore our own canvas writes.
+  const changes = new MutationObserver(records => {
+    if (records.some(r => r.type === "attributes" ||
+      [...r.addedNodes].some(n => n.nodeType === 1 && !n.classList.contains("lens")))) schedule();
+  });
   changes.observe(document.querySelector(".topbar"), { subtree:true, attributes:true, attributeFilter:["hidden"] });
-  touch.addEventListener("change", () => {
-    bindScroll();
-    document.querySelectorAll(".lens").forEach(el => el.remove());
-    schedule();
-  }, { signal });
+  changes.observe(document.querySelector(".sidebar"), { attributeFilter: ["class"] });
+  changes.observe(document.querySelector("#library"), { subtree:true, attributeFilter:["hidden"] });
+  changes.observe(document.querySelector("#manualMode"), { attributeFilter:["aria-pressed"] });
+  touch.addEventListener("change", bindScroll, { signal });
   for (const pane of document.querySelectorAll("dialog,.composer-box")) {
     sizes.observe(pane);
-    changes.observe(pane, { attributes: true, subtree: true, attributeFilter: ["open", "hidden"] });
+    changes.observe(pane, { childList: pane.matches("dialog"), subtree: true, attributeFilter: ["open", "hidden"] });
   }
   window.addEventListener("resize", schedule, { signal });
   document.addEventListener("visibilitychange", schedule, { signal });
   function scrollPane(event) {
-    if (event.target.closest?.("dialog[open]")) schedule();
+    if (event.target.closest?.("dialog[open],.drawer-scroll")) schedule();
   }
   function bindScroll() {
     document.removeEventListener("scroll", scrollPane, true);
@@ -187,6 +208,9 @@ export function initGlass() {
     document.addEventListener(touch.matches ? "scrollend" : "scroll", scrollPane, { capture:true, signal });
   }
   bindScroll();
+  document.addEventListener("transitionend", e => {
+    if (e.propertyName === "transform" && e.target.matches(".sidebar")) schedule();
+  }, { signal });
   document.addEventListener("animationend", e => {
     if (e.animationName === "sheet-in" || e.animationName === "appear" && e.target.hasAttribute("data-pane")) schedule();
   }, { signal });
