@@ -10,7 +10,7 @@ from fastapi import HTTPException, UploadFile
 from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
 from ..db import database
 from ..services.attachments import attachment_path
-from .actions import Action, AttachmentReceipt
+from .actions import Action, Result
 
 
 def contact(db, binding, name):
@@ -37,7 +37,15 @@ def previous_preview(db, chat, account):
     ).fetchone()
     if previous and previous["role"] == "assistant":
         meta = json.loads(previous["metadata_json"])
-        if meta.get("preview_target") == "qq.avatar:" + account:
+        target = "qq.avatar:" + account
+        matches = [
+            item["id"]
+            for item in meta.get("attachments", [])
+            if item.get("preview_target") == target
+        ]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+        if meta.get("preview_target") == target:  # older single-image receipts
             return meta["attachments"][0]["id"]
 
 
@@ -82,7 +90,7 @@ def offer(text, images, active, files=(), *, chat=None):
             asset = await asyncio.to_thread(generate_image, args["avatar"], avatar=True)
         except ImageUnavailable as error:
             return str(error) + "QQ 没有改动。"
-        return AttachmentReceipt(
+        return Result.with_attachment(
             "头像已生成并随回复附上，仅预览，QQ 还没改。十分钟内可以直接使用这张预览。",
             asset,
             "qq.avatar:" + binding.account,
@@ -194,7 +202,7 @@ def offer(text, images, active, files=(), *, chat=None):
                         return "权限已变化，未执行。"
                 reason = "这次没改，两次换装至少要间隔一分钟。"
                 if avatar and not nick and not sign:
-                    return AttachmentReceipt(
+                    return Result.with_attachment(
                         reason
                         + "先看看这张图，等满一分钟后，十分钟内回「直接换」就好。",
                         avatar,
@@ -207,7 +215,7 @@ def offer(text, images, active, files=(), *, chat=None):
         )
         if not avatar:
             return message
-        return AttachmentReceipt(
+        return Result.with_attachment(
             message + "QQ 已接收新头像，还没核对显示效果。",
             avatar,
             "qq.avatar:" + binding.account,

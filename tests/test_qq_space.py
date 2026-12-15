@@ -492,7 +492,7 @@ def test_chat_space_scope_and_replay(owner_chat):
             "name": "space.publish",
             "args": {"content": "晚安", "readers": ["我"], **kwargs},
         }
-        return asyncio.run(actions.dispatch(selected, "same", json.dumps(payload)))
+        return asyncio.run(actions.dispatch(selected, "same", json.dumps(payload))).text
 
     assert set(offer("只模拟不执行")) == {"space.publish"}
     assert "未发布" in run(offer("所有人可见"), readers=["所有人"])
@@ -609,7 +609,7 @@ def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
             actions.dispatch(
                 menu, req, json.dumps({"action": "call", "name": key, "args": args})
             )
-        )
+        ).text
 
     change = available("想看粑粑自己换头像和名字")
     for text in (
@@ -623,7 +623,7 @@ def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
     assert "不完整" in run(change, "profile.update", {"account": "123"})
     assert (
         "头像"
-        in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look").text
+        in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look")
     )
     assert sent[-1][0] == "set_qq_avatar"
     assert "最近" in run(available("看看你的空间"), "space.read", {"target": "小号"})
@@ -669,7 +669,7 @@ def test_actions_combine_once():
         raw = json.dumps(
             {"calls": [{"action": "call", "name": n, "args": {}} for n in names]}
         )
-        return asyncio.run(actions.dispatch(menu, "turn", raw))
+        return asyncio.run(actions.dispatch(menu, "turn", raw)).text
 
     assert "未执行" in run(["profile", "profile"])
     assert "未执行" in run(["profile", "missing"])
@@ -995,7 +995,7 @@ def test_generation_never_uses_paths_or_other_turns(owner_chat, monkeypatch, tmp
     result = asyncio.run(
         menu["image.generate"].execute("new", {"prompt": "月亮上的鲸鱼"})
     )
-    assert isinstance(result, actions.AttachmentReceipt) and not sent
+    assert isinstance(result, actions.Result) and not sent
     path = next(tmp_path.glob("generated_images/*/exec-test.png"))
 
     def wrong_thread(*args, **kwargs):
@@ -1012,3 +1012,44 @@ def test_generation_never_uses_paths_or_other_turns(owner_chat, monkeypatch, tmp
         menu["profile.update"].execute("stale", {"avatar": "上次预览"})
     )
     assert not sent
+
+def test_multiple_results_keep_preview_bound_to_its_own_asset(owner_chat, monkeypatch):
+    from app.plugins import actions
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+    from app.services.attachments import save_attachment
+    from io import BytesIO
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "images,account")
+    chat = create_conversation("多图")["id"]
+    calls = [
+        {"action": "call", "name": "image.generate", "args": {"prompt": "鲸鱼"}},
+        {"action": "call", "name": "profile.preview", "args": {"avatar": "小猪"}},
+    ]
+
+    async def decide(settings, history, system, **kw):
+        data = (
+            {"tools": [c["name"] for c in calls]}
+            if '"tools"' in system
+            else {"calls": calls}
+        )
+        return SupervisedReply(ProviderReply(json.dumps(data), "demo", "demo"))
+
+    def draw(brief, **kw):
+        return save_attachment(
+            BytesIO(b"\x89PNG\r\n\x1a\n" + brief.encode()), "test.png"
+        )["id"]
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    monkeypatch.setattr("app.services.portraits.generate_image", draw)
+    monkeypatch.setattr("app.plugins.image.generate_image", draw)
+    result = asyncio.run(runtime.run_turn(chat, "画一张鲸鱼，再给我预览小猪头像"))
+    assert [a["id"] for a in result.message["attachments"]] == [
+        draw("鲸鱼"),
+        draw("小猪"),
+    ]
+    menu = actions.offers("就用预览", [], lambda db: True, chat=chat)
+    done = asyncio.run(menu["profile.update"].execute("use", {"avatar": "上次预览"}))
+    assert done.attachments[0].asset == draw("小猪")

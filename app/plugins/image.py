@@ -4,7 +4,7 @@ import asyncio
 
 from ..db import database
 from ..services.portraits import ImageUnavailable, generate_image
-from .actions import Action, AttachmentReceipt
+from .actions import Action, Result
 
 
 def offer(text, images, active, files=(), *, chat=None):
@@ -21,7 +21,7 @@ def offer(text, images, active, files=(), *, chat=None):
             asset = await asyncio.to_thread(generate_image, args["prompt"])
         except ImageUnavailable as error:
             return str(error)
-        return AttachmentReceipt("图片已经生成，随本轮回复附上。", asset, "chat.image")
+        return Result.with_attachment("图片已经生成，随本轮回复附上。", asset, "chat.image")
 
     return Action(
         "image.generate",

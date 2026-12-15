@@ -252,7 +252,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
                 lookup=context.lookup,
             )
     reply = supervised.reply
-    attachment_receipt = None
+    tool_media = ()
     operation_result = None
     selected = None if supervised.worker_used else actions.select(offered, reply.content)
     if selected is not None:
@@ -267,11 +267,9 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
                     worker=worker, explicit=False, on_reply=_track_reply, lookup=None,
                 )
                 receipt = await actions.dispatch(selected, user_id, composed.reply.content)
-        if isinstance(receipt, actions.AttachmentReceipt):
-            if allow_media:
-                attachment_receipt = receipt
-            receipt = receipt.text
-        operation_result = receipt or "这次没有执行。请说明要直接完成的操作。"
+        if receipt and allow_media:
+            tool_media = receipt.attachments
+        operation_result = receipt.text if receipt else "这次没有执行。请说明要直接完成的操作。"
         answer, breaks, caption = operation_result, [], ""
         if selected:
             with _stage("回应操作结果"):
@@ -305,11 +303,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             answer, breaks, caption = style.parse(answer)
         if sticker:
             media = [get_attachment(sticker["asset"])]
-        if attachment_receipt:
-            media = [get_attachment(attachment_receipt.asset)]
+        for item in tool_media:
+            key = "preview_target" if item.preview else "action_target"
+            media.append({**get_attachment(item.asset), key: item.target})
         message = save_reply(conversation_id, answer, {
-            **({"preview_target" if attachment_receipt.preview else "action_target": attachment_receipt.target}
-               if attachment_receipt else {}),
             **({"operation_result": operation_result} if operation_result and answer != operation_result else {}),
             "breaks": breaks,
             "attachments": media,
