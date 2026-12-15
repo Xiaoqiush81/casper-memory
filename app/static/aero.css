@@ -120,15 +120,32 @@
 [data-aero] .chat-panel:has(.message) {
   --veil: linear-gradient(#f5f9ff32,#f3f8ff62 67%,#f3f8ff25);
 }
-:where([data-aero][data-bubble-style="classic"]) .bubble {
-  border: 1px solid #ffffff80; background-image: var(--glass); box-shadow: var(--rim);
+/* Static edge lighting keeps long transcripts free of per-message filters. */
+[data-aero][data-bubble-style="classic"] .bubble {
+  border: 0;
+  background-image: linear-gradient(158deg,#ffffff70,transparent 45%,#dbf7ff20 85%,#fff4);
+  box-shadow: inset 0 1px 1px #ffffffec,inset 1px 0 1px #ffffff75,
+    inset 0 -2px 4px #36658924,0 3px 9px #29496c22;
+  text-shadow: 0 1px 2px #ffffff88;
 }
-:where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 51%,transparent); }
-:where([data-aero][data-bubble-style="classic"]) .user .bubble { background-color: color-mix(in srgb,var(--user-bubble) 65%,transparent); }
+:where([data-aero][data-bubble-style="classic"]) .assistant .bubble { background-color: color-mix(in srgb,var(--panel) 64%,transparent); }
+:where([data-aero][data-bubble-style="classic"]) .user .bubble { background-color: color-mix(in srgb,var(--user-bubble) 76%,transparent); }
 [data-aero] :is(.message-label,.used-memory,#manualMode) {
   background: #f5ffffa8; padding: 4px 10px; border-radius: 16px; color: var(--text);
 }
-[data-aero] #manualMode[aria-pressed=true] { background: var(--user-bubble); }
+[data-aero] #manualMode {
+  display: inline-flex; align-items: center; gap: 8px; padding: 0 12px;
+  min-height: 36px; border-radius: 999px; font-weight: 550; line-height: 1;
+}
+[data-aero] #manualMode::after {
+  content: ""; width: 28px; height: 16px; border-radius: 99px; margin: 0;
+  background: radial-gradient(circle,#fff 5px,#f2fbff 5.5px,#26466344 6px,transparent 7px)
+    left center / 16px 16px no-repeat, color-mix(in srgb,var(--text) 30%,transparent);
+  box-shadow: inset 0 1px 3px #183b6150,0 1px 1px #fff9;
+}
+[data-aero] #manualMode[aria-pressed=true]::after {
+  background-position: right center; background-color: var(--teal);
+}
 [data-aero] .empty-state h2 {
   text-shadow: 0 1px 3px white, 0 0 14px white; letter-spacing: .06em; font-size: 1.05rem; font-weight: 550;
 }
@@ -320,7 +337,10 @@
   box-shadow: 0 0 0 3px #fff9;
 }
 [data-aero] #choiceList button[aria-pressed=true]::after { display: none; }
-[data-aero] :is(.dialog-head .plain,.topbar .plain,.library-head .plain) {
+[data-aero] :is(.primary,.ghost,.file-button.compact,.pill) {
+  border-radius: clamp(15px,var(--radius),22px); border-color: transparent;
+}
+[data-aero] :is(.dialog-head .plain,.dialog-head .icon-button,.topbar .plain,.library-head .plain) {
   border-radius: 50%; background: var(--ice); box-shadow: var(--rim);
 }
 [data-aero] :is(.topbar,.library-head) .plain { border: 1px solid white; }
@@ -393,7 +413,6 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-[data-aero] .sidebar .drawer-row { margin-block: 4px; }
 [data-aero] #pluginOptions label > .lens { opacity: .76; }
 [data-aero] #pluginOptions small { color: var(--text); }
 [data-aero] :is(.memory-card-actions,.provider-card-actions) .ghost {

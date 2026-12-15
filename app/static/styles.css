@@ -123,7 +123,7 @@ button { color: inherit; }
   background: transparent; text-align: left; cursor: pointer;
 }
 .plain { justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 50%; }
-.shell svg, .action-sheet svg {
+.shell svg, .action-sheet svg, .dialog-head button svg {
   width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
@@ -290,7 +290,7 @@ button { color: inherit; }
 #manualMode::after { content: "⇄"; display: inline-block; margin-inline-start: 5px; }
 #manualMode[aria-pressed=true] { background: var(--panel-soft); color: var(--text); }
 .message-editor { display: grid; gap: 14px; padding: 16px 18px max(20px, env(safe-area-inset-bottom)); }
-.message-editor button, .history-more, #projectForm button { min-height: 46px; padding: 10px 16px; }
+.message-editor button:not(.icon-button), .history-more, #projectForm button:not(.icon-button) { min-height: 46px; padding: 10px 16px; }
 .history-more { width: 100%; margin-top: 10px; }
 .message-editor textarea { width: 100%; padding: 12px; border-radius: 14px; background: var(--panel-soft); color: var(--text); border: 1px solid var(--line); font-size: 16px; resize: vertical; }
 .message-editor small { color: var(--muted); line-height: 1.5; }
@@ -439,7 +439,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 .dialog-head h2, .dialog-head p { margin: 0; }
 .dialog-head h2 { font-size: 1.12rem; font-weight: 680; }
 .dialog-head p { margin-top: 5px; color: var(--muted); font-size: 0.84rem; line-height: 1.45; }
-.dialog-head .icon-button { margin-left: auto; flex: 0 0 auto; }
+/* Keep a square hit area even inside forms that size all their buttons. */
+.dialog-head button[aria-label="关闭"] {
+  display: grid; place-items: center; flex: none; align-self: center; margin-left: auto;
+  width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%;
+}
 
 /* Memory dialog */
 .memory-form { display: grid; gap: 10px; padding: 18px 22px; border-bottom: 1px solid var(--line); }

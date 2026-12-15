@@ -13,6 +13,8 @@
   outline: 2px solid var(--teal);
   outline-offset: 3px;
 }
+/* Pointer-opened dialogs often focus their first button automatically. */
+[data-pointer] :is(button,#choiceList button):focus { outline: none; }
 :is(button, input, select, textarea):disabled {
   cursor: not-allowed;
   opacity: .55;
@@ -137,7 +139,8 @@
     button.ghost:not(.sheet-items > button, #removeMessage, #deleteProjectButton):enabled:hover::before { scale: 1; opacity: 1; }
   }
   #manualMode::after { transition: rotate 360ms var(--spring); }
-  #manualMode[aria-pressed=true]::after { rotate: 180deg; }
+  [data-aero] #manualMode::after { transition: background-position 280ms var(--spring); }
+  :where(:root:not([data-aero])) #manualMode[aria-pressed=true]::after { rotate: 180deg; }
   #attachButton svg { transition: rotate 310ms var(--spring); }
   #attachButton:enabled:active svg { rotate: 45deg; }
   [data-aero] dialog input[type=checkbox]::before {

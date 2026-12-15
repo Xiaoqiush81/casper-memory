@@ -1,7 +1,7 @@
 import { initPluginPanel } from "./plugin_panel.js?v=86";
 import { enhanceChoices } from "./choices.js?v=77";
-import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=92";
-import { initLibrary } from "./library.js?v=93";
+import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
+import { initLibrary } from "./library.js?v=95";
 import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=93";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
@@ -412,7 +412,7 @@ document.addEventListener("visibilitychange", () => syncChats());
 window.addEventListener("online", () => syncChats());
 initNotifications({ $, api, toast, openNotificationChat, syncChats });
 // Decoration failures must not interrupt chat startup or notification navigation.
-import("./effects.js?v=94").then(module => module.initEffects()).catch(error => {
+import("./effects.js?v=95").then(module => module.initEffects()).catch(error => {
   console.warn("装饰效果不可用", error);
   $("#effectHint").textContent = "效果组件未载入，暂用静态背景。";
   document.querySelectorAll(".environment input").forEach(input => input.disabled = true);

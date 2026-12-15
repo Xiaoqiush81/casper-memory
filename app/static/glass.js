@@ -8,8 +8,7 @@ const panelControls = [
   "#pluginOptions > label", ".billing-card .ghost", "#cancelMemoryEdit", "#pushTest", "#removeMessage",
   ":is(.provider-actions,.personality-actions,.css-toolbar,.provider-card-config) > :is(button,label.file-button)",
 ].join(",");
-const drawerControls = ".drawer-head button, .drawer-row, .drawer-foot button";
-const libraryControls = ".library-head button, .chat-search, .drawer-row";
+const libraryControls = ".library-head button, .chat-search";
 const touch = matchMedia("(pointer: coarse)");
 const root = document.documentElement;
 const fragment = `
@@ -112,10 +111,6 @@ function render() {
   if (library) return paint(library, libraryControls, library, .5);
   const chat = document.querySelector(".chat-panel");
   paint(chat, chatControls, chat, .56, matchMedia("(min-aspect-ratio: 3/2)").matches);
-  const drawer = document.querySelector(".sidebar");
-  if (drawer && getComputedStyle(drawer).visibility === "visible") {
-    paint(drawer, drawerControls, drawer, root.dataset.surfaceStyle === "lagoon" ? .5 : .64);
-  }
 }
 
 // Match the background-size and position of each independently cropped wallpaper.
@@ -189,7 +184,6 @@ export function initGlass() {
       [...r.addedNodes].some(n => n.nodeType === 1 && !n.classList.contains("lens")))) schedule();
   });
   changes.observe(document.querySelector(".topbar"), { subtree:true, attributes:true, attributeFilter:["hidden"] });
-  changes.observe(document.querySelector(".sidebar"), { attributeFilter: ["class"] });
   changes.observe(document.querySelector("#library"), { subtree:true, attributeFilter:["hidden"] });
   changes.observe(document.querySelector("#manualMode"), { attributeFilter:["aria-pressed"] });
   touch.addEventListener("change", bindScroll, { signal });
@@ -200,7 +194,7 @@ export function initGlass() {
   window.addEventListener("resize", schedule, { signal });
   document.addEventListener("visibilitychange", schedule, { signal });
   function scrollPane(event) {
-    if (event.target.closest?.("dialog[open],.drawer-scroll")) schedule();
+    if (event.target.closest?.("dialog[open]")) schedule();
   }
   function bindScroll() {
     document.removeEventListener("scroll", scrollPane, true);
@@ -208,9 +202,6 @@ export function initGlass() {
     document.addEventListener(touch.matches ? "scrollend" : "scroll", scrollPane, { capture:true, signal });
   }
   bindScroll();
-  document.addEventListener("transitionend", e => {
-    if (e.propertyName === "transform" && e.target.matches(".sidebar")) schedule();
-  }, { signal });
   document.addEventListener("animationend", e => {
     if (e.animationName === "sheet-in" || e.animationName === "appear" && e.target.hasAttribute("data-pane")) schedule();
   }, { signal });

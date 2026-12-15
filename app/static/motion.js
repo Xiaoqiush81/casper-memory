@@ -134,8 +134,14 @@ export function bindRipples(surface) {
 export function bindFeedback() {
   const releases = new WeakMap();
   const gel = ".primary, .send-button, #newChat, #manualMode, #attachButton, #quickChat";
+  // A modal can inherit keyboard focus styling even after a touch.
+  const root = document.documentElement;
+  document.addEventListener("keydown", e => {
+    if (!e.metaKey && !e.altKey && !e.ctrlKey) root.removeAttribute("data-pointer");
+  }, true);
   // Sample the contact once. Native :active handles lift, cancellation and scrolling.
   document.addEventListener("pointerdown", event => {
+    root.toggleAttribute("data-pointer", true);
     if (reduced.matches || !event.isPrimary || event.button !== 0) return;
     const hit = event.target.closest(gel + ", .composer-box");
     if (!hit || hit.disabled || hit.getAttribute("aria-busy") === "true") return;

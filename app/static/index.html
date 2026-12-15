@@ -12,10 +12,10 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=86" />
+    <link rel="stylesheet" href="/assets/styles.css?v=95" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
-    <link rel="stylesheet" href="/assets/aero.css?v=94" />
-    <link rel="stylesheet" href="/assets/motion.css?v=83" />
+    <link rel="stylesheet" href="/assets/aero.css?v=95" />
+    <link rel="stylesheet" href="/assets/motion.css?v=95" />
     <style id="themeTokens">:root {}</style>
     <style id="customCss"></style>
     <title>Casper 小家</title>
@@ -101,7 +101,7 @@
       <form id="editMessageForm">
         <div class="dialog-head">
           <h2>消息操作</h2>
-          <button class="icon-button" type="button" id="cancelEdit" aria-label="关闭">×</button>
+          <button class="icon-button" type="button" id="cancelEdit" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
         </div>
         <div class="message-editor">
           <textarea id="editText" rows="6" maxlength="100000" aria-label="消息内容" required></textarea>
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v94" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v95" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -134,7 +134,7 @@
       </div>
     </dialog>
     <dialog data-panel="plugins" id="pluginSheet" aria-labelledby="pluginTitle">
-      <div class="dialog-head"><h2 id="pluginTitle">插件管理</h2><button class="icon-button" id="closePlugins" aria-label="关闭">×</button></div>
+      <div class="dialog-head"><h2 id="pluginTitle">插件管理</h2><button class="icon-button" id="closePlugins" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="sheet-items">
         <small id="pluginFeedback" role="status"></small>
         <fieldset data-pane="插件与回复" id="pluginOptions" aria-label="上下文插件"></fieldset>
@@ -175,7 +175,7 @@
       </div>
     </dialog>
     <dialog class="action-sheet" id="pushSheet">
-      <div class="dialog-head"><h2>回复通知</h2><button class="plain" aria-label="关闭">×</button></div>
+      <div class="dialog-head"><h2>回复通知</h2><button class="plain" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="message-editor">
         <small>只设置这台设备的通知。关闭推送不会关闭站内主动问候。</small>
         <div id="pushPreferences" hidden>
@@ -215,7 +215,7 @@
           <h2>记忆管理</h2>
           <p>聊天时爸爸会主动提出候选，确认启用后才会作为长期记忆使用。</p>
         </div>
-        <button class="icon-button" id="closeMemory" aria-label="关闭">×</button>
+        <button class="icon-button" id="closeMemory" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
       <section class="billing-card" data-pane="提炼">
         <strong>从当前对话提炼候选</strong>
@@ -265,7 +265,7 @@
           <h2>装扮小家</h2>
           <p>主题保存在本地运行时，电脑和手机会看到同一盏灯。</p>
         </div>
-        <button class="icon-button" id="closeTheme" aria-label="关闭">×</button>
+        <button class="icon-button" id="closeTheme" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
       <form id="themeForm" class="theme-form">
         <div class="theme-preview" aria-label="对话预览">
@@ -389,7 +389,7 @@
           <h2>模型配置</h2>
           <p>切换本机 Codex 或已保存的 API。</p>
         </div>
-        <button class="icon-button" id="closeProvider" aria-label="关闭">×</button>
+        <button class="icon-button" id="closeProvider" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
       <div class="provider-panel">
         <section class="billing-card" data-pane="用量预算">
@@ -434,7 +434,7 @@
           <h2>人格配置</h2>
           <p>这是可迁移的人格源文件；保存时同步进带版本记录的主体状态库。</p>
         </div>
-        <button class="icon-button" id="closePersonality" aria-label="关闭">×</button>
+        <button class="icon-button" id="closePersonality" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
       <form id="personalityForm" class="personality-form">
         <label>
@@ -462,7 +462,7 @@
           <h2 id="projectDialogTitle">新建项目</h2>
           <p>按主题把对话归类，也可以给项目写专属说明（类似 ChatGPT Projects）。</p>
         </div>
-        <button class="icon-button" id="closeProject" aria-label="关闭">×</button>
+        <button class="icon-button" id="closeProject" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
       </div>
       <form id="projectForm" class="memory-form">
         <input id="projectId" type="hidden" />
@@ -482,6 +482,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=94" type="module"></script>
+    <script src="/assets/app.js?v=95" type="module"></script>
   </body>
 </html>
