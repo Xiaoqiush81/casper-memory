@@ -183,13 +183,19 @@ def remember(sid, mid, speaker, text):
 
 def history(db, sid, days, limit=24):
     return db.execute(
-        """SELECT id,speaker,body,created,event_id FROM channel_history
+        """SELECT id,speaker,body,created,event_id,token,revision FROM channel_history
+        JOIN channel_sources ON history=id
         WHERE session=? AND created>=unixepoch()-? ORDER BY id DESC LIMIT ?""",
         (sid, days * 86400, limit),
     ).fetchall()[::-1]
 
 
+class NoteConflict(ValueError):
+    pass
+
+
 class Note(BaseModel):
+    revision: str = ""
     text: str = Field(max_length=320)
     shared: bool = False
 
@@ -202,8 +208,9 @@ def member_id(mid):
 def notes(db, sid, days, member=None):
     return db.execute(
         """
-        SELECT h.id,h.speaker,substr(h.body,1,500) AS body,h.created,n.note,n.member
+        SELECT h.id,h.speaker,revision,substr(h.body,1,500) AS body,h.created,n.note,n.member
         FROM channel_history h JOIN channel_notes n ON n.source=h.id
+        JOIN channel_sources ON history=h.id
         WHERE h.session=? AND h.created>=unixepoch()-?
           AND (? IS NULL OR n.member='' OR n.member=?)
         ORDER BY h.id DESC LIMIT 64""",
@@ -213,6 +220,14 @@ def notes(db, sid, days, member=None):
 
 def review(db, row, source, data):
     rules = policy(row)
+    if not db.execute(
+        """UPDATE channel_sources SET revision=lower(hex(randomblob(16)))
+           WHERE history=? AND revision=? AND EXISTS (
+             SELECT 1 FROM channel_history WHERE id=history AND session=?
+             AND created>=unixepoch()-?)""",
+        (source, data.revision, row["id"], rules.days * 86400),
+    ).rowcount:
+        raise NoteConflict("这条消息或记忆已变化，请刷新后重新确认")
     message = db.execute(
         """SELECT event_id,speaker FROM channel_history
              WHERE session=? AND id=? AND created>=unixepoch()-?""",

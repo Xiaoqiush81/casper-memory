@@ -353,8 +353,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                 with database() as db:
                     count = db.execute(
                         """SELECT count(*) FROM qq_events WHERE chat=?
+                        AND (? OR event_id LIKE 'idle:%')
                         AND arrived>=unixepoch('now','localtime','start of day','utc')""",
-                        (binding.chat,),
+                        (binding.chat, binding.guest),
                     ).fetchone()[0]
                 if (
                     policy.daily

@@ -130,10 +130,14 @@ def snapshot():
             for r in db.execute(
                 """
             SELECT chat,count(DISTINCT e.seq) rounds,
+                count(DISTINCT e.seq) FILTER (WHERE e.event_id LIKE 'idle:%') greetings,
+                count(DISTINCT e.seq) FILTER (WHERE r.state='sent') sent,
+                count(DISTINCT e.seq) FILTER (WHERE r.state='failed') failed,
                 sum(json_extract(j.value,'$.input_tokens')) inputs,
                 sum(json_extract(j.value,'$.cached_input_tokens')) cached,
                 sum(json_extract(j.value,'$.output_tokens')) outputs
-            FROM qq_events e LEFT JOIN json_each(e.details,'$.calls') j
+            FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
+            LEFT JOIN json_each(e.details,'$.calls') j
             WHERE account=? AND arrived>=unixepoch('now','localtime','start of day','utc')
             GROUP BY chat""",
                 (binding.account,),
@@ -275,7 +279,7 @@ def contact_history(sid: int):
     with database() as db:
         settings = directory.settings(db, row["account"], row["scene"], row["peer"])
         return [
-            {k: r[k] for k in ("id", "speaker", "body", "created")}
+            {k: r[k] for k in ("id", "speaker", "body", "created", "revision")}
             for r in directory.history(db, sid, directory.policy(settings).days, 50)
         ]
 
@@ -296,6 +300,8 @@ def review_note(sid: int, source: int, payload: directory.Note):
         settings = directory.settings(db, row["account"], row["scene"], row["peer"])
         try:
             directory.review(db, settings, source, payload)
+        except directory.NoteConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     return {"ok": True}

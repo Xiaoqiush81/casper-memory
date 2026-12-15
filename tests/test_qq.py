@@ -537,10 +537,19 @@ def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
         db.execute("UPDATE messages SET created_at=created_at-1800")
     assert not contacts.reminders(binding.account)
     api.owner_activity(
-        contacts.Policy(alias="主号", start=0, end=24, idle=15, proactive=True, daily=0)
+        contacts.Policy(alias="主号", start=0, end=24, idle=15, proactive=True, daily=1)
     )
     row, mid = contacts.reminders(binding.account)[0]
     assert row["chat"] == binding.chat
+    with database() as db:
+        db.execute(
+            "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,42,'sent')",
+            (binding.account, binding.peer),
+        )
+        db.execute(
+            "INSERT INTO qq_events(account,peer,event_id,chat,arrived) VALUES (?,?,42,?,unixepoch())",
+            (binding.account, binding.peer, binding.chat),
+        )
 
     async def fake(settings, history, system):
         assert "主动问候" in system
@@ -596,7 +605,11 @@ def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
     with pytest.raises(ValueError):
         with database() as db:
             c.review(db, other, source, c.Note(text="wrong group"))
-    api.review_note(g["id"], source, c.Note(text="爱吃蓝莓"))
+    api.review_note(
+        g["id"],
+        source,
+        c.Note(revision=api.contact_history(g["id"])[0]["revision"], text="爱吃蓝莓"),
+    )
 
     def check(row, mid):
         with database() as db:
@@ -607,7 +620,11 @@ def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
     assert "蓝莓" in check(g, "group:10004:10003:42")
     assert "蓝莓" not in check(g, "group:10004:10008:43")
     assert not check(other, "group:10005:10003:42") and not check(friend, "1")
-    api.review_note(g["id"], source, c.Note(text="群约定", shared=True))
+    api.review_note(
+        g["id"],
+        source,
+        c.Note(revision=api.contact_notes(g["id"])[0]["revision"], text="群约定", shared=True),
+    )
     assert "群约定" in check(g, "group:10004:10008:43")
     qq.recall_notice(e | {"notice_type": "group_recall"}, binding.account)
     assert not api.contact_notes(g["id"])
@@ -615,7 +632,11 @@ def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
     assert not check(g, "group:10004:10003:42")
     c.remember(friend["id"], "1", "好友", "喜欢蓝莓")
     fid = api.contact_history(friend["id"])[0]["id"]
-    api.review_note(friend["id"], fid, c.Note(text="蓝莓"))
+    api.review_note(
+        friend["id"],
+        fid,
+        c.Note(revision=api.contact_history(friend["id"])[0]["revision"], text="蓝莓"),
+    )
     assert "蓝莓" in check(friend, "3")
     assert not check(g, "group:10004:10003:3")
     with database() as db:
@@ -909,3 +930,80 @@ def test_panel_connection_resume_and_pause(binding, monkeypatch):
         await service.stop()
 
     asyncio.run(run())
+
+
+def test_stale_note_after_reuse_and_edit(binding, monkeypatch):
+    from fastapi import HTTPException
+    from app import channel_routes as api
+    from app.services import contacts as c
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    sid = c.upsert(
+        binding.account, c.NewContact(scene="group", peer="10004", alias="群", enabled=True)
+    )
+    c.remember(sid, "group:10004:10005:1", "群成员", "A")
+    old = api.contact_history(sid)[0]
+    api.forget_contact(sid)
+    c.remember(sid, "group:10004:10006:1", "群成员", "B")
+    new = api.contact_history(sid)[0]
+    assert old["id"] == new["id"]
+
+    def save(row, text):
+        api.review_note(sid, row["id"], c.Note(text=text, revision=row.get("revision", "")))
+
+    with pytest.raises(HTTPException) as conflict:
+        save(old, "A")
+    assert conflict.value.status_code == 409
+    assert not api.contact_notes(sid)
+    save(new, "B")
+    with pytest.raises(HTTPException):
+        save(new, "")
+    save(api.contact_notes(sid)[0], "")
+    assert not api.contact_notes(sid)
+
+
+def test_denied_upload_has_no_storage(binding, monkeypatch, tmp_path):
+    import io
+    from fastapi import HTTPException, UploadFile
+    from app import qq_account
+    from app.services import contacts as c
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    sid = c.upsert(
+        binding.account, c.NewContact(scene="friend", peer="10003", alias="A", enabled=True)
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            qq_account.upload(sid, UploadFile(io.BytesIO(b"sample"), filename="sample.txt"))
+        )
+    assert exc.value.status_code == 403
+    with database() as db:
+        assert not db.execute("SELECT 1 FROM attachments").fetchone()
+    assert not (tmp_path / "attachments").exists()
+
+
+def test_upload_revoked_while_verifying(binding, monkeypatch):
+    import io
+    from fastapi import HTTPException, UploadFile
+    from app import qq_account
+    from app.services import contacts as c
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    contact = c.NewContact(scene="friend", peer="10003", alias="A", enabled=True, files=True)
+    sid = c.upsert(binding.account, contact)
+
+    def request(req):
+        assert req.url.path == "/get_login_info"
+        c.upsert(binding.account, c.Policy(alias="A", enabled=True), sid)
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": {"user_id": 10001}})
+
+    monkeypatch.setattr(
+        qq_account,
+        "connection",
+        lambda: httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)),
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            qq_account.upload(sid, UploadFile(io.BytesIO(b"sample"), filename="sample.txt"))
+        )
+    assert exc.value.status_code == 403

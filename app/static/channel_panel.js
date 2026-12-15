@@ -158,9 +158,13 @@ async function showHistory(c) {
       }
       async function save(value){
         try{
-          await api(url+"/notes/"+r.id,{method:"PUT",body:JSON.stringify({text:value,shared:shared.checked})});
+          await api(url+"/notes/"+r.id,{method:"PUT",body:JSON.stringify({text:value,shared:shared.checked,revision:r.revision})});
           if(request===memoryRead && !request.signal.aborted) await showHistory(c);
-        }catch(e){feedback(e.message);}
+        }catch(e){
+          if(request!==memoryRead || request.signal.aborted) return;
+          feedback(e.message);
+          if(e.status===409) await showHistory(c);
+        }
       }
       box.append(button(n?"更新记忆":"确认记住",()=>text.value.trim()?save(text.value.trim()):text.focus()));
       if(n) box.append(button("忘记这条",()=>save("")));
@@ -187,8 +191,10 @@ function contacts(data) {
     const card = el("article",null,"qqCard");
     card.append(el("strong",c.alias + " · 尾号 " + c.suffix),el("small",c.owner ? "主号私聊" : c.note));
     if (c.usage.rounds) {
-      const {rounds,inputs,cached,outputs}=c.usage;
-      card.append(el("small","今日 "+rounds+" 轮 · 输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
+      const {rounds,inputs,cached,outputs,greetings,sent,failed}=c.usage;
+      card.append(el("small","今日尝试 "+rounds+" 轮 · 已确认 "+sent+" · 失败 "+failed+
+        (c.owner?" · 主动问候 "+greetings+" 次":"")));
+      card.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
     if (c.owner) card.append(button(c.options.proactive?"主动联系 · 已开启":"主动联系 · 已关闭",()=>edit(c,c.scene)));

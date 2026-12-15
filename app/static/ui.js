@@ -57,7 +57,7 @@ export async function api(path, options = {}) {
     const reason = Array.isArray(detail.detail)
       ? detail.detail.map(item => `${item.loc.slice(1).join(".")} · ${item.msg}`).join("，")
       : detail.detail;
-    throw new Error(reason || `【请求失败】${path.split("?")[0]} · HTTP ${response.status}`);
+    throw Object.assign(new Error(reason || `【请求失败】${path.split("?")[0]} · HTTP ${response.status}`), {status: response.status});
   }
   if (onDelta && response.headers.get("content-type")?.includes("application/x-ndjson")) {
     return readTurn(response.body, onDelta);

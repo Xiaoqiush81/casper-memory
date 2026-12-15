@@ -4,6 +4,7 @@ import asyncio
 import os
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 from fastapi import APIRouter, Form, HTTPException, UploadFile
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 from . import qq
 from .db import database
 from .qq_media import encoded_image
-from .services.attachments import MAX_UPLOAD_BYTES, attachment_path, save_attachment
+from .services.attachments import MAX_UPLOAD_BYTES, TYPES, attachment_path, save_attachment
 from .services.contacts import policy, settings
 
 router = APIRouter(prefix="/api/channels/qq")
@@ -37,9 +38,7 @@ def connection():
     )
 
 
-@router.post("/contacts/{sid}/upload")
-async def upload(sid: int, file: UploadFile):
-    owner = qq.owner()
+def upload_target(owner, sid, image):
     with database() as db:
         row = db.execute(
             "SELECT * FROM channel_sessions WHERE id=? AND account=? AND enabled",
@@ -48,26 +47,43 @@ async def upload(sid: int, file: UploadFile):
         if not row:
             raise HTTPException(404, "该联系人不可用")
         rules = policy(settings(db, owner.account, row["scene"], row["peer"]))
+    if row["chat"] != owner.chat and not (rules.media if image else rules.files):
+        raise HTTPException(403, "请先开启该类型的附件权限")
+    return row["chat"], row["scene"], row["peer"]
+
+
+@router.post("/contacts/{sid}/upload")
+async def upload(sid: int, file: UploadFile):
+    owner = qq.owner()
+    name = Path(file.filename or "").name
+    suffix = Path(name).suffix.lower()
+    if suffix not in TYPES:
+        raise HTTPException(400, "不支持的附件类型")
+    image = TYPES[suffix].startswith("image/")
+    recipient = upload_target(owner, sid, image)
+    _, scene, peer = recipient
+    scope = "group" if scene == "group" else "private"
+    target = {"group_id" if scene == "group" else "user_id": int(peer)}
+    body = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not body or len(body) > MAX_UPLOAD_BYTES:
+        raise HTTPException(400, "附件为空或超过 16 MB")
     try:
-        item = await asyncio.to_thread(save_attachment, file.file, Path(file.filename or "").name)
-        image = item["media_type"].startswith("image/")
-        if row["chat"] != owner.chat and not (rules.media if image else rules.files):
-            raise HTTPException(403, "请先开启该类型的附件权限")
-        group = row["scene"] == "group"
-        target = {"group_id" if group else "user_id": int(row["peer"])}
-        scope = "group" if group else "private"
-        path = attachment_path(item["id"]).resolve()
-        if image:
-            endpoint = "/send_" + scope + "_msg"
-            target["message"] = [
-                {"type": "image", "data": {"file": encoded_image(path.read_bytes())}}
-            ]
-        else:
-            endpoint = "/upload_" + scope + "_file"
-            target.update(file=path.as_uri(), name=Path(file.filename).name)
         async with changing, connection() as client:
-            await qq.verify_account(client, owner.account)
-            qq.result(await client.post(endpoint, json=target))
+            with TemporaryDirectory() as folder:
+                if image:
+                    endpoint = "/send_" + scope + "_msg"
+                    encoded = await asyncio.to_thread(encoded_image, body)
+                    target["message"] = [{"type": "image", "data": {"file": encoded}}]
+                else:
+                    body.decode("utf-8-sig")
+                    endpoint = "/upload_" + scope + "_file"
+                    path = Path(folder) / ("file" + suffix)
+                    await asyncio.to_thread(path.write_bytes, body)
+                    target.update(file=path.as_uri(), name=name)
+                await qq.verify_account(client, owner.account)
+                if upload_target(owner, sid, image) != recipient:
+                    raise HTTPException(409, "联系人已变化，请重新选择")
+                qq.result(await client.post(endpoint, json=target))
     except (httpx.HTTPError, KeyError, ValueError) as exc:
         raise HTTPException(409, "附件无效或发送结果未知，请核对后再试") from exc
     return {"ok": True}
