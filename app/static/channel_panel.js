@@ -104,6 +104,12 @@ function edit(person, kind) {
     fields[key].disabled=owner;
   }
   fields.idle.closest("details").open=owner;
+  if (fields.auto_space) {
+    fields.auto_space.closest("label").hidden=$("#qqAutoHint").hidden=!owner;
+    fields.space_reader.closest("label").hidden=owner || kind!=="friend";
+    fields.auto_space.onchange=()=>{ if(fields.auto_space.checked) fields.propose_space.checked=false; };
+    fields.propose_space.onchange=()=>{ if(fields.propose_space.checked) fields.auto_space.checked=false; };
+  }
   if (fields.propose_space) fields.propose_space.closest("label").hidden=$("#qqDraftHint").hidden=!owner;
   if(fields.space) {
     fields.space.closest("label").hidden=$("#qqSpaceHint").hidden=kind==="group";
@@ -189,6 +195,10 @@ form.onsubmit = async event => {
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
   if(values.trigger==="observe") values.proactive=false;
+  if(input.auto_space) {
+    values.auto_space=!!editing?.owner && input.auto_space.checked;
+    values.space_reader=!editing?.owner && scene==="friend" && input.space_reader.checked;
+  }
   if(input.propose_space && editing?.owner) {
     values.propose_space=input.propose_space.checked;
     if(values.propose_space && !values.proactive) {
@@ -288,7 +298,9 @@ function contacts(data) {
       card.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
-    if (c.owner) card.append(button(c.options.proactive?"主动联系 · 已开启":"主动联系 · 已关闭",()=>edit(c,c.scene)));
+    if (c.owner && c.options.auto_space) card.append(el("small","自主发空间 · 已开启"));
+    if (c.owner) card.append(el("small",c.options.proactive?"私聊问候 · 已开启":"私聊问候 · 已关闭"),
+      button("私聊问候与空间设置",()=>edit(c,c.scene)));
     if (!c.owner) {
       card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
       if(c.options.trigger==="observe" && c.observation) card.append(el("small",
@@ -342,6 +354,14 @@ async function refresh(full=false) {
   try {
     const data = await api(base,{signal:request.signal});
     updateSpace(data.contacts);
+    const status=$("#qqSpaceStatus");
+    if(status) {
+      const owner=data.contacts.find(c=>c.owner);
+      const today={pending:"决定中或已中断",skipped:"今天选择不发",failed:"未完成，请核对",unknown:"发布结果待核对",
+        accepted:"QQ 已受理，可见范围请在 QQ 核对",confirmed:"已核对私密发布"}[data.space_today];
+      status.textContent="自主说说 · "+(owner?.options.auto_space?"已开启":"已关闭")+
+        (today?" · "+today:"")+" · 在主号的私聊问候与空间设置里调整";
+    }
     if(data.queued || data.busy || $("#qqJobs")?.hidden===false) jobs();
     if (data.matched===false) {closeDirectory();clearSpace();}
     const health=$("#qqHealth");

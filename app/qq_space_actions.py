@@ -1,4 +1,4 @@
-"""Only explicit operator gestures can publish or interact. Never retry an uncertain write."""
+"""Manual interactions and scoped autonomous posts. Never retry an uncertain write."""
 
 from typing import Annotated, Literal
 from uuid import UUID
@@ -27,7 +27,7 @@ class Interaction(BaseModel):
     offset: int = Field(default=0, ge=0, le=1000000)
 
 
-async def submit(request_id, sid, peer, action, params):
+async def submit(request_id, sid, peer, action, params, *, authorize=None):
     account = qq.owner().account
     receipt = (account, str(request_id))
     async with qq_account.changing, qq_account.connection() as client:
@@ -38,6 +38,9 @@ async def submit(request_id, sid, peer, action, params):
         if target(sid, write=True) != peer:
             raise HTTPException(409, "目标已变化，请刷新")
         with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if authorize and not authorize(db):
+                raise HTTPException(409, "自主发布范围已变化")
             if not db.execute(
                 """INSERT OR IGNORE INTO qq_space_actions
                     (account,request_id,action,state) VALUES (?,?,?,'unknown')""",
@@ -49,7 +52,12 @@ async def submit(request_id, sid, peer, action, params):
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return {"state": "unknown"}
         state = "accepted"
-        if action == "send_qzone_msg" and isinstance(result, dict) and result.get("tid"):
+        if (
+            params.get("ugc_right") == 64
+            and action == "send_qzone_msg"
+            and isinstance(result, dict)
+            and result.get("tid")
+        ):
             try:
                 page = await read("msg_list", pos=0, num=PAGE)
                 if any(
@@ -75,7 +83,7 @@ async def publish(
 ):
     if not content.strip():
         raise HTTPException(400, "请填写正文")
-    # The bridge defaults to public. Only private publishing is enabled here.
+    # The bridge defaults to public. Manual posts and reviewed drafts stay private.
     params = {"content": content.strip(), "ugc_right": 64}
     if image:
         limit = 5 * 1024 * 1024

@@ -17,10 +17,10 @@ from ..db import database
 from ..qq_events import Origin
 from . import turn_metrics
 from .activity import Activity, recent_web_greeting
+from .channel_context import guest_prompt
 from .chat_engine import active_chat_settings
 from .codex_runner import CodexRunner
 from .context_budget import estimate_tokens, reference_budget
-from .channel_context import guest_prompt
 from .reply_style import ReplyStyle, reply_style
 
 
@@ -42,6 +42,8 @@ class Policy(BaseModel):
     files: bool = False
     proactive: bool = False
     propose_space: bool = False
+    auto_space: bool = False
+    space_reader: bool = False
     idle: int = Field(default=180, ge=15, le=1440)
     start: int = Field(default=9, ge=0, le=23)
     end: int = Field(default=21, ge=0, le=24)
@@ -49,6 +51,8 @@ class Policy(BaseModel):
 
     @model_validator(mode="after")
     def hours(self):
+        if self.auto_space and (self.start == self.end or self.propose_space):
+            raise ValueError("自主发空间需要有效时段，且不能同时开启草稿模式")
         if self.trigger == "observe" and self.proactive:
             raise ValueError("观察模式下请关闭主动联系")
         if self.proactive and (not self.remember or self.start == self.end):

@@ -14,14 +14,14 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import qq_media
-from .qq_events import group_key
 from .db import database
+from .qq_events import group_key
 from .services import contacts, turn_metrics
-from .services.social import group_interest
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .services.runtime import run_turn
+from .services.social import group_interest
 
 log = logging.getLogger(__name__)
 status = {"connected": False, "checked": None, "matched": None}
@@ -613,6 +613,7 @@ def recall_notice(event, account):
 
 async def run_reminders(account, schedule, client):
     from .qq_account import apply
+    from .qq_space_activity import consider
 
     while True:
         await asyncio.sleep(300)
@@ -632,6 +633,10 @@ async def run_reminders(account, schedule, client):
                     (mid, "根据已有对话，发一句自然的问候。不要声称刚收到对方消息。"),
                 )
                 schedule(target)
+            try:
+                await consider(owner())
+            except Exception as error:  # noqa: BLE001 - isolate provider failures from the listener
+                log.warning("QQ space activity interrupted (%s)", type(error).__name__)
 
 
 async def listen(*, http_port=3000, ws_port=3001):

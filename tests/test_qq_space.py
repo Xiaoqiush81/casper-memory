@@ -213,3 +213,94 @@ def test_space_friend_scope_and_uncertain_write(scoped):
     access("off")
     with pytest.raises(HTTPException):
         asyncio.run(space.detail(Response(), post["key"], 0, 0, sid))
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["off", "private", "owner", "friend", "skip", "unknown", "revoked", "invalid", "switched"],
+)
+def test_autonomous_space(scoped, monkeypatch, case):
+    from types import SimpleNamespace
+
+    from pydantic import ValidationError
+
+    from app import channel_routes
+    from app import qq_space_activity as activity
+    from app.db import database
+    from app.services import contacts
+
+    _sid, sent, data = scoped
+    from app.services.conversation_history import create_conversation
+
+    binding = qq.Binding("10001", "10002", create_conversation("QQ test")["id"])
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    assert qq.bind_owner()
+    friend = contacts.upsert(
+        "10001",
+        contacts.NewContact(
+            scene="friend", peer="10004", alias="模拟", enabled=True, space_reader=True
+        ),
+    )
+
+    def configure(enabled):
+        channel_routes.owner_activity(
+            contacts.Policy(alias="主号", auto_space=enabled, start=0, end=24)
+        )
+
+    configure(case != "off")
+    calls = []
+
+    async def generate(settings, history, system):
+        calls.append(history)
+        assert "10004" not in str(history) and "模拟" in str(history)
+        if case == "revoked":
+            configure(False)
+        if case == "switched":
+            data["get_login_info"]["user_id"] = 10007
+        readers = {
+            "private": [],
+            "friend": [friend, 0, friend],
+            "unknown": [9999],
+            "invalid": ["0"],
+        }.get(case, [0])
+        import json
+
+        content = "SKIP" if case == "skip" else json.dumps({"readers": readers, "content": "测试"})
+        return SimpleNamespace(
+            content=content,
+            provider="demo",
+            model="demo",
+            input_tokens=5,
+            output_tokens=6,
+            cached_input_tokens=0,
+        )
+
+    monkeypatch.setattr(
+        activity, "active_chat_settings", lambda: SimpleNamespace(provider="codex-cli")
+    )
+    monkeypatch.setattr(activity, "generate_reply", generate)
+    monkeypatch.setattr(activity, "record_usage", lambda *args, **kwargs: None)
+    if case in ("revoked", "switched", "invalid"):
+        with pytest.raises(ValidationError if case == "invalid" else HTTPException):
+            asyncio.run(activity.consider(binding))
+    else:
+        asyncio.run(activity.consider(binding))
+    asyncio.run(activity.consider(binding))
+    assert len(calls) == int(case != "off")
+    if case == "private":
+        assert sent == [("send_qzone_msg", {"content": "测试", "ugc_right": 64})]
+    elif case in ("owner", "friend"):
+        assert sent == [
+            (
+                "send_qzone_msg",
+                {
+                    "content": "测试",
+                    "ugc_right": 16,
+                    "target_uins": [10002] if case == "owner" else [10004, 10002],
+                },
+            )
+        ]
+        with database() as db:
+            assert activity.today(db, binding.account) == "accepted"
+    else:
+        assert not sent
