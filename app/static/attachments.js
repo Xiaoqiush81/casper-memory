@@ -87,7 +87,8 @@ export function initAttachments({ state, elements }) {
         if (!state.attachments.some((value) => value.id === item.id)) state.attachments.push(item);
         renderAttachments();
       });
-      row.append(button);
+      if (!["application/pdf","application/zip","application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(item.media_type)) row.append(button);
+      else row.append(document.createTextNode(item.name));
       row.append(historyButton("下载原件", async () => {
         const blob = await api(`/api/attachments/${item.id}`, { responseType: "blob" });
         const link = document.createElement("a");

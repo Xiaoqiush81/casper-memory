@@ -9,7 +9,7 @@ from pathlib import Path
 
 import aiohttp
 
-from ..services.attachments import MAX_UPLOAD_BYTES, TYPES, save_attachment
+from ..services.attachments import MAX_UPLOAD_BYTES, TYPES, attachment_path, save_attachment
 
 
 @dataclass(frozen=True)
@@ -103,6 +103,20 @@ class Telegram:
                 "sendMessage", chat_id=peer, text=text, link_preview_options={"is_disabled": True}
             )
         )["message_id"]
+
+    async def upload(self, peer, item):
+        photo = item["media_type"] in ("image/png", "image/jpeg") and item["size"] < 10_000_000
+        field = "photo" if photo else "document"
+        form = aiohttp.FormData()
+        form.add_field("chat_id", str(peer))
+        with attachment_path(item["id"]).open("rb") as file:
+            form.add_field(field, file, filename=item["name"], content_type=item["media_type"])
+            async with self.client.post(
+                self.base + "send" + field.title(), data=form, proxy=self.proxy, allow_redirects=False
+            ) as response:
+                if response.status != 200:
+                    raise RuntimeError("Telegram upload " + str(response.status))
+                return (await response.json())["result"]["message_id"]
 
     async def download(self, event):
         info = await self.call("getFile", file_id=event.file)
@@ -207,6 +221,13 @@ class Discord:
 
             channel = await self.client.create_dm(discord.Object(id=int(peer)))
         return (await channel.send(text)).id
+
+    async def upload(self, peer, item):
+        import discord
+
+        channel = await self.client.create_dm(discord.Object(id=int(peer)))
+        with attachment_path(item["id"]).open("rb") as stream:
+            return (await channel.send(file=discord.File(stream, filename=item["name"]))).id
 
     async def download(self, event):
         if not event.file.startswith("https://cdn.discordapp.com/attachments/"):

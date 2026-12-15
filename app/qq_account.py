@@ -120,9 +120,11 @@ async def upload_to(sid, file, *, authorize=None):
     owner = qq.owner()
     name = Path(file.filename or "").name
     suffix = Path(name).suffix.lower()
-    if suffix not in TYPES:
+    from .services.attachments import BINARY
+    binary = suffix in BINARY and authorize is not None
+    if suffix not in TYPES and not binary:
         raise HTTPException(400, "不支持的附件类型")
-    image = TYPES[suffix].startswith("image/")
+    image = not binary and TYPES[suffix].startswith("image/")
     recipient = upload_target(owner, sid, image)
     _, scene, peer = recipient
     scope = "group" if scene == "group" else "private"
@@ -138,7 +140,8 @@ async def upload_to(sid, file, *, authorize=None):
                     encoded = await asyncio.to_thread(encoded_image, body)
                     target["message"] = [{"type": "image", "data": {"file": encoded}}]
                 else:
-                    body.decode("utf-8-sig")
+                    if not binary:
+                        body.decode("utf-8-sig")
                     endpoint = "/upload_" + scope + "_file"
                     path = Path(folder) / ("file" + suffix)
                     await asyncio.to_thread(path.write_bytes, body)

@@ -77,7 +77,7 @@ function render(bot,host){
   const switches={};
   let worker;
   if(bot.bound){
-    switches.media=input(form,"接收私聊图片和文本附件","checkbox",p.media);
+    switches.media=input(form,"主号私聊收发图片和附件","checkbox",p.media);
     switches.actions=input(form,"允许跨平台操作和接收转发","checkbox",p.actions);
     switches.progress=input(form,"委派时报告进度","checkbox",p.progress);
     const label=el("label","电脑委派");

@@ -96,7 +96,9 @@ def test_room_uses_guest_only(bot, monkeypatch):
 
     async def check():
         await pair(bot)
-        await routes.group("telegram", routes.Room(peer="-888", alias="群", enabled=True, daily=1))
+        await routes.group(
+            "telegram", routes.Room(peer="-888", alias="群", enabled=True, daily=1)
+        )
         assert (await routes.status())[0]["groups"][0]["alias"] == "群"
         for i in range(2):
             await bot.receive(Incoming("-888", "12345", str(i), "测试群", True))
@@ -131,7 +133,9 @@ def test_task_permissions(bot, monkeypatch):
             db.execute("update bot_links set worker='read-only',actions=1")
         await bot.receive(Incoming("12345", "12345", "3", "/委派 检查"))
         await drain(bot)
-        assert "开始处理" in bot.adapter.sent[-2][1] and bot.adapter.sent[-1][1] == "完成"
+        assert (
+            "开始处理" in bot.adapter.sent[-2][1] and bot.adapter.sent[-1][1] == "完成"
+        )
 
     asyncio.run(check())
 
@@ -148,7 +152,11 @@ def test_protocol():
     assert telegram_message(event, "Casper").text == "你好"
     event["forward_origin"] = {"type": "user"}
     assert not telegram_message(event, "Casper")
-    assert list(parts({"content": "a😀b\n\n好", "breaks": [4]}, 3)) == ["a😀", "b", "好"]
+    assert list(parts({"content": "a😀b\n\n好", "breaks": [4]}, 3)) == [
+        "a😀",
+        "b",
+        "好",
+    ]
 
 
 def test_outbound_only_bound_owner(bot, monkeypatch):
@@ -192,7 +200,51 @@ def test_send_retries_only_before_connection_and_rechecks_access(bot, monkeypatc
         with pytest.raises(aiohttp.ServerDisconnectedError):
             await bot.send("12345", "unknown", False, lambda db: True)
         with pytest.raises(ValueError, match="Binding changed"):
-            await bot.send("12345", "revoked", False, lambda db: "revoked" not in attempts)
+            await bot.send(
+                "12345", "revoked", False, lambda db: "revoked" not in attempts
+            )
         assert attempts == ["connect", "connect", "unknown", "revoked"]
 
     asyncio.run(check())
+
+
+def test_file_delivery(bot, monkeypatch):
+    from app.services.attachments import attachment_path
+    from app.services.exports import collect
+    from zipfile import ZipFile
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    async def generate(settings, history, system, **kwargs):
+        assert "END_FILE" in system
+        return SupervisedReply(
+            ProviderReply(
+                "整理好了\nFILE: 小猪.md\n咪咪\nEND_FILE\nFILE: 说明.docx\nA & B\nEND_FILE",
+                "demo",
+                "demo",
+            )
+        )
+
+    uploads = []
+
+    async def upload(peer, item):
+        assert peer == "12345"
+        uploads.append(attachment_path(item["id"]))
+
+    async def check():
+        await pair(bot)
+        await bot.receive(Incoming("12345", "12345", "2", "生成文件"))
+        await drain(bot)
+        assert uploads[0].read_text(encoding="utf8").strip() == "咪咪"
+        assert b"A &amp; B" in ZipFile(uploads[1]).read("word/document.xml")
+        assert bot.adapter.sent[-1][1] == "整理好了"
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    bot.adapter.upload = upload
+    asyncio.run(check())
+    for text in [
+        "FILE: ../x.txt\na\nEND_FILE",
+        "FILE: x.txt\nbad",
+        'FILE: a.zip\n{"../a":"x"}\nEND_FILE',
+    ]:
+        assert not collect(text)[1]

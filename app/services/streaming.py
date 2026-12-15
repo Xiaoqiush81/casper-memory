@@ -74,7 +74,7 @@ def preview_sink():
     pending = ""
     first = True
     hidden = False
-    markers = ("MEMORY_CANDIDATE:", BREAK, CAPTION,"STICKER:")
+    markers = ("FILE:", "MEMORY_CANDIDATE:", BREAK, CAPTION,"STICKER:")
 
     def receive(chunk):
         nonlocal pending, first, hidden
@@ -83,7 +83,7 @@ def preview_sink():
         pending += chunk
         if first:
             start = pending.lstrip()
-            controls = ("STICKER:", BREAK, CAPTION, "SEARCH_HISTORY:", "MEMORY_CANDIDATE:", "{", "```")
+            controls = ("FILE:", "STICKER:", BREAK, CAPTION, "SEARCH_HISTORY:", "MEMORY_CANDIDATE:", "{", "```")
             if start.startswith(controls):
                 hidden = True
                 return
@@ -96,7 +96,7 @@ def preview_sink():
         visible = [lines[0]]
         for i, line in enumerate(lines[1:], 1):
             start = line.lstrip()
-            if start.startswith(("STICKER:","MEMORY_CANDIDATE:", CAPTION)):
+            if start.startswith(("FILE:", "STICKER:","MEMORY_CANDIDATE:", CAPTION)):
                 hidden = True
                 break
             if i == len(lines) - 1 and any(m.startswith(start.rstrip()) for m in markers):

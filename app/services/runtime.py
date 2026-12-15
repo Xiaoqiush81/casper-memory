@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..plugins import actions
-from . import stickers, turn_metrics
+from . import exports, stickers, turn_metrics
 from .animation import vision_asset
 from .attachments import get_attachment
 from .billing import check_budget, record_usage
@@ -89,9 +89,10 @@ async def run_turn(
     action_active=None,
     reference=None,
     worker_mode=None,
+    allow_media=True,
 ) -> RuntimeResult:
     with writing_chat(conversation_id):
-        return await _generate(conversation_id, content, channel, attachment_ids, action_active, reference, worker_mode)
+        return await _generate(conversation_id, content, channel, attachment_ids, action_active, reference, worker_mode, allow_media)
 
 
 @contextmanager
@@ -103,7 +104,7 @@ def _stage(name):
         raise
 
 
-async def _generate(conversation_id, content, channel, attachment_ids, action_active, reference, worker_mode) -> RuntimeResult:
+async def _generate(conversation_id, content, channel, attachment_ids, action_active, reference, worker_mode, allow_media) -> RuntimeResult:
     if channel not in DELIVERY:
         raise ValueError("未知的对话渠道")
     delivery = DELIVERY[channel]
@@ -162,6 +163,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if not offered and action_active:
         capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。仅以实际的系统操作回执为准。"
     menu = stickers.choices() if channel in ("home", "qq") and not offered and not explicit else {}
+    exporting = allow_media and not offered and channel != "piglink" and exports.REQUEST.search(content)
+    if exporting:
+        capabilities += exports.GUIDE
+        menu = {}
     capabilities += stickers.prompt(menu)
     turn_metrics.stamp("context")
     with _stage("组装上下文"):
@@ -211,7 +216,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if offered:
         receipt = await actions.dispatch(offered, user_id, reply.content)
         if isinstance(receipt, actions.AttachmentReceipt):
-            if channel == "home":
+            if allow_media:
                 attachment_receipt = receipt
             receipt = receipt.text
         context.stats["action_receipt"] = True
@@ -228,6 +233,9 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if not turn_usage.get("requests"):
         _track_reply(reply)
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
+    media = []
+    if exporting:
+        reply.content, media = await asyncio.to_thread(exports.collect, reply.content)
     with _stage("保存回复"):
         if offered:
             # Receipts may contain other people's posts. Never parse them as model directives.
@@ -237,7 +245,8 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
             answer, sticker = stickers.pick(answer, menu) if menu else (answer, None)
             answer, breaks, caption = style.parse(answer)
-        media = [get_attachment(sticker["asset"])] if sticker else []
+        if sticker:
+            media = [get_attachment(sticker["asset"])]
         if attachment_receipt:
             media = [get_attachment(attachment_receipt.asset)]
         message = save_reply(conversation_id, answer, {

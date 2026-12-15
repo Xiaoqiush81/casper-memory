@@ -598,6 +598,22 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
                         (confirmed, turn.message["id"]),
                     )
+        if not sticker and not binding.guest and turn.message.get("attachments"):
+            from fastapi import UploadFile
+            from .qq_account import upload_to
+            from .services.attachments import attachment_path
+
+            def still_sending(db):
+                return binding == owner() and db.execute(
+                    "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
+                    key,
+                ).fetchone()
+
+            for item in turn.message["attachments"]:
+                with attachment_path(item["id"]).open("rb") as body:
+                    await upload_to(binding.contact()["id"], UploadFile(body, filename=item["name"]),
+                                    authorize=still_sending)
+                trace.stamp("first_ack")
         if sticker and mark("sending"):
             from .qq_stickers import send
 

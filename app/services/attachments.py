@@ -38,9 +38,15 @@ def _store_original(path: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def save_attachment(stream, filename: str) -> dict:
+BINARY = {".pdf": "application/pdf", ".zip": "application/zip",
+          ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+def save_attachment(stream, filename: str, *, generated=False) -> dict:
     name = Path(filename).name
     media_type = TYPES.get(Path(name).suffix.lower())
+    if generated and not media_type:
+        media_type = BINARY.get(Path(name).suffix.lower())
     if media_type is None:
         raise ValueError('目前支持 PNG/JPEG/WebP 和 UTF-8 TXT/MD/JSON/CSV 文件')
     content = stream.read(MAX_UPLOAD_BYTES + 1)
@@ -51,9 +57,11 @@ def save_attachment(stream, filename: str) -> dict:
         existing = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
     if existing is not None:
         _store_original(attachment_path(identifier), content)
+        if generated:
+            return {**dict(existing), "name": name, "media_type": media_type}
         return {**dict(existing), 'reused': True}
     text = None
-    if not media_type.startswith('image/'):
+    if not media_type.startswith('image/') and media_type not in BINARY.values():
         try:
             text = content.decode('utf-8-sig')
         except UnicodeDecodeError as error:

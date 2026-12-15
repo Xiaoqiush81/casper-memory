@@ -224,13 +224,17 @@ class Link:
         finally:
             self.queues.pop(sid, None)
 
-    async def send(self, peer, text, group, valid):
+    async def send(self, peer, text, group, valid, *, attachment=None):
         # Only retry while opening a connection. A lost response may already be delivered.
         for attempt in range(3):
             with database() as db:
                 if not self.online or not valid(db):
                     raise ValueError("Binding changed")
             try:
+                if attachment:
+                    if group:
+                        raise ValueError("附件仅限私聊")
+                    return await self.adapter.upload(peer, attachment)
                 return await self.adapter.send(peer, text, group)
             except (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch):
                 raise
@@ -310,6 +314,7 @@ class Link:
                     text,
                     self.kind,
                     files,
+                    allow_media=bool(cfg["media"]),
                     action_active=valid if cfg["actions"] else None,
                     worker_mode=cfg["worker"] if delegate else "disabled",
                 )
@@ -339,6 +344,9 @@ class Link:
                         (confirmed, turn.message["id"]),
                     )
         if not group:
+            if cfg["media"]:
+                for item in turn.message.get("attachments", []):
+                    await self.send(peer, "", False, valid, attachment=item)
             with database() as db:
                 db.execute(
                     "DELETE FROM delivery_progress WHERE message_id=?", (turn.message["id"],)

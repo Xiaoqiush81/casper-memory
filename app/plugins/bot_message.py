@@ -17,7 +17,7 @@ def offer(text, images, active, files=()):
         text.strip(),
         re.DOTALL | re.IGNORECASE,
     )
-    if not match or files:
+    if not match or len(files) > 4:
         return
     from ..bots.routes import links
 
@@ -32,6 +32,8 @@ def offer(text, images, active, files=()):
             return "只支持转发一条不超过 2000 个字符的原文。"
         if not link or not link.online or not cfg["owner_session"] or not cfg["actions"]:
             return "请在渠道管理里绑定对应主号并开启跨平台操作。"
+        if files and not cfg["media"]:
+            return "目标渠道未开启附件收发。"
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
             dest = db.execute(
@@ -58,6 +60,8 @@ def offer(text, images, active, files=()):
             )
 
         await link.send(dest["peer"], body, False, valid)
+        for item in files:
+            await link.send(dest["peer"], "", False, valid, attachment=item)
         return "已发到绑定的 " + kind.title() + " 私聊。"
 
     return Action(name, json.dumps({"action": "call", "name": name, "args": {}}), send)
