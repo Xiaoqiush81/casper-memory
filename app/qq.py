@@ -517,7 +517,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         progress=progress,
                     )
                 else:
-                    from .plugins.proactive import qq_check_in, save_check_in
+                    from .plugins.proactive import channel_check_in, save_check_in
 
                     with database() as db:
                         available = (
@@ -526,7 +526,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                                 "SELECT 1 FROM space_proposals WHERE session=?", (row["id"],)
                             ).fetchone()
                         )
-                    turn = await qq_check_in(binding.chat, allow_draft=available)
+                    turn = await channel_check_in(binding.chat, allow_draft=available)
                 if turn is None:
                     trace.data["error"] = "Skipped"
                     mark("failed")

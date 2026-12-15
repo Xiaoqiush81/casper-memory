@@ -86,7 +86,7 @@ from .services.theme import save_theme, theme_payload
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain))]
+    tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain, bots.schedule))]
     qq.connection.restore()
     bots.restore()
     try:

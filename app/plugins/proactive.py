@@ -152,7 +152,7 @@ async def check_in(deliver=None):
     return chat
 
 
-async def run(deliver, maintenance=None):
+async def run(deliver, maintenance=None, schedule=None):
     while True:
         if maintenance:
             try:
@@ -160,6 +160,8 @@ async def run(deliver, maintenance=None):
             except Exception:
                 logging.getLogger(__name__).exception("本地清理失败")
         await asyncio.sleep(900)
+        if schedule:
+            schedule()
         try:
             await check_in(deliver)
         except Exception:
@@ -186,7 +188,7 @@ def check_in_prompt(mode, now, style, plan, history):
     return system, prompt
 
 
-async def qq_check_in(chat, *, allow_draft=False):
+async def channel_check_in(chat, *, allow_draft=False, allow_media=True):
     """No fabricated user message, no worker permission or PWA notification."""
     from types import SimpleNamespace
     from ..services import turn_metrics
@@ -203,7 +205,7 @@ async def qq_check_in(chat, *, allow_draft=False):
         "free", datetime.now(), style, recent_plans(chat, 180), history
     )
     from ..services import stickers
-    menu=stickers.choices()
+    menu=stickers.choices() if allow_media else {}
     system+=stickers.prompt(menu)
     if allow_draft:
         system += (
@@ -252,6 +254,9 @@ def save_check_in(chat, proposal):
         "model": proposal.model,
         "provider": proposal.provider,
     }
+    if proposal.sticker:
+        from ..services.attachments import get_attachment
+        metadata["attachments"]=[get_attachment(proposal.sticker["asset"])]
     message = save_reply(chat, proposal.text, metadata, [], pending_delivery=True)
     turn_metrics.stamp("saved")
     return {**message, "breaks": proposal.breaks}

@@ -295,6 +295,12 @@ def test_shared_person(bot, monkeypatch, tmp_path):
             sid = contacts.settings(db, other.account, "friend", "33333")["id"]
             assert contacts.history(db, sid, 30)[-1]["body"] == "检查结束"
             assert contacts.daily_count(db, sid) == 1
+            rules = contacts.policy(
+                contacts.settings(db, other.account, "friend", "33333")
+            )
+            assert "检查结束" in contacts.task_result(db, sid, rules)
+            db.execute("UPDATE person_accounts SET shared=0")
+            assert "检查结束" not in contacts.task_result(db, sid, rules)
         await other.receive(Incoming("33333", "33333", "8", "/委派 检查"))
         job = next(j for j in qq_jobs.jobs() if j["key"].startswith("bot-"))
         qq_jobs.cancel(job["key"])
@@ -339,3 +345,50 @@ def test_reviewed_local_patch(tmp_path):
     checkouts.transfer(src, target, digest)
     assert (target / "a.txt").read_text().strip() == "two"
     assert git(src, "rev-parse", "HEAD") == git(target, "rev-parse", "HEAD")
+
+
+def test_owner_idle_checkin(bot, monkeypatch):
+    from app.plugins import proactive
+    from app.services.conversation_history import save_reply
+
+    async def propose(chat, **kwargs):
+        return SimpleNamespace(
+            text="在嘛", model="mock", provider="demo", breaks=[], sticker=None
+        )
+
+    monkeypatch.setattr(proactive, "channel_check_in", propose)
+    monkeypatch.setattr(bot, "start", lambda: None)
+
+    async def check():
+        await pair(bot)
+        prefs = (await routes.status())[0]["preferences"]
+        assert not prefs["proactive"]
+        prefs.update(proactive=True, idle=15, start=0, end=24, daily=2)
+        await routes.save("telegram", routes.Options(**prefs))
+        with database() as db:
+            chat = contacts.settings(db, bot.account, "friend", "12345")["chat"]
+        save_reply(chat, "上次的回复", {}, [])
+
+        def age():
+            with database() as db:
+                db.execute("UPDATE messages SET created_at=created_at-1800")
+                db.execute("UPDATE bot_deliveries SET arrived=arrived-1800")
+
+        age()
+        bot.schedule()
+        bot.schedule()
+        await drain(bot)
+        assert bot.adapter.sent[-1][1] == "在嘛"
+        age()
+        bot.schedule()
+        assert not bot.queues
+        prefs["wait_reply"] = False
+        await routes.save("telegram", routes.Options(**prefs))
+        bot.schedule()
+        await drain(bot)
+        assert len(bot.adapter.sent) == 3
+        age()
+        bot.schedule()
+        assert not bot.queues
+
+    asyncio.run(check())

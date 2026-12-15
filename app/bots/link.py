@@ -6,6 +6,7 @@ import logging
 import secrets
 import time
 from dataclasses import asdict
+from datetime import datetime
 
 import aiohttp
 
@@ -30,6 +31,38 @@ def parts(message, limit):
             units += size
         if bubble[start:]:
             yield bubble[start:]
+
+
+def idle_anchor(db, row, claimed=""):
+    rules = contacts.policy(row)
+    if not rules.proactive or rules.quiet(datetime.now()):
+        return
+    last = db.execute(
+        """SELECT id,role,created_at,json_extract(metadata_json,'$.proactive') proactive
+        FROM visible_messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1""",
+        (row["chat"],),
+    ).fetchone()
+    if (
+        not last
+        or last["role"] != "assistant"
+        or (rules.wait_reply and last["proactive"])
+    ):
+        return
+    if time.time() - last["created_at"] < rules.idle * 60:
+        return
+    if db.execute(
+        """SELECT 1 FROM bot_deliveries WHERE session=? AND remote<>? AND
+        (state IN ('queued','running','sending') OR arrived>unixepoch()-?)""",
+        (row["id"], "idle:" + claimed, rules.idle * 60),
+    ).fetchone():
+        return
+    count = db.execute(
+        """SELECT count(*) FROM bot_deliveries WHERE session=? AND remote LIKE 'idle:%'
+        AND remote<>? AND arrived>=unixepoch('now','localtime','start of day','utc')""",
+        (row["id"], "idle:" + claimed),
+    ).fetchone()[0]
+    if count < rules.daily:
+        return last["id"]
 
 
 class Link:
@@ -133,7 +166,13 @@ class Link:
             ):
                 return False
         data = contacts.ChannelContact(
-            scene="friend", peer=event.peer, alias="主号", enabled=True
+            scene="friend",
+            peer=event.peer,
+            alias="主号",
+            enabled=True,
+            daily=3,
+            start=0,
+            end=24,
         )
         sid = contacts.upsert(self.account, data, existing["id"] if existing else None)
         with database() as db:
@@ -192,6 +231,37 @@ class Link:
             if not db.execute(
                 "INSERT OR IGNORE INTO bot_deliveries(session,remote,payload) VALUES(?,?,?)",
                 (sid, event.remote, json.dumps(payload)),
+            ).rowcount:
+                return
+        self.wake(sid)
+
+    def schedule(self):
+        if not self.online:
+            return
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cfg = db.execute(
+                "SELECT * FROM bot_links WHERE account=?", (self.account,)
+            ).fetchone()
+            sid = cfg["owner_session"]
+            if not cfg["enabled"] or not sid:
+                return
+            row = db.execute(
+                """SELECT s.*,p.options FROM channel_sessions s JOIN channel_policy p
+                ON p.session=s.id WHERE s.id=? AND s.enabled AND json_extract(p.options,'$.proactive')""",
+                (sid,),
+            ).fetchone()
+            if not row:
+                return
+            anchor = idle_anchor(db, row)
+            if not anchor:
+                return
+            payload = json.dumps(
+                {"revision": cfg["revision"], "event": None, "anchor": anchor}
+            )
+            if not db.execute(
+                "INSERT OR IGNORE INTO bot_deliveries(session,remote,payload) VALUES(?,?,?)",
+                (sid, "idle:" + anchor, payload),
             ).rowcount:
                 return
         self.wake(sid)
@@ -268,6 +338,45 @@ class Link:
                     raise
                 await asyncio.sleep(0.5 * 2**attempt)
 
+    async def greet(self, row, anchor, valid, cfg):
+        from ..plugins.proactive import channel_check_in, save_check_in
+        from ..services.attachments import get_attachment
+
+        def current():
+            with database() as db:
+                return valid(db) and idle_anchor(db, row, anchor) == anchor
+
+        if not current():
+            return "expired", {}
+        with runtime.writing_chat(row["chat"]):
+            proposal = await channel_check_in(
+                row["chat"], allow_media=bool(cfg["media"])
+            )
+            if not proposal or not current():
+                return "skipped", {}
+            message = save_check_in(row["chat"], proposal)
+        with database() as db:
+            db.execute(
+                "UPDATE bot_deliveries SET state='sending' WHERE session=? AND remote=?",
+                (row["id"], "idle:" + anchor),
+            )
+        if not proposal.sticker or proposal.text != "[表情]":
+            for part in parts(message, self.adapter.limit):
+                await self.send(row["peer"], part, False, valid)
+        if proposal.sticker:
+            await self.send(
+                row["peer"],
+                "",
+                False,
+                valid,
+                attachment=get_attachment(proposal.sticker["asset"]),
+            )
+        with database() as db:
+            db.execute(
+                "DELETE FROM delivery_progress WHERE message_id=?", (message["id"],)
+            )
+        return "sent", {}
+
     async def deliver(self, job):
         sid, peer, remote = job["session"], job["peer"], job["remote"]
         group = job["scene"] == "group"
@@ -294,6 +403,10 @@ class Link:
             if not valid(db) or time.time() - job["arrived"] > 900:
                 return "expired", {}
             row = contacts.settings(db, self.account, job["scene"], peer)
+        if "anchor" in payload:
+            if guest or remote != "idle:" + payload["anchor"]:
+                return "expired", {}
+            return await self.greet(row, payload["anchor"], valid, cfg)
         if not payload["event"]:
             await send("绑定好啦。这里可以直接跟爸爸聊天了。")
             return "sent", {}
@@ -396,8 +509,12 @@ class Link:
                 (sid, remote),
             )
         confirmed = 0
-        only_sticker = getattr(turn, "sticker", None) and turn.message["content"] == "[表情]"
-        for i, part in enumerate(() if only_sticker else parts(turn.message, self.adapter.limit)):
+        only_sticker = (
+            getattr(turn, "sticker", None) and turn.message["content"] == "[表情]"
+        )
+        for i, part in enumerate(
+            () if only_sticker else parts(turn.message, self.adapter.limit)
+        ):
             await send(part)
             trace.stamp("first_ack")
             if guest:

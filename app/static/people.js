@@ -41,7 +41,7 @@ function person(host,data,item={}){
   project.value=item.workspace||"";
   label.append(project);
   const save=el("button","保存人物","ghost");
-  form.append(label,el("small","好友只能在指定协作副本里用 /委派 做开发，不会得到主号的私人记忆或社交权限。"),note,save);
+  form.append(label,el("small","好友只能在指定协作副本里用 /委派 做开发，用 /任务 查进度或最近的结果。不会得到主号的私人记忆或社交权限。"),note,save);
   if(item.offline){
     save.disabled=true;
     note.textContent="关联平台未绑定，请先恢复主号绑定。";

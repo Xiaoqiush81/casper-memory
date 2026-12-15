@@ -311,16 +311,66 @@ def delegated(text):
     return text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
 
 
+def task_result(db, sid, rules):
+    scope = """SELECT ? UNION SELECT a.session FROM person_accounts a JOIN channel_sessions s
+        ON s.id=a.session WHERE s.enabled AND a.shared AND a.person=(
+        SELECT person FROM person_accounts WHERE session=? AND shared)"""
+    running = db.execute(
+        f"""WITH ids AS ({scope})
+        SELECT phase FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
+        UNION ALL SELECT json_extract(e.details,'$.phase') FROM qq_events e
+        JOIN qq_receipts r USING(account,peer,event_id) WHERE r.state='generating'
+        AND e.chat IN (SELECT chat FROM channel_sessions WHERE id IN ids)
+        AND json_extract(e.details,'$.phase') IS NOT NULL""",
+        (sid, sid),
+    ).fetchone()
+    if running:
+        return (
+            "正在等待工作区。"
+            if running[0] == "waiting"
+            else "还在处理这次委派，结束后会在原会话发结果。"
+        )
+    if not rules.remember:
+        return "聊天记录已关闭，没有保留委派结果。"
+    report = db.execute(
+        f"""SELECT summary FROM collaboration_reports JOIN channel_history h
+        ON h.id=request WHERE session IN ({scope}) AND workspace=?
+        AND h.created>=unixepoch()-? ORDER BY completed DESC,request DESC LIMIT 1""",
+        (sid, sid, rules.workspace, rules.days * 86400),
+    ).fetchone()
+    return (
+        rules.workspace + " 最近一次委派的结果：\n" + report[0]
+        if report
+        else "还没有可回看的委派结果。"
+    )
+
+
 _slots = asyncio.Semaphore(3)
 
 
 async def guest_turn(
-    row, mid, text, speaker, images=None, *, isolated_file=False, quote=None, progress=None
+    row,
+    mid,
+    text,
+    speaker,
+    images=None,
+    *,
+    isolated_file=False,
+    quote=None,
+    progress=None,
 ):
     rules = policy(row)
     turn_metrics.stamp("context")
     sid = row["id"]
     with database() as db:
+        if (
+            row["scene"] == "friend"
+            and speaker == "好友"
+            and not isolated_file
+            and text.strip() == "/任务"
+        ):
+            answer=task_result(db,sid,rules) if rules.workspace else "还没有指定协作项目。"
+            return SimpleNamespace(message={"content":answer,"breaks":[],"id":None})
         prior = history(db, sid, rules.days) if rules.remember and not isolated_file else []
     turns = [
         {
@@ -412,6 +462,11 @@ async def guest_turn(
     ):
         return None
     body, breaks, _ = style.parse(result.content)
+    if task and rules.remember:
+        with database() as db:
+            db.execute("""INSERT OR IGNORE INTO collaboration_reports(request,workspace,summary)
+                SELECT id,?,? FROM channel_history WHERE session=? AND event_id=?""",
+                (rules.workspace, body[:2000],sid,mid))
     return SimpleNamespace(message={"content": body, "breaks": breaks, "id": None})
 
 

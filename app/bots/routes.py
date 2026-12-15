@@ -5,7 +5,7 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import get_settings
 from ..db import database
@@ -28,6 +28,18 @@ def restore():
             link = Link(kind, identity, adapter(secret, os.getenv("CASPER_BOT_PROXY")))
             links[kind] = link
             link.start()
+
+
+def schedule():
+    for link in links.values():
+        try:
+            link.schedule()
+        except Exception as exc:  # noqa: BLE001 - keep independent adapters alive
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "%s check-in unavailable (%s)", link.kind, type(exc).__name__
+            )
 
 
 async def stop():
@@ -54,6 +66,13 @@ async def status():
             peer = db.execute(
                 "SELECT peer FROM channel_sessions WHERE id=?", (cfg["owner_session"],)
             ).fetchone()
+            activity = (
+                contacts.policy(
+                    contacts.settings(db, link.account, "friend", peer["peer"])
+                )
+                if peer
+                else None
+            )
             groups = db.execute(
                 """SELECT s.peer,s.alias,s.note,s.enabled,p.options FROM channel_sessions s
                 JOIN channel_policy p ON p.session=s.id WHERE s.account=? AND scene='group'""",
@@ -65,6 +84,7 @@ async def status():
                 JOIN channel_sessions s ON s.id=d.session WHERE account=? ORDER BY d.rowid DESC LIMIT 1""",
                 (link.account,),
             ).fetchone()
+            available = set(cfg.keys())
             result.append(
                 {
                     "kind": kind,
@@ -74,7 +94,12 @@ async def status():
                     "bound": peer["peer"][-4:] if peer else "",
                     "latest": dict(latest) if latest else None,
                     "preferences": {
-                        k: bool(cfg[k]) if k != "worker" else cfg[k] for k in Options.model_fields
+                        k: (getattr(activity, k) if activity else field.default)
+                        if k not in available
+                        else bool(cfg[k])
+                        if k != "worker"
+                        else cfg[k]
+                        for k, field in Options.model_fields.items()
                     },
                     "groups": [
                         {
@@ -104,7 +129,9 @@ async def unlink(kind: str):
     link = get(kind)
     link.ticket = None
     with database() as db:
-        db.execute("""UPDATE channel_sessions SET enabled=0 WHERE account=?""", (link.account,))
+        db.execute(
+            """UPDATE channel_sessions SET enabled=0 WHERE account=?""", (link.account,)
+        )
         db.execute(
             """UPDATE bot_links SET owner_session=NULL, actions=0,worker='disabled',
             revision=revision+1 WHERE account=?""",
@@ -120,18 +147,38 @@ class Options(BaseModel):
     worker: Literal["disabled", "read-only", "workspace-write"]
     progress: bool
     media: bool
+    proactive: bool = False
+    wait_reply: bool = True
+    idle: int = Field(default=180, ge=15, le=1440)
+    start: int = Field(default=0, ge=0, le=23)
+    end: int = Field(default=24, ge=0, le=24)
+    daily: int = Field(default=3, ge=1, le=30)
 
 
 @router.put("/{kind}")
 async def save(kind: str, data: Options):
     link = get(kind)
-    if not link.config()["owner_session"] and (data.actions or data.worker != "disabled"):
+    if data.proactive and data.start == data.end:
+        raise HTTPException(400, "全天请填 0 到 24，起止小时不能一样")
+    if not link.config()["owner_session"] and (
+        data.actions or data.proactive or data.worker != "disabled"
+    ):
         raise HTTPException(409, "绑定主号后才能开放操作")
     with database() as db:
         db.execute(
             """UPDATE bot_links SET enabled=:enabled,actions=:actions,worker=:worker,
             progress=:progress,media=:media,revision=revision+1 WHERE account=:account""",
             dict(data.model_dump(), account=link.account),
+        )
+        db.execute(
+            """UPDATE channel_policy SET options=json_patch(options,?)
+            WHERE session=(SELECT owner_session FROM bot_links WHERE account=?)""",
+            (
+                data.model_dump_json(
+                    include={"proactive", "wait_reply", "idle", "start", "end", "daily"}
+                ),
+                link.account,
+            ),
         )
     if data.enabled:
         link.start()
@@ -164,5 +211,7 @@ async def group(kind: str, data: Room):
     except ValueError as exc:
         raise HTTPException(400, "请检查群号、名称、记忆天数和每日上限") from exc
     with database() as db:
-        db.execute("UPDATE bot_links SET revision=revision+1 WHERE account=?", (link.account,))
+        db.execute(
+            "UPDATE bot_links SET revision=revision+1 WHERE account=?", (link.account,)
+        )
     return {"ok": True}
