@@ -22,6 +22,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 def initialize(path: Path | None = None) -> None:
     with closing(connect(path)) as connection, connection:
         connection.executescript((ROOT / "app" / "schema.sql").read_text(encoding="utf-8"))
+        # schema.sql configures WAL outside the transaction. Disable legacy
+        # executescript pre-commits for the pending migrations and their ledger.
+        connection.autocommit = False
         connection.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at REAL NOT NULL)"
         )

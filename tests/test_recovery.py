@@ -73,3 +73,35 @@ def test_encoder_recovers_after_failed_init(tmp_path, monkeypatch):
     assert semantic.semantic_match("q", [1]) == [1]
     assert semantic.semantic_match("q", [1]) == [1]
     assert len(calls) == 2
+
+
+def test_failed_migration_rolls_back_and_can_be_retried(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    import pytest
+
+    from app import db
+
+    path = tmp_path / "db.sqlite"
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "personality.json"))
+    db.initialize(path)
+    migrations = tmp_path / "app" / "migrations"
+    migrations.mkdir(parents=True)
+    (migrations.parent / "schema.sql").write_text("", encoding="utf8")
+    monkeypatch.setattr(db, "ROOT", tmp_path)
+    file = migrations / "999_test.sql"
+    sql = "ALTER TABLE conversations ADD COLUMN probe TEXT;"
+    file.write_text(sql + " INSERT INTO missing_table VALUES (1);", encoding="utf8")
+    with pytest.raises(sqlite3.OperationalError, match="missing_table"):
+        db.initialize(path)
+    with closing(db.connect(path)) as conn:
+        assert not conn.execute("SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'").fetchone()
+        assert not conn.execute("SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)).fetchone()
+    file.write_text(sql, encoding="utf8")
+    db.initialize(path)
+    db.initialize(path)
+    with closing(db.connect(path)) as conn:
+        assert conn.execute("SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'").fetchone()
+        assert conn.execute("SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)).fetchone()

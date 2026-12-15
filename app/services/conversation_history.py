@@ -204,6 +204,15 @@ def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], cand
         return reply
 
 
+def confirm_text(message_id: str, chars: int) -> None:
+    """Persist each acknowledged prefix, including the last one before media."""
+    with database() as db:
+        db.execute(
+            "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
+            (chars, message_id),
+        )
+
+
 def change_message(chat: str, message_id: str, text: str | None) -> None:
     with database() as db:
         row = db.execute(

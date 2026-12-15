@@ -1380,3 +1380,35 @@ def test_qq_plain_bubbles(binding, monkeypatch):
         "小家 https://example.org\nn = 2 ** 8",
     ]
     assert "**还没" in recent_history(binding.chat)[-1]["content"]
+
+def test_text_ack_survives_attachment_timeout(binding, monkeypatch):
+    from app import qq_account
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    assert qq.bind_owner()
+    calls = []
+
+    async def generate(*args, **kwargs):
+        return SupervisedReply(ProviderReply("收到🐷\nFILE: a.txt\nbody\nEND_FILE", "demo", "demo"))
+
+    async def upload(*args, **kwargs):
+        raise httpx.ReadTimeout("attachment")
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    monkeypatch.setattr(qq_account, "upload_to", upload)
+
+    def request(req):
+        calls.append(req.url.path)
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data=dict(user_id=10001, message_id=44)))
+
+    async def run():
+        async with httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)) as client:
+            with pytest.raises(httpx.ReadTimeout):
+                await qq.handle(binding, ("123", "file"), client)
+            await qq.handle(binding, ("123", "file"), client)
+
+    asyncio.run(run())
+    assert calls.count("/send_private_msg") == 1
+    assert recent_history(binding.chat)[-1]["content"] == "收到🐷"
+    with database() as db:
+        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "unknown"

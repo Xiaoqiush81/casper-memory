@@ -19,7 +19,7 @@ from .qq_events import group_key
 from .services import contacts, turn_metrics
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
-from .services.conversation_history import pending_messages
+from .services.conversation_history import confirm_text, pending_messages
 from .services.reply_style import bubbles, qq_text
 from .services.runtime import run_turn
 from .services.social import group_interest
@@ -588,12 +588,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             confirmed += len(part) + (2 if confirmed else 0)
             if binding.guest and not isolated_file:
                 contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
-            elif turn.message["id"] and confirmed < len(turn.message["content"]):
-                with database() as db:
-                    db.execute(
-                        "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
-                        (confirmed, turn.message["id"]),
-                    )
+            elif turn.message["id"]:
+                confirm_text(turn.message["id"], confirmed)
         if not sticker and not binding.guest and turn.message.get("attachments"):
             from fastapi import UploadFile
 

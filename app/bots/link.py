@@ -12,6 +12,7 @@ import aiohttp
 
 from ..db import database
 from ..services import contacts, runtime, turn_metrics
+from ..services.conversation_history import confirm_text
 from ..services.reply_style import bubbles
 from .transport import Incoming, store_media
 
@@ -495,11 +496,7 @@ class Link:
                 contacts.remember(sid, f"reply:{remote}:{i}", "Casper", part)
             else:
                 confirmed = turn.message["content"].index(part, confirmed) + len(part)
-                with database() as db:
-                    db.execute(
-                        "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
-                        (confirmed, turn.message["id"]),
-                    )
+                confirm_text(turn.message["id"], confirmed)
         if not guest and cfg["media"]:
             for item in turn.message.get("attachments", []):
                 await self.send(peer, "", False, valid, attachment=item)
