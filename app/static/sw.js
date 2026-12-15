@@ -1,5 +1,5 @@
 // One release owns its HTML and all static dependencies. Bump on every UI release.
-const CACHE = "casper-memory-v95";
+const CACHE = "casper-memory-v96";
 const ASSETS = [
   "/",
   ...[
@@ -13,7 +13,7 @@ const ASSETS = [
     "manifest.webmanifest",
   ].map(name => "/assets/" + name),
 ];
-const optional = ["whale.js", "effects.js", "texture.js", "glass.js", "water.js", "lagoon.webp", "aqua-2003.webp"]
+const optional = ["channel_panel.js", "whale.js", "effects.js", "texture.js", "glass.js", "water.js", "lagoon.webp", "aqua-2003.webp"]
   .map(name => "/assets/" + name);
 const paths = new Set([...ASSETS, ...optional]);
 

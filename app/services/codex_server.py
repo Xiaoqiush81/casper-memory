@@ -6,6 +6,7 @@ import threading
 import time
 from contextlib import contextmanager
 
+from .turn_metrics import stamp
 from .codex_runner import CodexResult
 
 
@@ -78,6 +79,7 @@ def stream_codex(prompt, runner, settings, mode, emit):
             "ephemeral": True, "model": settings.model or None, "cwd": str(runner.workdir),
             "approvalPolicy": "never", "sandbox": "workspace-write" if mode == "workspace-write" else "read-only",
         })["thread"]["id"]
+        stamp("ready")
         rpc.request(3, "turn/start", {"threadId": thread, "input": [{"type": "text", "text": prompt}],
                                       "effort": settings.reasoning_effort or None})
         answer, usage = "", {}
@@ -103,4 +105,5 @@ def stream_codex(prompt, runner, settings, mode, emit):
                 if turn["status"] != "completed" or not answer:
                     reason = (turn.get("error") or {}).get("message", "没有收到完整回答")
                     raise RuntimeError(f"Codex 对话失败：{reason}")
+                stamp("completed")
                 return CodexResult(answer, thread, usage)

@@ -224,6 +224,10 @@ const { reloadMessages, syncMessages } = initChat({
 initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
+$("#openChannels").onclick = async () => {
+  try { (await import("./channel_panel.js?v=96")).openChannels(); }
+  catch (error) { toast(error.message); }
+};
 bindOrb($(".orb"), elements.input);
 bindRipples($(".theme-preview"));
 const { loadTheme } = initTheme({ elements, closeSidebar });

@@ -26,6 +26,7 @@ def binding(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "personality.json"))
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "life")
     monkeypatch.setenv("CASPER_SEMANTIC", "0")
+    monkeypatch.setenv("CASPER_QQ_CODEX_TRANSPORT", "exec")
     monkeypatch.setenv("CASPER_CODEX_MODE", "workspace-write")
     monkeypatch.delenv("CASPER_QQ_CODEX_MODE", raising=False)
     initialize(tmp_path / "casper.db")
@@ -237,3 +238,27 @@ def test_binding_hidden_only_in_web(binding, monkeypatch):
         asyncio.run(main.delete_conversation(binding.chat))
     with pytest.raises(ValueError):
         proactive.configure(binding.chat)
+
+
+def test_persistent_inbox_and_redacted_trace(binding, monkeypatch):
+    from app import channel_routes
+
+    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    assert qq.bind_owner()
+    item = ("one", "NEVER_LOG_BODY")
+    qq.enqueue(binding,item)
+    qq.enqueue(binding,item)
+    assert channel_routes.snapshot()["queued"] == 1
+
+    async def run():
+        async with local_client([]) as client:
+            await qq.handle(binding,item,client)
+            qq.enqueue(binding,item)
+
+    asyncio.run(run())
+    assert channel_routes.snapshot()["queued"] == 0
+    rows = channel_routes.events(q="主号")["items"]
+    assert len(rows)==1 and rows[0]["parts"]==2 and rows[0]["ms"]["sent"]>=0
+    assert "NEVER_LOG_BODY" not in json.dumps(rows)
+    assert not channel_routes.events(q="",state="unknown")["items"]

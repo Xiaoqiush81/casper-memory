@@ -10,6 +10,7 @@ from typing import Any, Protocol
 import httpx
 
 from ..config import ROOT, Settings
+from . import turn_metrics
 from .attachments import image_data_url
 from .billing import check_budget, record_usage
 from .codex_runner import CodexRunner
@@ -152,7 +153,12 @@ class CodexChatProvider:
             f"SYSTEM CONTEXT:\n{system_context}\n\n"
             "CONVERSATION HISTORY (JSON):\n" + json.dumps(history, ensure_ascii=False)
         )
-        if emit := preview_sink():
+        emit = preview_sink()
+        if not emit and turn_metrics.current.get() and os.getenv("CASPER_QQ_CODEX_TRANSPORT", "rpc") == "rpc":
+            def on_delta(_delta):
+                turn_metrics.stamp("first")
+            emit = on_delta
+        if emit:
             result = await asyncio.to_thread(stream_codex, prompt, self.runner, self.settings, self.mode, emit)
         else:
             result = await asyncio.to_thread(

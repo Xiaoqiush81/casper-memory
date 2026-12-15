@@ -1,0 +1,112 @@
+import { $, api } from "./ui.js";
+import { panel } from "./panels.js?v=79";
+
+const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
+const base = "/api/channels/qq";
+const labels = { generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
+const stages = { queue:"排队", context:"开始组装", model:"调用模型", ready:"模型就绪", first:"首字",
+  completed:"模型结束", generated:"返回小家", saved:"回复入库", first_ack:"首段确认", sent:"全部确认", error:"异常" };
+const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
+const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "暂无";
+const feedback = text => { $("#qqFeedback").textContent = text; };
+let timer, page, activeRead, snapshotRead;
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function button(text, fn) {
+  const node = el("button", text, "ghost");
+  node.type = "button";
+  node.onclick = fn;
+  return node;
+}
+async function copy(text) {
+  if (!text) return feedback("先选择需要复制的记录");
+  try { await navigator.clipboard.writeText(text); feedback("已复制诊断记录"); }
+  catch { feedback("无法访问剪贴板，请展开详情后长按复制"); }
+}
+function record(row) {
+  const box = el("article", null, "qqCard");
+  const details = el("details");
+  const heading = [row.alias,labels[row.state],seconds(row.ms?.sent ?? row.ms?.error)].join(" · ");
+  const lines = [when(row.arrived), labels[row.state] + " · 已确认 " + row.parts + " 段",
+    row.model, row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
+  for (const call of row.calls || []) {
+    const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
+    lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
+      " · 输出 " + (o ?? "—") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
+  }
+  if (row.estimated) lines.push("上下文估算 " + row.estimated + " tokens");
+  if (row.plugins) lines.push("已用插件 " + Object.entries(row.plugins).filter(([,v])=>v==="included")
+    .map(([k])=>({summary:"摘要",time:"时间",life:"生活"}[k])).join("、"));
+  const text = lines.filter(Boolean).join("\n");
+  details.append(el("summary",heading), el("pre",text), button("复制详情",()=>copy(text)));
+  const label = el("label"), check = el("input");
+  check.type = "checkbox";
+  label.append(check,el("small",when(row.arrived)));
+  box.append(label,details);
+  return box;
+}
+async function events(before=0) {
+  activeRead?.abort();
+  activeRead = new AbortController();
+  const params = new URLSearchParams(new FormData(filters));
+  params.set("before",before);
+  try {
+    const result = await api(base+"/events?"+params,{signal:activeRead.signal});
+    if (!before) list.replaceChildren();
+    list.append(...result.items.map(record));
+    if (!list.childElementCount) list.append(el("small","暂无符合条件的新记录。启用诊断后才会记录耗时。"));
+    page = result.next;
+    $("#qqMore").hidden = !page;
+    feedback("");
+  } catch (e) { if (e.name !== "AbortError") feedback(e.message); }
+}
+function contacts(data) {
+  const peers = $("#qqPeers"), select = filters.elements.contact;
+  peers.replaceChildren();
+  select.replaceChildren(new Option("全部联系人","0"));
+  for (const c of data.contacts) {
+    select.add(new Option(c.alias,c.id));
+    const card = el("article",null,"qqCard");
+    card.append(el("strong",c.alias + " · 尾号 " + c.suffix),el("small",c.owner ? "主号私聊" : c.note));
+    peers.append(card);
+  }
+  if (!data.contacts.length) peers.append(el("small","尚未绑定 QQ 会话"));
+  $("#qqAccount").replaceChildren(el("p","主号电脑权限 · "+({"workspace-write":"工作区读写","read-only":"只读",disabled:"关闭"}[data.mode])),
+    el("small","最近核对账号 · "+when(data.checked)),el("small","只显示近 30 天诊断，不含聊天正文。"));
+}
+async function refresh(full=false) {
+  if (!sheet.open || document.hidden) return;
+  clearTimeout(timer);
+  snapshotRead?.abort();
+  const request = snapshotRead = new AbortController();
+  try {
+    const data = await api(base,{signal:request.signal});
+    const state = !data.enabled ? "已停用" : !data.connected ? "未连接" : data.matched == null ?
+      "已连接 · 等待核对" : data.matched ? "已连接 · 账号已核对" : "账号不匹配";
+    $("#qqHealth").replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
+    if (full) contacts(data);
+  } catch(e) { if (e.name !== "AbortError") $("#qqHealth").textContent = e.message; }
+  finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
+}
+function stop() {
+  clearTimeout(timer);
+  snapshotRead?.abort();
+  activeRead?.abort();
+}
+const select = panel(sheet,["联系人","控制台","账号"],name=>{ if (name==="控制台") events(); });
+filters.onsubmit = event => {event.preventDefault(); events();};
+$("#qqMore").onclick = () => events(page);
+$("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].map(input=>input.closest("article").querySelector("pre").textContent).join("\n\n"));
+$("#closeChannels").onclick = () => sheet.close();
+sheet.addEventListener("close",stop);
+document.addEventListener("visibilitychange",()=>document.hidden ? stop() : refresh());
+export function openChannels() {
+  select();
+  sheet.showModal();
+  feedback("");
+  refresh(true);
+}
