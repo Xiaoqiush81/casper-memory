@@ -25,6 +25,7 @@ from .qq_space import router as space_router
 from .qq_space_actions import router as space_actions
 from .channel_routes import router as channel_router
 from .qq_controls import router as controls_router
+from .qq_stickers import router as stickers_router
 from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
 from .db import database, initialize
@@ -115,6 +116,7 @@ app.include_router(push_router, dependencies=api_dependencies)
 app.include_router(plugin_router, dependencies=api_dependencies)
 app.include_router(channel_router, dependencies=api_dependencies)
 app.include_router(controls_router, dependencies=api_dependencies)
+app.include_router(stickers_router, dependencies=api_dependencies)
 app.include_router(account_router, dependencies=api_dependencies)
 app.include_router(jobs_router, dependencies=api_dependencies)
 app.include_router(space_router, dependencies=api_dependencies)

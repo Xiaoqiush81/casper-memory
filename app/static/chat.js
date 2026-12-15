@@ -240,7 +240,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
         }
         elements.model.textContent = `${result.provider} · ${result.model}`;
         const reply = addMessage("assistant", result.message.content, {
-          breaks: result.message.breaks,
+          breaks: result.message.breaks, attachments: result.message.attachments || [],
           arrival: readingAt !== null || document.hidden ? null : preview ? "streamed" : "delivered",
           memories: result.memories, model: result.model, usage: result.usage, stats: result.context_stats,
         });

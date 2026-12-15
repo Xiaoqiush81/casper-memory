@@ -815,6 +815,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #channelSheet .sheet-items, #channelSheet section, #qqPeers, #qqEvents, #qqAccount, #qqSpace, #qqSpace details[open], .qqCard {
   display:grid; min-width:0; gap:12px; grid-template-columns:minmax(0,1fr);
 }
+#qqFaceList { display:grid; gap:10px; }
+#qqFaceList img { object-fit:contain; justify-self:center; }
 #channelSheet [hidden] { display:none; }
 #qqControls fieldset { margin:0; padding:0; border:none; display:grid; gap:12px; min-width:0; }
 #qqControls input[type=number] { width:6em; margin-inline-start:auto; text-align:center; }

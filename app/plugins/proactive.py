@@ -202,6 +202,9 @@ async def qq_check_in(chat, *, allow_draft=False):
     system, prompt = check_in_prompt(
         "free", datetime.now(), style, recent_plans(chat, 180), history
     )
+    from ..services import stickers
+    menu=stickers.choices()
+    system+=stickers.prompt(menu)
     if allow_draft:
         system += (
             "\n也可以放弃问候，写一条待审核的个人空间随笔。只写自己的小感想，不带对话原文、"
@@ -233,9 +236,10 @@ async def qq_check_in(chat, *, allow_draft=False):
         return
     if "[[DRAFT]]" in raw:
         return
+    raw, sticker = stickers.pick(raw,menu)
     text, breaks, _ = style.parse(raw)
     return SimpleNamespace(
-        draft=None, text=text, breaks=breaks, model=reply.model, provider=reply.provider
+        draft=None, sticker=sticker, text=text, breaks=breaks, model=reply.model, provider=reply.provider
     )
 
 

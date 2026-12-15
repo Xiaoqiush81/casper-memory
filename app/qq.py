@@ -91,6 +91,8 @@ def route(binding, event):
         elif kind == "reply":
             quote = str(data.get("id", ""))
             body.append("[引用消息 " + (quote if quote.lstrip("-").isdigit() else "?") + "]")
+        elif kind == "mface":
+            body.append("[商城表情 " + str(data.get("text") or data.get("summary") or "未命名")[:60] + "]")
         elif kind == "face":
             body.append("[QQ表情 " + str(data.get("id", ""))[:8] + "]")
         else:
@@ -553,7 +555,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             return
         failure = "unknown"
         confirmed = 0
-        for part in bubbles(turn.message):
+        sticker = getattr(turn,"sticker",None)
+        only_sticker = sticker and turn.message["content"]=="[表情]"
+        for part in (() if only_sticker else bubbles(turn.message)):
             if binding.guest:
                 if contacts.policy(binding.contact()) != policy:
                     mark("failed")
@@ -577,6 +581,10 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
                         (confirmed, turn.message["id"]),
                     )
+        if sticker and mark("sending"):
+            from .qq_stickers import send
+            trace.data.setdefault("acks",[]).append(await send(client,binding,sticker))
+            trace.stamp("first_ack")
         trace.stamp("sent")
         mark("sent", delivered=turn.message["id"])
     except (Exception, asyncio.CancelledError) as exc:

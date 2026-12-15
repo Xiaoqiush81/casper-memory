@@ -461,6 +461,8 @@ $("#qqLookForm").onsubmit=async event=>{
   } catch(e) {feedback(e.message);}
 };
 // An already-open PWA may still have the previous shell after a worker update.
+import { stickerShelf } from "./stickers.js?v=114";
+if($("#qqStickers")) stickerShelf(feedback);
 const controls=$("#qqControls");
 let preferences, ownerContact;
 function rhythm(data) {

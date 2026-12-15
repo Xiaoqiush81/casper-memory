@@ -9,6 +9,7 @@ description = "Local-first, model-replaceable memory runtime for Kew and Casper.
 requires-python = ">=3.12"
 dependencies = [
   "ijson>=3.3,<4",
+  "Pillow>=11.3,<14",
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
   "mcp>=2,<3",

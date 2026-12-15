@@ -18,7 +18,10 @@ def references(event, enabled_images, enabled_files):
     for item in event["message"]:
         kind, data = item["type"], item["data"]
         if kind == "image" and enabled_images and data.get("file"):
-            refs.append({"kind": "image", "id": str(data["file"])[:512]})
+            ref = {"kind": "image", "id": str(data["file"])[:512]}
+            if str(data.get("sub_type")) == "1":
+                ref["sticker"] = True
+            refs.append(ref)
         if kind == "file" and enabled_files and data.get("file_id"):
             refs.append(
                 {
@@ -33,6 +36,8 @@ def references(event, enabled_images, enabled_files):
 
 
 def image_name(content):
+    if content.startswith((b"GIF87a", b"GIF89a")):
+        return "QQ.gif"
     if content.startswith(b"\x89PNG\r\n\x1a\n"):
         return "QQ.png"
     if content.startswith(b"\xff\xd8\xff"):
@@ -146,12 +151,19 @@ async def receive(client, binding, refs):
             name = image_name(body) if image else ref["name"]
             if binding.guest:
                 if image:
-                    excerpts.append(("image", body))
+                    from .services.animation import frames
+
+                    excerpts.append(("image", await asyncio.to_thread(frames, body)))
                 else:
                     excerpts.append(("text", body.decode("utf-8-sig")[:3000]))
             else:
                 meta = await asyncio.to_thread(save_attachment, io.BytesIO(body), name)
                 ids.append(meta["id"])
+                if image and ref.get("sticker"):
+                    from . import qq_controls, qq_stickers
+
+                    if qq_controls.read(binding.account).auto_collect:
+                        qq_stickers.collect(binding.account, meta["id"])
         except (OSError, KeyError, TypeError, ValueError, httpx.HTTPError):
             excerpts.append(("text", "附件未读取，请勿猜测其内容。"))
     return ids, excerpts

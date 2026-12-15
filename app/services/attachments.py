@@ -11,7 +11,7 @@ from ..config import get_settings
 from ..db import database
 
 TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-         '.webp': 'image/webp', '.txt': 'text/plain', '.md': 'text/markdown',
+         '.webp': 'image/webp', '.gif': 'image/gif', '.txt': 'text/plain', '.md': 'text/markdown',
          '.json': 'application/json', '.csv': 'text/csv'}
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 
