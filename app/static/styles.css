@@ -824,6 +824,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #channelSheet summary { cursor:pointer; padding:6px 0; }
 #channelSheet pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:.92em; user-select:text; }
 #channelSheet label { display:flex; gap:8px; align-items:center; }
+#qqHealth .qqActions { margin-top:10px; }
+#qqHealth .qqActions button:only-child { grid-column:1/-1; }
 #qqHealth small { display:block; margin-top:6px; }
 
 #qqEdit label { justify-content:space-between; flex-wrap:wrap; }

@@ -242,17 +242,37 @@ async function refresh(full=false) {
   const request = snapshotRead = new AbortController();
   try {
     const data = await api(base,{signal:request.signal});
-    const state = !data.enabled ? "已停用" : !data.connected ? "未连接" : data.matched == null ?
-      "已连接 · 等待核对" : data.matched ? "已连接 · 账号已核对" : "账号不匹配";
-    $("#qqHealth").replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
-    if(data.background && data.enabled) {
-      const description=data.connected ? "后台已连接" : ({"starting":"正在启动，等待小号连接",running:"管理端口已就绪，等待小号接入",exited:"后台已退出",check:"启动受阻，请在电脑核对账号或端口"})[data.background] || "后台待启动";
-      $("#qqHealth").append(el("small",description+" · 仅手动接入小号"));
-      if(!data.connected && !["running","starting"].includes(data.background)) $("#qqHealth").append(button("启动后台",async event=>{
-        event.currentTarget.disabled=true;
-        try{await api(base+"/background/start",{method:"POST"});feedback("已请求启动，连接状态会自动刷新");}
-        catch(e){feedback(e.message);}
-      }));
+    const health=$("#qqHealth");
+    const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
+      data.matched===false ? "账号不匹配" : !data.connected ? "等待小号接入" :
+      data.matched ? "已连接 · 账号已核对" : "正在核对账号";
+    health.replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
+    if(data.enabled) {
+      const actions=el("div",null,"qqActions");
+      const toggle=button(data.listening?"断开小家":"连接小家",async()=>{
+        toggle.disabled=true;
+        try{
+          await api(base+"/connection",{method:"PUT",body:JSON.stringify({connect:!data.listening})});
+          feedback("");
+          await refresh();
+        }catch(e){toggle.disabled=false;health.append(el("small",e.message));}
+      });
+      actions.append(toggle);
+      health.append(el("small",data.listening?"掉线自动重连。手动断开会暂停小家收发，不退出 QQ。":"已暂停收发和主动联系。重启后仍保持断开。"));
+      if(!data.connected && data.background && data.listening) {
+        if(data.background==="running"){
+          health.append(el("small","后台已启动。请在电脑的 SnowLuma 中接入小号，随后小家会自动连接。"));
+        }else if(data.background==="starting"){
+          health.append(el("small","后台正在启动…"));
+        }else{
+          actions.append(button("启动后台",async event=>{
+            event.currentTarget.disabled=true;
+            try{await api(base+"/background/start",{method:"POST"});await refresh();}
+            catch(e){health.append(el("small",e.message));}
+          }));
+        }
+      }
+      health.append(actions);
     }
     if (full || !$("#qqPeers").childElementCount) contacts(data);
   } catch(e) { if (e.name !== "AbortError") $("#qqHealth").textContent = e.message; }

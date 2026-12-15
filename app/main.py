@@ -79,8 +79,7 @@ from .services.theme import save_theme, theme_payload
 async def lifespan(_: FastAPI):
     initialize()
     tasks = [asyncio.create_task(proactive.run(deliver))]
-    if qq.enabled() and qq.bind_owner():
-        tasks.append(asyncio.create_task(qq.listen()))
+    qq.connection.restore()
     try:
         yield
     finally:
@@ -89,6 +88,7 @@ async def lifespan(_: FastAPI):
         for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
+        await qq.connection.stop()
         await drain_turns()
 
 

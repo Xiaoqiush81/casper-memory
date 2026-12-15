@@ -855,3 +855,57 @@ def test_background_ready_without_qq(tmp_path, monkeypatch):
     assert api.background_state() == "starting"
     marker.write_text("exited")
     assert api.background_state() == "exited"
+
+
+def test_panel_connection_resume_and_pause(binding, monkeypatch):
+    from fastapi import HTTPException
+    from app import channel_routes as api, qq_account
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "1")
+    monkeypatch.setenv("CASPER_QQ_HTTP_TOKEN", "test")
+    monkeypatch.setattr(qq, "connection", qq.Connection())
+    started = []
+
+    async def listen():
+        started.append(True)
+        qq.status.update(connected=True, matched=True)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(qq, "listen", listen)
+
+    async def run():
+        service = qq.connection
+        service.restore()
+        await asyncio.sleep(0)
+        on = api.ConnectionChoice(connect=True)
+        off = api.ConnectionChoice(connect=False)
+        await asyncio.gather(api.set_connection(on), api.set_connection(on))
+        assert api.snapshot()["listening"] and len(started) == 1
+        with database() as db:
+            db.execute(
+                "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,?,?)",
+                (binding.account, binding.peer, "busy", "sending"),
+            )
+        with pytest.raises(HTTPException) as exc:
+            await api.set_connection(off)
+        assert exc.value.status_code == 409 and service.active
+        with database() as db:
+            db.execute("UPDATE qq_receipts SET state='sent'")
+        qq.enqueue(binding, ("idle:1", "hello"))
+        await api.set_connection(off)
+        assert not service.active and not api.snapshot()["queued"]
+        with pytest.raises(HTTPException):
+            qq_account.connection()
+        service.restore()
+        assert not service.active
+        await api.set_connection(on)
+        await asyncio.sleep(0)
+        assert service.active and len(started) == 2
+        await service.stop()
+        service.restore()
+        await asyncio.sleep(0)
+        assert len(started) == 3
+        await service.stop()
+
+    asyncio.run(run())

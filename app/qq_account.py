@@ -21,7 +21,13 @@ changing = asyncio.Lock()
 
 def connection():
     token = os.getenv("CASPER_QQ_HTTP_TOKEN")
-    if not token or not qq.enabled():
+    if (
+        not token
+        or not qq.enabled()
+        or not qq.connection.active
+        or not qq.status["matched"]
+        or not qq.status["connected"]
+    ):
         raise HTTPException(409, "QQ 尚未连接")
     return httpx.AsyncClient(
         base_url="http://127.0.0.1:3000",
@@ -59,7 +65,7 @@ async def upload(sid: int, file: UploadFile):
         else:
             endpoint = "/upload_" + scope + "_file"
             target.update(file=path.as_uri(), name=Path(file.filename).name)
-        async with connection() as client:
+        async with changing, connection() as client:
             await qq.verify_account(client, owner.account)
             qq.result(await client.post(endpoint, json=target))
     except (httpx.HTTPError, KeyError, ValueError) as exc:

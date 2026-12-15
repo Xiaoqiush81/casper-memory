@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -117,6 +118,72 @@ def owner():
     return Binding(
         *(os.getenv("CASPER_QQ_" + key, "").strip() for key in ("ACCOUNT", "PEER", "CHAT"))
     )
+
+
+class Connection:
+    """One listener per application. Preserve the operator's choice across restarts."""
+
+    def __init__(self):
+        self.task = None
+        self.lock = asyncio.Lock()
+
+    @property
+    def active(self):
+        return self.task is not None and not self.task.done()
+
+    def restore(self):
+        if self.active or not enabled():
+            return
+        with database() as db:
+            paused = db.execute(
+                "SELECT 1 FROM runtime_preferences WHERE key=? AND value='1'",
+                ("qq_paused:" + owner().account,),
+            ).fetchone()
+        if not paused and bind_owner():
+            self.task = asyncio.create_task(listen())
+
+    async def change(self, connect):
+        async with self.lock:
+            if not enabled():
+                raise ValueError("请先在本机启用 QQ 渠道")
+            if connect and not self.active and not bind_owner():
+                raise ValueError("请核对主号绑定及对话草稿")
+            account = owner().account
+            with database() as db:
+                if (
+                    not connect
+                    and self.active
+                    and db.execute(
+                        """SELECT 1 FROM qq_receipts WHERE account=?
+                       AND state IN ('generating','sending') LIMIT 1""",
+                        (account,),
+                    ).fetchone()
+                ):
+                    raise ValueError("正在处理 QQ 消息，请等本轮结束再断开")
+                db.execute(
+                    "INSERT OR REPLACE INTO runtime_preferences(key,value) VALUES (?,?)",
+                    ("qq_paused:" + account, "0" if connect else "1"),
+                )
+                if not connect:
+                    db.execute(
+                        "DELETE FROM qq_inbox WHERE account=? AND event_id LIKE 'idle:%'",
+                        (account,),
+                    )
+            if not connect:
+                await self.stop()
+            elif not self.active:
+                self.task = asyncio.create_task(listen())
+
+    async def stop(self):
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
+            self.task = None
+        status.update(connected=False, matched=None, checked=None)
+
+
+connection = Connection()
 
 
 def bind_owner():

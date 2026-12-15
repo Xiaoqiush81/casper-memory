@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, StrictBool
 
 from . import qq
 from .config import ROOT
@@ -86,6 +87,23 @@ def start_background():
     return {"ok": True}
 
 
+class ConnectionChoice(BaseModel):
+    connect: StrictBool
+
+
+@router.put("/connection")
+async def set_connection(choice: ConnectionChoice):
+    from .qq_account import changing
+
+    if changing.locked():
+        raise HTTPException(409, "正在发送附件或修改资料，请稍后再试")
+    try:
+        await qq.connection.change(choice.connect)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"listening": qq.connection.active}
+
+
 @router.get("")
 def snapshot():
     binding = qq.owner()
@@ -126,6 +144,7 @@ def snapshot():
         background=background_state(),
         workspaces=sorted(directory.workspaces()),
         enabled=qq.enabled(),
+        listening=qq.connection.active,
         mode=configured_worker_mode("qq"),
         last=last,
         queued=queued,
