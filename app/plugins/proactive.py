@@ -152,8 +152,13 @@ async def check_in(deliver=None):
     return chat
 
 
-async def run(deliver):
+async def run(deliver, maintenance=None):
     while True:
+        if maintenance:
+            try:
+                await asyncio.to_thread(maintenance)
+            except Exception:
+                logging.getLogger(__name__).exception("本地清理失败")
         await asyncio.sleep(900)
         try:
             await check_in(deliver)

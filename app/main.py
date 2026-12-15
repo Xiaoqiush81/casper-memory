@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import qq
+from .services import contacts
 from .services.conversation_history import is_channel_chat
 from .qq_account import router as account_router
 from .channel_routes import router as channel_router
@@ -78,7 +79,7 @@ from .services.theme import save_theme, theme_payload
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    tasks = [asyncio.create_task(proactive.run(deliver))]
+    tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain))]
     qq.connection.restore()
     try:
         yield

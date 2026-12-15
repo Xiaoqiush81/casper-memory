@@ -1007,3 +1007,101 @@ def test_upload_revoked_while_verifying(binding, monkeypatch):
             qq_account.upload(sid, UploadFile(io.BytesIO(b"sample"), filename="sample.txt"))
         )
     assert exc.value.status_code == 403
+
+
+def test_quoted_source_is_protocol_only_unique_and_revocable(binding, monkeypatch):
+    from app.services import contacts as c
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    sid = c.upsert(
+        binding.account,
+        c.NewContact(scene="group", peer="10004", alias="群", enabled=True, trigger="all"),
+    )
+    c.remember(sid, "group:10004:10005:42", "群成员", "原文A")
+    event = EVENT | {
+        "message_type": "group",
+        "group_id": 10004,
+        "message": [{"type": "reply", "data": {"id": 42}}, *EVENT["message"]],
+    }
+    target, item = qq.route(binding, event)
+    assert qq.reply_id(EVENT) is None
+    qq.enqueue(target, item, reply=qq.reply_id(event))
+    initialize()
+    with database() as db:
+        token = db.execute("SELECT token FROM qq_quotes").fetchone()[0]
+
+    def excerpt(quote=None):
+        with database() as db:
+            row = c.settings(db, binding.account, "group", "10004")
+            return c.enrich(
+                db, row, c.policy(row), item[0], [{"content": "[引用消息 42]"}], "", quote
+            )
+
+    assert "原文A" in excerpt(token)
+    assert not excerpt()
+    c.remember(sid, "group:10004:10006:42", "群成员", "原文B")
+    qq.enqueue(target, ("group:10004:10002:18", "another"), reply="42")
+    with database() as db:
+        assert db.execute("SELECT count(*) FROM qq_quotes").fetchone()[0] == 1
+    qq.recall_notice(
+        event | {"user_id": 10005, "message_id": 42, "notice_type": "group_recall"}, binding.account
+    )
+    assert not excerpt(token)
+    with database() as db:
+        assert not db.execute("SELECT 1 FROM qq_quotes").fetchone()
+
+
+def test_offline_expiry_and_same_number_reminders(binding):
+    from app.services import contacts as c
+
+    for scene in ("friend", "group"):
+        sid = c.upsert(
+            binding.account,
+            c.NewContact(
+                scene=scene,
+                peer="10004",
+                alias="A",
+                enabled=True,
+                proactive=True,
+                start=0,
+                end=24,
+                idle=15,
+                days=1,
+            ),
+        )
+        c.remember(
+            sid,
+            "1" if scene == "friend" else "group:10004:10003:1",
+            "好友" if scene == "friend" else "群成员",
+            "hi",
+        )
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=unixepoch()-1800")
+        rev = db.execute("SELECT revision FROM channel_sources WHERE history=2").fetchone()[0]
+        c.review(
+            db,
+            c.settings(db, binding.account, "group", "10004"),
+            2,
+            c.Note(text="旧", revision=rev),
+        )
+    reminders = c.reminders(binding.account)
+    assert len({mid for _, mid in reminders}) == 2
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=0")
+        db.execute("UPDATE channel_sessions SET enabled=0")
+        db.execute(
+            "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES ('1','2','3','sent')"
+        )
+        db.execute(
+            "INSERT INTO qq_events(account,peer,event_id,chat,arrived) VALUES ('1','2','3','4',0)"
+        )
+    c.maintain()
+    with database() as db:
+        for table in ("channel_history", "channel_sources", "channel_notes", "qq_events"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchone()
+        assert db.execute("SELECT 1 FROM qq_receipts").fetchone()
+        db.execute("UPDATE channel_sessions SET enabled=1")
+    c.remember(sid, "group:10004:10003:1", "群成员", "new")
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=unixepoch()-1800")
+    assert c.reminders(binding.account)[0][1] not in {mid for _, mid in reminders}

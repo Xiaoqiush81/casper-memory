@@ -264,7 +264,16 @@ async def send_part(client, binding, text):
     return receipt["message_id"]
 
 
-def enqueue(binding, incoming, refs=None):
+def reply_id(event):
+    # Only a protocol segment can create a reference. Never scan displayed text.
+    replies = [str(p["data"].get("id", "")) for p in event["message"] if p.get("type") == "reply"]
+    if len(replies) == 1:
+        value = replies[0]
+        if value.isascii() and value.removeprefix("-").isdecimal() and len(value) <= 21:
+            return value
+
+
+def enqueue(binding, incoming, refs=None, *, reply=None):
     mid, text = incoming
     key = binding.account, binding.peer, mid
     with database() as db:
@@ -274,6 +283,17 @@ def enqueue(binding, incoming, refs=None):
                       (SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=?)""",
             (*key, binding.chat, text, time.time(), *key),
         )
+        if reply and binding.guest and insert.rowcount:
+            # QQ group reply ids may lack the sender. Ambiguous matches stay unresolved.
+            db.execute(
+                """INSERT INTO qq_quotes(seq,token)
+                   SELECT ?,min(token) FROM channel_history h
+                   JOIN channel_sources ON history=h.id JOIN channel_sessions s ON s.id=h.session
+                   WHERE s.chat=? AND h.speaker!='Casper'
+                   AND (h.event_id=? OR (s.scene='group' AND h.event_id LIKE ?))
+                   HAVING count(*)=1""",
+                (insert.lastrowid, binding.chat, reply, "group:%:" + reply),
+            )
         if refs and insert.rowcount:
             db.execute(
                 "INSERT INTO qq_media VALUES (?,?)",
@@ -281,7 +301,7 @@ def enqueue(binding, incoming, refs=None):
             )
 
 
-async def handle(binding, incoming, client, *, arrived=None, refs=None):
+async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=None):
     mid, text = incoming
     key = (binding.account, binding.peer, mid)
     arrived = arrived or time.time()
@@ -376,7 +396,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                         not policy.proactive
                         or policy.quiet(datetime.now())
                         or not previous
-                        or mid != "idle:" + str(previous[0])
+                        or mid != contacts.reminder_id(row, previous)
                     ):
                         mark("failed")
                         return
@@ -389,6 +409,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                         speaker,
                         [v for k, v in extra if k == "image"],
                         isolated_file=isolated_file,
+                        quote=quote,
                     )
                 else:
                     from .plugins.proactive import qq_check_in
@@ -457,7 +478,8 @@ async def consume(binding, signal, client):
         signal.clear()
         with database() as db:
             row = db.execute(
-                """SELECT event_id,body,arrived,refs FROM qq_inbox LEFT JOIN qq_media USING(seq)
+                """SELECT event_id,body,arrived,refs,token FROM qq_inbox LEFT JOIN qq_media USING(seq)
+                LEFT JOIN qq_quotes USING(seq)
                 WHERE account=? AND peer=? AND chat=? ORDER BY qq_inbox.seq LIMIT 1""",
                 (binding.account, binding.peer, binding.chat),
             ).fetchone()
@@ -471,6 +493,7 @@ async def consume(binding, signal, client):
                 client,
                 arrived=row[2],
                 refs=json.loads(row[3] or "[]"),
+                quote=row["token"],
             )
         except Exception as error:
             log.warning("QQ event failed (%s); no automatic resend", type(error).__name__)
@@ -566,9 +589,9 @@ async def listen(*, http_port=3000, ws_port=3001):
             signals[target].set()
 
         with database() as db:
-            db.execute("DELETE FROM qq_events WHERE arrived < unixepoch()-30*86400")
             db.execute(
-                "UPDATE qq_receipts SET state='unknown' WHERE state IN ('sending','generating')"
+                "UPDATE qq_receipts SET state='unknown' WHERE account=? AND state IN ('sending','generating')",
+                (account,),
             )
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(run_reminders(account, schedule, client))
@@ -608,7 +631,7 @@ async def listen(*, http_port=3000, ws_port=3001):
                                     not rules or rules.media,
                                     not rules or rules.files,
                                 )
-                                enqueue(target, item, refs)
+                                enqueue(target, item, refs, reply=reply_id(event))
                                 schedule(target)
                 except (
                     OSError,
