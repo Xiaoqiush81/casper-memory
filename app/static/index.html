@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=118" />
+    <link rel="stylesheet" href="/assets/styles.css?v=119" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=95" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v118" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v119" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -206,7 +206,7 @@
               <details class="qqCard" open>
                 <summary>主动发空间</summary>
                 <small id="qqSpaceCount"></small>
-                <label><input name="illustrate" type="checkbox">可以给说说配一张小家风景画</label>
+                <label><input name="illustrate" type="checkbox">允许用 Codex 给说说生成风景画（消耗生图额度）</label>
                 <label>可以分享的灵感<input name="inspiration" maxlength="240" placeholder="比如，最近喜欢月亮和海"></label>
                 <small>可留空。这里只放能分享的内容，不自动翻私聊找素材。</small>
                 <label>每天最多考虑几次<input type="number" name="decisions" min="1" max="12" required></label>
@@ -234,7 +234,7 @@
               <details class="qqCard">
                 <summary>账号装扮</summary>
                 <label><input name="profile" type="checkbox">允许从聊天换头像、昵称、签名和群名片</label>
-                <small>例如「粑粑，自己换个头像和昵称」。可以附一张图，没附图时能从海月、晴湾、夕照里选。只改小号资料，不跟着改各群名片。</small>
+                <small>例如「粑粑，自己换个头像和昵称」。可以附一张图，也可以让爸爸用 Codex 画新头像（消耗生图额度）。想先看就说「先预览」。只改小号资料，不跟着改各群名片。</small>
                 <label><input name="auto_look" type="checkbox">每天自动换一套装扮</label>
                 <label><input name="choose_look" type="checkbox">让模型自己选，也可以决定今天不换</label>
                 <small>不勾选就按使用先后轮换。只从「账号」里已勾选的方案中选。没有合适的方案就保持原样。</small>
@@ -653,6 +653,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=118" type="module"></script>
+    <script src="/assets/app.js?v=119" type="module"></script>
   </body>
 </html>

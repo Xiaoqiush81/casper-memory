@@ -3,7 +3,6 @@
 import asyncio
 import json
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,7 +17,7 @@ from .services.providers import generate_reply
 
 class Post(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
-    illustration: Literal["海月", "晴湾", "夕照"] | None = None
+    illustration: str | None = Field(default=None, min_length=1, max_length=500)
     readers: list[int]
     content: str = Field(min_length=1, max_length=500)
 
@@ -37,7 +36,7 @@ def audience(db, binding, day):
 async def compose(settings, readers, now):
     options = qq_controls.read(qq.owner().account)
     art = (
-        "可以另加 illustration 字段，选择海月、晴湾、夕照之一作配图，也可以不加。"
+        "可以另加 illustration 字段，用简短的原创风景画描述生成配图，不含姓名和隐私，也可以不加。"
         if options.illustrate
         else ""
     )
@@ -148,11 +147,14 @@ async def consider(binding):
         if post.illustration:
             from .qq_media import encoded_image
             from .services.attachments import attachment_path
-            from .services.portraits import portrait
+            from .services.portraits import ImageUnavailable, generate_image
 
             if not qq_controls.read(binding.account).illustrate:
                 return
-            asset = await asyncio.to_thread(portrait, post.illustration)
+            try:
+                asset = await asyncio.to_thread(generate_image, post.illustration)
+            except ImageUnavailable:
+                return
             images = [encoded_image(attachment_path(asset).read_bytes())]
 
         def authorized(db):

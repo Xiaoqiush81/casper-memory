@@ -308,7 +308,24 @@ def test_autonomous_space(scoped, monkeypatch, case):
 
 
 @pytest.fixture
-def owner_chat(scoped, monkeypatch):
+def owner_chat(scoped, monkeypatch, tmp_path):
+    from pathlib import Path
+    from uuid import uuid4
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+
+    def render(self, prompt, **kwargs):
+        assert kwargs == {"sandbox": "read-only", "isolated": True}
+        assert "image_gen" in prompt
+        thread = str(uuid4())
+        folder = tmp_path / "generated_images" / thread
+        folder.mkdir(parents=True)
+        fixture = Path(__file__).parents[1] / "app/static/icon-180.png"
+        (folder / "exec-test.png").write_bytes(fixture.read_bytes())
+        return CodexResult("OK", thread)
+
+    monkeypatch.setattr(CodexRunner, "run", render)
     from app.services import runtime
     from app.services.conversation_history import create_conversation
     from app.services.orchestration import SupervisedReply
@@ -734,13 +751,14 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(
     from app.services.attachments import attachment_path
     from app.services.conversation_history import create_conversation
     from app.services.orchestration import SupervisedReply
-    from app.services.portraits import portrait
+    from app.services.attachments import save_attachment
+    from io import BytesIO
     from app.services.providers import ProviderReply
 
     binding, sent, _ = owner_chat
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
     chat = create_conversation("头像")["id"]
-    old = portrait("海月")
+    old = save_attachment(BytesIO(b"old"),"old.png")["id"]
     with database() as db:
         db.execute(
             "INSERT INTO runtime_preferences VALUES (?,?)",
@@ -790,7 +808,7 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(
     second = asyncio.run(
         runtime.run_turn(chat, "没看到哦 粑粑自己重新设计一个然后换上吧")
     )
-    assert "夜巡猪幽灵" in second.message["content"]
+    assert "已接收新头像" in second.message["content"]
     assert len(sent) == 2
     for (route, payload), turn in zip(sent, [first, second], strict=True):
         assert route == "set_qq_avatar"
@@ -963,3 +981,34 @@ def test_failed_narration_does_not_repeat_post(owner_chat, monkeypatch, output):
     turn = asyncio.run(runtime.run_turn(chat, "帮我发空间，只给我看：今天放晴了"))
     assert len(sent) == 1 and "已受理" in turn.message["content"]
     assert runtime.recent_history(chat)[-1]["content"].count("已受理") == 1
+
+def test_generation_never_uses_paths_or_other_turns(owner_chat, monkeypatch, tmp_path):
+    from app.services.codex_runner import CodexResult, CodexRunner
+    from app.plugins import actions
+    from uuid import uuid4
+
+    binding, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,images")
+    menu = actions.offers(
+        "画一只坐在月亮上的鲸鱼", [], lambda db: True, chat=binding.chat
+    )
+    result = asyncio.run(
+        menu["image.generate"].execute("new", {"prompt": "月亮上的鲸鱼"})
+    )
+    assert isinstance(result, actions.AttachmentReceipt) and not sent
+    path = next(tmp_path.glob("generated_images/*/exec-test.png"))
+
+    def wrong_thread(*args, **kwargs):
+        return CodexResult(str(path), str(uuid4()))
+
+    monkeypatch.setattr(CodexRunner, "run", wrong_thread)
+    failed = asyncio.run(
+        menu["profile.update"].execute(
+            "fail", {"avatar": "月亮上的鲸鱼", "nickname": "也不能改这个"}
+        )
+    )
+    assert "没拿到" in failed and not sent
+    assert "没找到" in asyncio.run(
+        menu["profile.update"].execute("stale", {"avatar": "上次预览"})
+    )
+    assert not sent

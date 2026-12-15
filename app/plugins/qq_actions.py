@@ -42,7 +42,7 @@ def previous_preview(db, chat, account):
 
 
 def offer(text, images, active, files=(), *, chat=None):
-    from ..services.portraits import PALETTES, portrait
+    from ..services.portraits import ImageUnavailable, generate_image
 
     binding = qq.owner()
     if not qq.enabled() or not binding.account:
@@ -61,12 +61,7 @@ def offer(text, images, active, files=(), *, chat=None):
             previous_preview(db, chat, binding.account) if chat and not images else None
         )
 
-    designs = {
-        prefix + key: (key, bool(prefix))
-        for prefix in ("", "夜巡猪幽灵·")
-        for key in PALETTES
-    }
-    choices = "、".join(designs)
+    draw = "自主设计时填写具体画面描述，包含主体、风格、光线和配色，由 Codex 生图。不要夹带聊天记录或隐私。"
     assets = {}
     if previous:
         assets["上次预览"] = previous
@@ -74,13 +69,8 @@ def offer(text, images, active, files=(), *, chat=None):
         assets["本轮图片"] = images[0]
 
     async def preview(request_id, args):
-        theme = args.get("avatar")
-        if (
-            set(args) != {"avatar"}
-            or not isinstance(theme, str)
-            or theme not in designs
-        ):
-            return "没选出可预览的头像，小号没有改动。"
+        if set(args) != {"avatar"}:
+            return "缺少头像设计，QQ 没有改动。"
         with database() as db:
             if (
                 binding != qq.owner()
@@ -88,9 +78,12 @@ def offer(text, images, active, files=(), *, chat=None):
                 or not qq_controls.read(binding.account, db).profile
             ):
                 return "权限已变化，未执行。"
-        asset = await asyncio.to_thread(portrait, *designs[theme])
+        try:
+            asset = await asyncio.to_thread(generate_image, args["avatar"], avatar=True)
+        except ImageUnavailable as error:
+            return str(error) + "QQ 没有改动。"
         return AttachmentReceipt(
-            f"爸爸挑了「{theme}」。这是预览，QQ 还没改。喜欢的话，十分钟内回一句「直接换」就行。",
+            "头像已生成并随回复附上，仅预览，QQ 还没改。十分钟内可以直接使用这张预览。",
             asset,
             "qq.avatar:" + binding.account,
             preview=True,
@@ -100,7 +93,7 @@ def offer(text, images, active, files=(), *, chat=None):
         result.append(
             Action(
                 "profile.preview",
-                "仅预览 QQ 头像。avatar 选 " + choices,
+                "仅预览 QQ 头像。参数 avatar 为画面描述。" + draw,
                 preview,
                 "只看 QQ 头像预览",
             )
@@ -173,10 +166,15 @@ def offer(text, images, active, files=(), *, chat=None):
             design = args["avatar"]
             if design in assets:
                 avatar = assets[design]
-            elif design in designs:
-                avatar = await asyncio.to_thread(portrait, *designs[design])
-            else:
+            elif design in ("上次预览", "本轮图片"):
                 return "没找到要换的头像，没改。"
+            else:
+                try:
+                    avatar = await asyncio.to_thread(
+                        generate_image, design, avatar=True
+                    )
+                except ImageUnavailable as error:
+                    return str(error) + "本轮没有改动 QQ 资料。"
         patch = {"id": 0, "nickname": nick, "signature": sign, "avatar": avatar}
         async with qq_account.connection() as client:
             try:
@@ -209,9 +207,8 @@ def offer(text, images, active, files=(), *, chat=None):
         )
         if not avatar:
             return message
-        label = "这张图" if design in assets else f"「{design}」"
         return AttachmentReceipt(
-            message + f"QQ 已接收新头像{label}，还没核对显示效果。",
+            message + "QQ 已接收新头像，还没核对显示效果。",
             avatar,
             "qq.avatar:" + binding.account,
         )
@@ -221,8 +218,9 @@ def offer(text, images, active, files=(), *, chat=None):
         "profile",
         "修改 QQ 小号头像、昵称或签名，可自主设计并换上",
         "立即修改 QQ 小号，只填明确要改的字段：nickname 昵称、signature 签名、avatar 头像。"
-        "自主设计时选一款本地生成，要求换新时避开刚用过的款式，指定某张图但不可用则跳过。avatar 可选："
-        + "、".join([*designs, *assets]),
+        + draw
+        + "指定已有图片时，avatar 必须填可用来源原名，没有对应来源就跳过。可用来源："
+        + ("、".join(assets) or "无"),
         profile,
     )
     address = "target 填本轮原文中的准确备注，主号用“我”。"
