@@ -14,6 +14,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import qq_media
+from .qq_events import group_key
 from .db import database
 from .services import contacts, turn_metrics
 from .services.activity import recent_web_greeting
@@ -99,7 +100,7 @@ def route(binding, event):
     if not text or len(text) > 100000:
         return
     if group:
-        mid = "group:" + peer + ":" + sender + ":" + str(mid)
+        mid = group_key(peer, sender, mid)
         info = event.get("sender")
         card = (info.get("card") or info.get("nickname") or "") if isinstance(info, dict) else ""
         text = "群成员 " + str(card)[:32].replace("\n", " ") + "（" + sender + "） · " + text
@@ -288,11 +289,11 @@ def enqueue(binding, incoming, refs=None, *, reply=None):
             db.execute(
                 """INSERT INTO qq_quotes(seq,token)
                    SELECT ?,min(token) FROM channel_history h
-                   JOIN channel_sources ON history=h.id JOIN channel_sessions s ON s.id=h.session
-                   WHERE s.chat=? AND h.speaker!='Casper'
-                   AND (h.event_id=? OR (s.scene='group' AND h.event_id LIKE ?))
+                   JOIN channel_sources src ON src.history=h.id
+                   JOIN channel_origins o ON o.history=h.id JOIN channel_sessions s ON s.id=h.session
+                   WHERE s.chat=? AND o.remote_id=?
                    HAVING count(*)=1""",
-                (insert.lastrowid, binding.chat, reply, "group:%:" + reply),
+                (insert.lastrowid, binding.chat, reply),
             )
         if refs and insert.rowcount:
             db.execute(
@@ -517,7 +518,7 @@ def recall_notice(event, account):
     group = event["notice_type"] == "group_recall"
     peer = str(event.get("group_id")) if group else sender
     if group:
-        mid = "group:" + peer + ":" + sender + ":" + mid
+        mid = group_key(peer, sender, mid)
     with database() as db:
         row = contacts.settings(db, account, "group" if group else "friend", peer)
         if not row or row["chat"] == owner().chat:

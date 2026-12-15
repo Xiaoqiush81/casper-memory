@@ -1120,3 +1120,25 @@ def test_delivery_features_do_not_grant_worker_rights(binding, monkeypatch):
     assert not recent_history(binding.chat)
     monkeypatch.setitem(runtime.DELIVERY, "future", runtime.DELIVERY["qq"])
     assert configured_worker_mode("future") == "disabled"
+
+
+def test_migrate_legacy_group_origin_and_cascade(binding):
+    from app.services import contacts as c
+
+    sid = c.upsert(
+        binding.account, c.NewContact(scene="group", peer="10004", alias="群", enabled=True)
+    )
+    with database() as db:
+        db.execute(
+            "INSERT INTO channel_history(session,event_id,speaker,body) VALUES(?,?,?,?)",
+            (sid, "group:10004:10008:-42", "群成员", "旧消息"),
+        )
+        db.execute("DELETE FROM schema_migrations WHERE name='030_channel_origins.sql'")
+    initialize()
+    with database() as db:
+        assert tuple(db.execute("SELECT sender,remote_id FROM channel_origins").fetchone()) == (
+            "10008",
+            "-42",
+        )
+        db.execute("DELETE FROM channel_history")
+        assert not db.execute("SELECT 1 FROM channel_origins").fetchone()
