@@ -159,7 +159,7 @@ from app.services.providers import ProviderReply
 db.initialize()
 import sys
 assert not any(name.startswith("app.qq") for name in sys.modules)
-assert not {"account", "space"} & actions.PLUGINS.keys()
+assert not {"account", "space"} & actions.ACTION_PLUGINS.keys()
 async def reply(*args,**kw):
     return SupervisedReply(ProviderReply("OK","demo","demo"))
 runtime.generate_supervised_reply=reply

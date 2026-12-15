@@ -497,7 +497,7 @@ def test_chat_space_scope_and_replay(owner_chat):
     assert set(offer("只模拟不执行")) == {"space.publish"}
     assert "未发布" in run(offer("所有人可见"), readers=["所有人"])
     assert "未发布" in run(offer("只给陌生人看"), readers=["陌生人"])
-    assert "没发" in run(offer("只给我看"), ugc_right=1)
+    assert "未执行" in run(offer("只给我看"), ugc_right=1)
     assert "没有发布" in run(offer("带图"), image=True)
     assert "变化" in run(offer("只给我看", False))
     selected = offer("只给模拟好友看")
@@ -1053,3 +1053,63 @@ def test_multiple_results_keep_preview_bound_to_its_own_asset(owner_chat, monkey
     menu = actions.offers("就用预览", [], lambda db: True, chat=chat)
     done = asyncio.run(menu["profile.update"].execute("use", {"avatar": "上次预览"}))
     assert done.attachments[0].asset == draw("小猪")
+
+def test_tool_switch_rechecks_queued_calls_and_local_limits(owner_chat, monkeypatch):
+    from app import plugin_routes
+    from app.plugins import actions
+    from fastapi import HTTPException
+
+    _, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    menu = actions.offers("preview", [], lambda db: True, chat="test")
+    assert "profile.update" in menu
+    off = plugin_routes.PluginChange(enabled=False)
+    on = plugin_routes.PluginChange(enabled=True)
+    data = plugin_routes.update("account", off)
+    assert not next(item for item in data["tools"] if item["id"] == "account")[
+        "enabled"
+    ]
+    assert "profile.update" not in actions.offers("", [], lambda db: True)
+    assert "权限" in asyncio.run(
+        menu["profile.update"].execute("off", {"nickname": "test"})
+    )
+    assert not sent
+    with pytest.raises(HTTPException):
+        plugin_routes.update("bots", on)
+    plugin_routes.update("account", on)
+    assert "profile.update" in actions.offers("", [], lambda db: True)
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("image.generate", {"prompt": 123}),
+        ("profile.update", {"nickname": "a" * 25}),
+        ("profile.update", {}),
+        (
+            "space.interact",
+            {"target": "小号", "post": "最新", "verb": "回复", "content": "测试"},
+        ),
+    ],
+)
+def test_invalid_late_arguments_prevent_earlier_write(
+    owner_chat, monkeypatch, name, args
+):
+    from app.plugins import actions
+
+    _, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "space,images,account")
+    menu = actions.offers("test", [], lambda db: True, chat="test")
+    assert name in menu and "space.publish" in menu
+    batch = [
+        {
+            "action": "call",
+            "name": "space.publish",
+            "args": {"content": "test", "readers": []},
+        },
+        {"action": "call", "name": name, "args": args},
+    ]
+    result = asyncio.run(
+        actions.dispatch(menu, "invalid", json.dumps({"calls": batch}))
+    )
+    assert "未执行" in result.text and not sent

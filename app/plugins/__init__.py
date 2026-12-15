@@ -1,29 +1,37 @@
-"""Ordered, trusted local context plugins. No provider or write API is passed in."""
+"""Shared switches for trusted plugins. Context providers never receive action access."""
 import logging
 import os
 from importlib import import_module
 
+from .. import HAS_QQ
 from ..db import database
 from ..services.context_budget import ContextParts
 
 CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal", "life": ".life"}
 
 
-def allowed_plugins():
-    configured = os.getenv("CASPER_CONTEXT_PLUGINS", ",".join(CONTEXT_PLUGINS))
-    return CONTEXT_PLUGINS.keys() & {key.strip() for key in configured.split(",")}
+ACTION_PLUGINS = {"images": ".image", "bots": ".bot_message"}
+if HAS_QQ:
+    ACTION_PLUGINS.update(space=".space_post", account=".qq_actions")
 
 
-def enabled_plugins(db=None):
+def allowed_plugins(*, tools=False):
+    registry = ACTION_PLUGINS if tools else CONTEXT_PLUGINS
+    key = "CASPER_ACTION_PLUGINS" if tools else "CASPER_CONTEXT_PLUGINS"
+    configured = os.getenv(key, ",".join(registry))
+    return registry.keys() & {name.strip() for name in configured.split(",")}
+
+
+def enabled_plugins(db=None, *, tools=False):
     if db is None:
         with database() as connection:
-            return enabled_plugins(connection)
+            return enabled_plugins(connection, tools=tools)
     disabled = db.execute("SELECT value FROM runtime_preferences WHERE key GLOB 'plugin.off.*'")
-    return allowed_plugins() - {row[0] for row in disabled}
+    return allowed_plugins(tools=tools) - {row[0] for row in disabled}
 
 
 def set_enabled(name, enabled):
-    if name not in allowed_plugins():
+    if name not in allowed_plugins(tools=name in ACTION_PLUGINS):
         raise ValueError("插件不存在或已由本机配置停用")
     key = "plugin.off." + name
     with database() as db:

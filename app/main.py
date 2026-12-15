@@ -130,6 +130,7 @@ def health() -> dict[str, object]:
     settings = active_chat_settings()
     return {
         "ok": True,
+        "qq_installed": HAS_QQ,
         "provider": settings.provider,
         "model": display_model(settings.provider, settings.model),
         "counts": runtime_counts(),

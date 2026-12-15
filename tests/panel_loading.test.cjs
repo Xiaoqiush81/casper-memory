@@ -57,3 +57,53 @@ test("panel construction does not load hidden tabs and direct entry selects only
   select("budget");
   assert.deepEqual(visits, ["budget"]);
 });
+
+test("tool switches stay expanded after saving and respect local limits", async () => {
+  const source = readFileSync(__dirname + "/../app/static/plugin_panel.js", "utf8");
+  const nodes = new Map();
+  function createElement(tag) {
+    return {
+      tag, children: [], setAttribute() {}, addEventListener() {}, setCustomValidity() {},
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      querySelector() { return this.children.find(item => item.tag === "details" && item.open); },
+      querySelectorAll() {
+        return this.children.flatMap(item => item.tag === "input" ? [item] : item.querySelectorAll());
+      },
+      showModal() { this.open = true; },
+      focus() { this.focused = true; },
+    };
+  }
+  function $(id) {
+    if (!nodes.has(id)) nodes.set(id, createElement(id));
+    return nodes.get(id);
+  }
+  $("#activityForm").elements = new Proxy({}, { get: (_, key) => $(key) });
+  const data = {
+    activity: { rules: { start: 8, end: 22 } },
+    plugins: [{ id: "time", enabled: true, available: true }],
+    tools: [{ id: "images", enabled: true, available: true }, { id: "space", enabled: false, available: false }],
+  };
+  const api = async (path, request) => {
+    if (request) {
+      assert.equal(path, "/api/plugins/images");
+      assert.equal(request.method, "PUT");
+      data.tools[0].enabled = JSON.parse(request.body).enabled;
+    }
+    return data;
+  };
+  vm.runInNewContext(source.replace(/^import .*$/gm, "").replaceAll("export function", "function")
+    + "\ninitPluginPanel({})", { $, api, panel: () => () => {}, document: { createElement } });
+  await $("#openPlugins").onclick();
+  const options = $("#pluginOptions");
+  assert.equal(options.children.length, 2, $("#pluginFeedback").textContent);
+  options.children[1].open = true;
+  const [, image, space] = options.querySelectorAll("input");
+  assert.equal(space.disabled, true);
+  image.checked = false;
+  await image.onchange();
+  assert.equal(data.tools[0].enabled, false);
+  assert.equal(options.children[1].open, true);
+  assert.equal(options.querySelectorAll("input")[1].focused, true);
+  assert.equal(data.plugins[0].enabled, true);
+});

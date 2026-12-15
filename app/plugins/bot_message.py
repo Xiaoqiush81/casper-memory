@@ -1,7 +1,14 @@
 """Explicit owner-to-owner messages only. Destination comes from the authenticated panel."""
 
+from pydantic import Field
+
 from ..db import database
-from .actions import Action
+from .actions import Action, Arguments
+
+
+class Forward(Arguments):
+    text: str = Field(min_length=1, max_length=2000)
+    attach: bool = False
 
 
 def offer(text, images, active, files=(), *, chat=None):
@@ -23,13 +30,7 @@ def outbound(kind, link, cfg, active, files):
     async def send(request_id, args):
         body = args.get("text")
         attach = args.get("attach", False)
-        if set(args) - {"text", "attach"} or not isinstance(attach, bool):
-            return "消息参数无效，未发送。"
-        if (
-            not isinstance(body, str)
-            or not body.strip()
-            or len(body.encode("utf-16-le")) > 4000
-        ):
+        if len(body.encode("utf-16-le")) > 4000:
             return "只支持转发一条不超过 2000 个字符的原文。"
         if (
             not link
@@ -72,7 +73,8 @@ def outbound(kind, link, cfg, active, files):
 
     return Action(
         name,
-        '转发到绑定主号私聊，参数 {"text":"用户指定原文","attach":false}，明确要求转发本轮附件才设 true。',
+        "text 填用户指定原文，明确要求转发本轮附件才设 attach 为 true。",
         send,
         "发往绑定的主号私聊，可带附件",
+        parameters=Forward,
     )

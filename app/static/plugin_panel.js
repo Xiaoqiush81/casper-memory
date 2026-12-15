@@ -2,6 +2,10 @@ import { panel } from "./panels.js?v=79";
 import { $, api } from "./ui.js";
 
 const plugins = {
+  images: ["聊天画图", "在当前聊天生成新图。关闭后仍能使用单独授权的 QQ 头像功能。"],
+  bots: ["跨平台转发", "向已绑定的 Telegram 或 Discord 主号转发消息和附件。"],
+  account: ["QQ 账号与互动", "按渠道权限修改资料、发送消息、查看或评论动态。"],
+  space: ["聊天发说说", "允许在聊天里发布 QQ 说说。自主发布由渠道管理单独控制。"],
   summary: ["动态上下文压缩", "按剩余空间提取早期原话、决定与待办，不额外调用模型。"],
   time: ["时间感知", "需要时补充当地时间和上次聊天的间隔。"],
   life: ["近期生活与约定", "从可见对话里找出近期安排和变动。"],
@@ -76,7 +80,15 @@ export function initPluginPanel(state) {
         ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
       form.hidden = false;
     }
-    options.replaceChildren(...data.plugins.map(({ id, enabled, available }, index) => {
+    const tools = document.createElement("details");
+    tools.open = Boolean(options.querySelector("details[open]"));
+    const title = document.createElement("summary");
+    const entries = data.tools || [];
+    title.textContent = "聊天工具 · " + entries.filter(item => item.enabled).length + " / " + entries.length + " 已开启";
+    const note = document.createElement("small");
+    note.textContent = "只控制聊天里能调用哪些工具。账号连接和具体权限在渠道管理里设置。";
+    tools.append(title, note);
+    const rows = [...data.plugins, ...entries].map(({ id, enabled, available }, index) => {
       const label = document.createElement("label");
       const copy = document.createElement("span");
       const title = document.createElement("strong");
@@ -114,7 +126,10 @@ export function initPluginPanel(state) {
       copy.append(title, hint);
       label.append(copy, input);
       return label;
-    }));
+    });
+    tools.append(...rows.splice(data.plugins.length));
+    options.replaceChildren(...rows);
+    if (entries.length) options.append(tools);
   }
 
   form.onsubmit = async event => {

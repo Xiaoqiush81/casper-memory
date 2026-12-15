@@ -3,14 +3,59 @@
 import asyncio
 import json
 from contextlib import closing
+from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException, UploadFile
+from pydantic import Field, model_validator
 
 from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
 from ..db import database
 from ..services.attachments import attachment_path
-from .actions import Action, Result
+from .actions import Action, Arguments, Result
+
+
+class Preview(Arguments):
+    avatar: str = Field(min_length=1, max_length=1500)
+
+
+class Profile(Arguments):
+    nickname: str = Field(default="", min_length=1, max_length=24)
+    signature: str = Field(default="", min_length=1, max_length=100)
+    avatar: str = Field(default="", min_length=1, max_length=1500)
+
+    @model_validator(mode="after")
+    def has_change(self):
+        if not self.model_fields_set:
+            raise ValueError("请指定要修改的资料")
+        return self
+
+
+class Target(Arguments):
+    target: str = Field(min_length=1)
+
+
+class Message(Target):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Card(Target):
+    name: str = Field(min_length=1, max_length=24)
+
+
+class Interaction(Target):
+    post: Literal["最新"]
+    verb: Literal["点赞", "取消赞", "评论", "回复"]
+    comment: Literal["第一条"] | None = None
+    content: str = Field(default="", min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_fields(self):
+        if (self.verb in ("评论", "回复")) != bool(self.content):
+            raise ValueError("只有评论和回复需要正文")
+        if (self.verb == "回复") != bool(self.comment):
+            raise ValueError("回复请指定第一条评论")
+        return self
 
 
 def contact(db, binding, name):
@@ -77,8 +122,6 @@ def offer(text, images, active, files=(), *, chat=None):
         assets["本轮图片"] = images[0]
 
     async def preview(request_id, args):
-        if set(args) != {"avatar"}:
-            return "缺少头像设计，QQ 没有改动。"
         with database() as db:
             if (
                 binding != qq.owner()
@@ -104,21 +147,22 @@ def offer(text, images, active, files=(), *, chat=None):
                 "仅预览 QQ 头像。参数 avatar 为画面描述。" + draw,
                 preview,
                 "只看 QQ 头像预览",
+                Preview,
             )
         )
 
     def register(
-        name, setting, description, instruction, handler, *, addressed=False, write=True
+        name, setting, description, instruction, handler, parameters, *, write=True
     ):
         if not getattr(options, setting):
             return
 
         async def execute(request_id, args):
             args = args.copy()
-            alias = args.pop("target", None) if addressed else None
+            alias = args.pop("target", None)
             target = None
             if (
-                addressed
+                alias is not None
                 and not (setting == "social" and alias == "小号")
                 and (not isinstance(alias, str) or not (target := targets.get(alias)))
             ):
@@ -156,19 +200,11 @@ def offer(text, images, active, files=(), *, chat=None):
             except HTTPException as exc:
                 return str(exc.detail)
 
-        result.append(Action(name, instruction, execute, description))
+        result.append(Action(name, instruction, execute, description, parameters))
 
     async def profile(args, authorize, target, rid):
-        if (
-            not args
-            or set(args) - {"nickname", "signature", "avatar"}
-            or not all(isinstance(v, str) and v.strip() for v in args.values())
-        ):
-            return "换装内容不完整，没有修改。"
-        nick = args.get("nickname", "").strip()
-        sign = args.get("signature", "").strip()
-        if len(nick) > 24 or len(sign) > 100:
-            return "昵称或签名太长，没改。"
+        nick = args.get("nickname", "")
+        sign = args.get("signature", "")
         avatar = ""
         if "avatar" in args:
             design = args["avatar"]
@@ -230,6 +266,7 @@ def offer(text, images, active, files=(), *, chat=None):
         + "指定已有图片时，avatar 必须填可用来源原名，没有对应来源就跳过。可用来源："
         + ("、".join(assets) or "无"),
         profile,
+        Profile,
     )
     address = "target 填本轮原文中的准确备注，主号用“我”。"
     register(
@@ -238,18 +275,12 @@ def offer(text, images, active, files=(), *, chat=None):
         "修改 QQ 群名片",
         address + "name 填新群名片。",
         card,
-        addressed=True,
+        Card,
     )
 
     async def message(args, authorize, target, rid):
         _, scene, peer = target
-        body = args.get("text")
-        if (
-            set(args) != {"text"}
-            or not isinstance(body, str)
-            or not 0 < len(body.strip()) <= 2000
-        ):
-            return "没有明确的消息正文，未发送。"
+        body = args["text"]
         async with qq_account.changing, qq_account.connection() as client:
             await qq.verify_account(client, binding.account)
             with database() as db:
@@ -274,8 +305,6 @@ def offer(text, images, active, files=(), *, chat=None):
             )
 
     async def upload(args, authorize, target, rid):
-        if args:
-            return "附件参数无效。"
         item = files[0]
         with closing(attachment_path(item["id"]).open("rb")) as body:
             await qq_account.upload_to(
@@ -289,7 +318,7 @@ def offer(text, images, active, files=(), *, chat=None):
         "QQ 发消息",
         address + "text 填指定的 QQ 消息正文。",
         message,
-        addressed=True,
+        Message,
     )
     if len(files) == 1:
         register(
@@ -298,27 +327,20 @@ def offer(text, images, active, files=(), *, chat=None):
             "QQ 转发附件",
             address + "转发本轮唯一附件。",
             upload,
-            addressed=True,
+            Target,
         )
 
     async def read(args, authorize, target, rid):
         return await space_action(None, args, authorize, target, rid)
 
     async def interact(args, authorize, target, rid):
-        verb = args.pop("verb", None)
-        if (
-            verb not in ("点赞", "取消赞", "评论", "回复")
-            or args.pop("post", None) != "最新"
-        ):
-            return "请明确要操作的是最新一条说说。"
-        if verb == "回复" and args.pop("comment", None) != "第一条":
-            return "只能回复第一条评论。"
+        verb = args.pop("verb")
+        args.pop("post")
+        args.pop("comment", None)
         return await space_action(verb, args, authorize, target, rid)
 
     space = address + "自己的 QQ 空间用“小号”。"
-    register(
-        "space.read", "social", "查看 QQ 空间", space, read, addressed=True, write=False
-    )
+    register("space.read", "social", "查看 QQ 空间", space, read, Target, write=False)
     register(
         "space.interact",
         "social",
@@ -326,19 +348,14 @@ def offer(text, images, active, files=(), *, chat=None):
         space
         + "只支持明确指定 post=最新，verb 选点赞、取消赞、评论、回复。评论或回复需 content 正文，回复仅限明确指定 comment=第一条。",
         interact,
-        addressed=True,
+        Interaction,
     )
     return result
 
 
 async def card(args, authorize, target, rid):
-    name = args.get("name")
-    if (
-        target[1] != "group"
-        or set(args) != {"name"}
-        or not isinstance(name, str)
-        or not 0 < len(name.strip()) <= 24
-    ):
+    name = args["name"]
+    if target[1] != "group":
         return "请核对群聊和新名片。"
     async with qq_account.changing, qq_account.connection() as client:
         changed = await qq_account.change_card(
@@ -348,8 +365,6 @@ async def card(args, authorize, target, rid):
 
 
 async def space_action(verb, args, authorize, target, rid):
-    if set(args) != ({"content"} if verb in ("评论", "回复") else set()):
-        return "空间互动参数无效。"
     sid = target[0] if target else 0
     if target and target[1] != "friend":
         return "群聊没有个人空间。"

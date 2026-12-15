@@ -3,13 +3,14 @@
 import asyncio
 
 from fastapi import HTTPException
+from pydantic import Field
 
 from .. import qq, qq_controls
 from ..db import database
 from ..qq_media import encoded_image
 from ..qq_space_actions import eligible_readers, publish_post
 from ..services.attachments import attachment_path
-from .actions import Action
+from .actions import Action, Arguments
 
 
 def recipients(readers, names, text):
@@ -31,6 +32,12 @@ def recipients(readers, names, text):
     return tuple(dict.fromkeys(peers))
 
 
+class Publish(Arguments):
+    content: str = Field(min_length=1, max_length=2000)
+    readers: list[str]
+    image: bool = False
+
+
 def offer(text, images, active, files=(), *, chat=None):
     binding = qq.owner()
     if not qq.enabled() or not binding.account:
@@ -45,13 +52,6 @@ def offer(text, images, active, files=(), *, chat=None):
         peers = recipients(readers, names, text)
         attach = args.get("image", False)
         body = args.get("content")
-        if (
-            set(args) - {"content", "readers", "image"}
-            or not isinstance(attach, bool)
-            or not isinstance(body, str)
-            or not 0 < len(body.strip()) <= 2000
-        ):
-            return "说说需要 1 到 2000 字正文，这次没发。"
         if peers is None:
             return (
                 "没能确定可见范围，未发布。可以写「只给我看」或指定已允许的好友备注。"
@@ -105,9 +105,10 @@ def offer(text, images, active, files=(), *, chat=None):
 
     return Action(
         "space.publish",
-        '发 QQ 空间。参数 {"content":"最终正文","readers":[],"image":false}。'
+        "content 填最终正文，readers 填可见名单。"
         "默认仅小号自己看 []。指定可见范围时逐个填写本轮原文中的好友备注，主号用“我”。"
         "要求公开或范围不清就跳过。明确要带本轮图片才设 image 为 true。不夹带隐私。",
         execute,
         "发表 QQ 空间说说",
+        parameters=Publish,
     )

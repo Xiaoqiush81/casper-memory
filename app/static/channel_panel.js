@@ -349,7 +349,7 @@ function contacts(data) {
     el("small","最近核对账号 · "+when(data.checked)),el("small","只显示近 30 天诊断，不含聊天正文。"));
 }
 async function refresh(full=false) {
-  if (!sheet.open || document.hidden) return;
+  if (!sheet.open || document.hidden || $("#qqHealth").hidden) return;
   clearTimeout(timer);
   snapshotRead?.abort();
   const request = snapshotRead = new AbortController();
@@ -409,6 +409,7 @@ function stop() {
   jobsRead?.abort();
   clearTimeout(timer);
   snapshotRead?.abort();
+  snapshotRead = timer = null;
   activeRead?.abort();
 }
 const looksUrl = base+"/looks";
@@ -509,12 +510,13 @@ if(controls) {
     finally {fields.disabled=false;}
   };
 }
-const tabs = ["联系人","控制台","账号"];
-if ($("#qqSpace")) {
+const hasQQ = $("#openChannels").dataset.qq !== "false";
+const tabs = hasQQ ? ["联系人","控制台","账号"] : [];
+if (hasQQ && $("#qqSpace")) {
   $("#qqSpaceRefresh").onclick=()=>showSpace();
   tabs.push("空间");
 }
-if(controls) tabs.push("偏好");
+if(hasQQ && controls) tabs.push("偏好");
 const botList=$("#botList");
 if(botList) {
   tabs.push("TG/DC");
@@ -522,8 +524,13 @@ if(botList) {
 }
 const select = panel(sheet,tabs,name=>{
   $("#qqHealth").hidden=$("#qqFeedback").hidden=name==="TG/DC";
-  if(name==="TG/DC")showBots(botList);
-  else botList?.replaceChildren();
+  if(name==="TG/DC") {
+    stop();
+    showBots(botList);
+  } else {
+    botList?.replaceChildren();
+    if (!timer && !snapshotRead) refresh(true);
+  }
   if(name==="偏好") loadPreferences();
   if (name!=="联系人") closeDirectory();
   if (name==="空间") showSpace();
@@ -552,5 +559,4 @@ export function openChannels() {
   sheet.showModal();
   select();
   feedback("");
-  refresh(true);
 }
