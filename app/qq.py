@@ -321,6 +321,38 @@ def enqueue(binding, incoming, refs=None, *, reply=None):
             )
 
 
+def finish_reminder(binding, mid, expected, draft):
+    """Check the source and authorization after generation, before saving anything."""
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = contacts.settings(db, binding.account, binding.scene, binding.peer)
+        now = datetime.now()
+        if (
+            not row
+            or row["chat"] != binding.chat
+            or contacts.policy(row) != expected
+            or not expected.proactive
+            or expected.quiet(now)
+        ):
+            return "Skipped"
+        last = contacts.last_activity(db, row, expected)
+        if (
+            not last
+            or mid != contacts.reminder_id(row, last)
+            or (not binding.guest and recent_web_greeting(db, now))
+            or db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
+        ):
+            return "Skipped"
+        if draft:
+            if binding.guest or not expected.propose_space:
+                return "Skipped"
+            saved = db.execute(
+                "INSERT OR IGNORE INTO space_proposals(session,body) VALUES (?,?)",
+                (row["id"], draft),
+            ).rowcount
+            return "Draft" if saved else "Skipped"
+
+
 async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=None):
     mid, text = incoming
     key = (binding.account, binding.peer, mid)
@@ -444,9 +476,16 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         progress=progress,
                     )
                 else:
-                    from .plugins.proactive import qq_check_in
+                    from .plugins.proactive import qq_check_in, save_check_in
 
-                    turn = await qq_check_in(binding.chat)
+                    with database() as db:
+                        available = (
+                            policy.propose_space
+                            and not db.execute(
+                                "SELECT 1 FROM space_proposals WHERE session=?", (row["id"],)
+                            ).fetchone()
+                        )
+                    turn = await qq_check_in(binding.chat, allow_draft=available)
                 if turn is None:
                     trace.data["error"] = "Skipped"
                     mark("failed")
@@ -460,12 +499,13 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             return
 
         if mid.startswith("idle:"):
-            with database() as db:
-                busy = db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
-            latest = contacts.policy(binding.contact())
-            if busy or not latest.proactive or latest != policy or latest.quiet(datetime.now()):
+            outcome = finish_reminder(binding, mid, policy, None if binding.guest else turn.draft)
+            if outcome:
+                trace.data["error"] = outcome
                 mark("failed")
                 return
+            if not binding.guest:
+                turn.message = save_check_in(binding.chat, turn)
         if not mark("sending"):
             return
         failure = "unknown"

@@ -140,3 +140,30 @@ async def detail(
             for m in items
         ],
     }
+
+
+@router.get("/proposal")
+def proposal(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    owner = qq.owner()
+    with database() as db:
+        draft = db.execute(
+            """SELECT revision,body,created FROM space_proposals p
+            JOIN channel_sessions s ON p.session=s.id WHERE s.account=? AND s.chat=?
+            AND p.created>=unixepoch()-7*86400""",
+            (owner.account, owner.chat),
+        ).fetchone()
+        return dict(draft) if draft else None
+
+
+@router.delete("/proposal/{revision}")
+def discard(revision: str):
+    owner = qq.owner()
+    with database() as db:
+        if not db.execute(
+            """DELETE FROM space_proposals WHERE revision=? AND session IN
+            (SELECT id FROM channel_sessions WHERE account=? AND chat=?)""",
+            (revision, owner.account, owner.chat),
+        ).rowcount:
+            raise HTTPException(409, "这条草稿已变化，请刷新")
+    return {"ok": True}

@@ -1,11 +1,11 @@
 import { el, button } from "./channel_ui.js";
-import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=107";
+import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=110";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
-const labels = { skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
+const labels = { draft:"留下草稿", skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
 const stages = { queue:"排队", context:"开始组装", model:"调用模型", ready:"模型就绪", first:"首字",
   completed:"模型结束", generated:"返回小家", saved:"回复入库", first_ack:"首段确认", sent:"全部确认", error:"异常" };
 const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
@@ -22,7 +22,7 @@ function record(row) {
   const details = el("details");
   const heading = [row.alias,labels[row.state],seconds(row.ms?.sent ?? row.ms?.error)].join(" · ");
   const lines = [when(row.arrived), labels[row.state] + " · 已确认 " + row.parts + " 段",
-    row.model, row.state==="skipped" ? "" : row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
+    row.model, ["draft","skipped"].includes(row.state) ? "" : row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
   for (const call of row.calls || []) {
     const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
@@ -104,6 +104,7 @@ function edit(person, kind) {
     fields[key].disabled=owner;
   }
   fields.idle.closest("details").open=owner;
+  if (fields.propose_space) fields.propose_space.closest("label").hidden=$("#qqDraftHint").hidden=!owner;
   if(fields.space) {
     fields.space.closest("label").hidden=$("#qqSpaceHint").hidden=kind==="group";
     fields.space.value=person?.options.space || "off";
@@ -188,6 +189,14 @@ form.onsubmit = async event => {
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
   if(values.trigger==="observe") values.proactive=false;
+  if(input.propose_space && editing?.owner) {
+    values.propose_space=input.propose_space.checked;
+    if(values.propose_space && !values.proactive) {
+      if(!editing.options.propose_space) return feedback("先开启空闲后主动问候，才有写草稿的机会。");
+      values.propose_space=false;
+    }
+    if(editing.options.propose_space && !values.propose_space && !confirm("关闭后会清除尚未发布的草稿，确认吗？")) return;
+  }
   if (input.space) values.space=scene==="friend"?input.space.value:"off";
   values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;

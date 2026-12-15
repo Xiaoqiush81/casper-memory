@@ -1273,3 +1273,56 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
             assert ran == [1] and not qq_jobs.jobs()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["draft", "revoked", "interrupted", "off"])
+def test_owner_activity_drafts_are_never_sent(binding, monkeypatch, outcome):
+    from dataclasses import replace
+    from fastapi import Response, HTTPException
+    from app import channel_routes as api, qq_space
+    from app.plugins import proactive
+    from app.services import contacts
+    from app.services.conversation_history import append_user_message, save_reply
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_CHAT", binding.chat)
+    assert qq.bind_owner()
+    append_user_message(binding.chat, "早")
+    save_reply(binding.chat, "你好", {}, [])
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=created_at-1800")
+    policy = contacts.Policy(
+        alias="主号", start=0, end=24, idle=15, proactive=True, propose_space=outcome != "off"
+    )
+    api.owner_activity(policy)
+    _, mid = contacts.reminders(binding.account)[0]
+    cfg = replace(runtime.active_chat_settings(), provider="codex-cli")
+    monkeypatch.setattr(proactive, "active_chat_settings", lambda: cfg)
+
+    async def fake(settings, history, system):
+        assert ("[[DRAFT]]" in system) == (outcome != "off")
+        if outcome == "revoked":
+            api.owner_activity(policy.model_copy(update={"propose_space": False}))
+        if outcome == "interrupted":
+            qq.enqueue(binding, ("200", "新消息"))
+            return ProviderReply("打招呼", "codex-cli", "test")
+        return ProviderReply("[[DRAFT]] 今天的云很好看", "codex-cli", "test")
+
+    monkeypatch.setattr(proactive, "generate_reply", fake)
+    sent = []
+
+    async def run():
+        async with local_client(sent) as client:
+            await qq.handle(binding, (mid, "test"), client)
+
+    asyncio.run(run())
+    assert not sent and len(message_page(binding.chat)) == 2
+    draft = qq_space.proposal(Response())
+    if outcome == "draft":
+        assert draft["body"] == "今天的云很好看"
+        with pytest.raises(HTTPException):
+            qq_space.discard("stale")
+        qq_space.discard(draft["revision"])
+        assert not qq_space.proposal(Response())
+    else:
+        assert not draft

@@ -135,7 +135,7 @@ def snapshot():
                 count(DISTINCT e.seq) FILTER (WHERE e.event_id LIKE 'idle:%') greetings,
                 count(DISTINCT e.seq) FILTER (WHERE r.state='sent') sent,
                 count(DISTINCT e.seq) FILTER (WHERE r.state='failed' AND
-                    coalesce(json_extract(e.details,'$.error'),'')!='Skipped') failed,
+                    coalesce(json_extract(e.details,'$.error'),'') NOT IN ('Skipped','Draft')) failed,
                 sum(json_extract(j.value,'$.input_tokens')) inputs,
                 CASE WHEN count(json_extract(j.value,'$.cached_input_tokens'))=count(j.value)
                      THEN sum(json_extract(j.value,'$.cached_input_tokens')) END cached,
@@ -189,7 +189,7 @@ def events(
              FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
              JOIN channel_sessions s ON s.chat=e.chat
              WHERE e.account=? AND (?=0 OR e.seq<?) AND (?='' OR CASE WHEN json_extract(e.details,'$.error')='Skipped'
-             THEN 'skipped' ELSE r.state END=?)
+             THEN 'skipped' WHEN json_extract(e.details,'$.error')='Draft' THEN 'draft' ELSE r.state END=?)
              AND (?=0 OR s.id=?) AND e.arrived>=?
              AND (?=0 OR json_extract(e.details,'$.worker')=1)
              AND (?=0 OR json_extract(e.details,'$.ms.sent')>=?)
@@ -224,7 +224,7 @@ def events(
                 seq=row["seq"],
                 arrived=row["arrived"],
                 alias=row["alias"],
-                state="skipped" if data.get("error") == "Skipped" else row["state"],
+                state={"Skipped":"skipped","Draft":"draft"}.get(data.get("error"),row["state"]),
                 parts=len(data.get("acks", [])),
                 **{
                     k: data[k]
@@ -338,6 +338,7 @@ def owner_activity(payload: directory.Policy):
         alias=row["alias"],
         enabled=True,
         space=payload.space,
+        propose_space=payload.propose_space and payload.proactive,
         proactive=payload.proactive,
         idle=payload.idle,
         start=payload.start,

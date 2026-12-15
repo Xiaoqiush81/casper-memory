@@ -41,6 +41,7 @@ class Policy(BaseModel):
     media: bool = False
     files: bool = False
     proactive: bool = False
+    propose_space: bool = False
     idle: int = Field(default=180, ge=15, le=1440)
     start: int = Field(default=9, ge=0, le=23)
     end: int = Field(default=21, ge=0, le=24)
@@ -132,6 +133,8 @@ def upsert(account, data, sid=None):
             raise ValueError("未找到联系人")
         options = data.model_dump_json(exclude={"alias", "note", "enabled", "peer", "scene"})
         db.execute("INSERT OR REPLACE INTO channel_policy VALUES (?,?)", (sid, options))
+        if not data.proactive or not data.propose_space:
+            db.execute("DELETE FROM space_proposals WHERE session=?", (sid,))
         pause = not data.enabled or data.trigger == "observe"
         if pause or not data.proactive:
             db.execute(
@@ -431,6 +434,7 @@ def reminder_id(row, last):
 def maintain():
     # Keep compact receipt keys for replay protection even after diagnostics expire.
     with database() as db:
+        db.execute("DELETE FROM space_proposals WHERE created < unixepoch()-7*86400")
         db.execute("DELETE FROM qq_events WHERE arrived < unixepoch()-30*86400")
         db.execute("""DELETE FROM channel_history WHERE EXISTS (SELECT 1 FROM channel_policy p
             WHERE p.session=channel_history.session AND created < unixepoch()-86400*json_extract(p.options,'$.days'))""")

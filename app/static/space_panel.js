@@ -4,6 +4,7 @@ import { el, button } from "./channel_ui.js";
 const base = "/api/channels/qq";
 const when = ts => ts ? new Date(ts*1000).toLocaleString() : "暂无";
 const who = $("#qqSpaceWho"), draft = $("#qqSpaceDraft"), result = $("#qqSpaceResult");
+let editingRevision;
 
 export function updateSpace(contacts) {
   if (!who) return;
@@ -90,6 +91,16 @@ if (draft) {
     text.disabled=file.disabled=true;
     if(await send(publish,"publish",body,"发布到已绑定小号的空间？仅自己可见。"+
         (file.files.length?"包含预览图 1 张。":"")+"\n\n"+content)){
+      if (editingRevision) {
+        const revision=editingRevision;
+        editingRevision=null;
+        try {
+          await api(base+"/space/proposal/"+revision,{method:"DELETE"});
+          if (proposal.dataset.revision===revision) proposal.hidden=true;
+        } catch {
+          result.textContent+=" 草稿状态已变化，请刷新核对。";
+        }
+      }
       text.value=file.value="";
       file.onchange();
       draft.open=false;
@@ -101,11 +112,42 @@ if (draft) {
     text.disabled=file.disabled=false;
   };
 }
+const proposal=$("#qqProposal");
+async function reviewDraft(signal) {
+  if(!proposal) return;
+  try {
+    const data=await api(base+"/space/proposal",{signal,cache:"no-store"});
+    if (!data || signal.aborted) return;
+    proposal.dataset.revision=data.revision;
+    const edit=()=>{
+      const input=draft.querySelector("textarea");
+      if(input.disabled || (input.value.trim() && !confirm("替换当前编辑的文字？"))) return;
+      input.value=data.body;
+      editingRevision=data.revision;
+      input.dispatchEvent(new Event("input"));
+      draft.open=true;
+      input.focus();
+    };
+    const remove=async()=>{
+      if(!confirm("丢弃这条待审核草稿？")) return;
+      try{
+        await api(base+"/space/proposal/"+data.revision,{method:"DELETE"});
+        if (editingRevision===data.revision) editingRevision=null;
+        proposal.hidden=true;
+        proposal.replaceChildren();
+      }catch(e){result.textContent=e.message;}
+    };
+    proposal.replaceChildren(el("strong","Casper 留下的草稿"),el("small",when(data.created)+" · 尚未发布"),
+      el("p",data.body),button("编辑草稿",edit),button("丢弃",remove));
+    proposal.hidden=false;
+  }catch(e){if(!signal.aborted) result.textContent=e.message;}
+}
 const space = $("#qqSpace");
 let spaceRead;
 export function clearSpace() {
   spaceRead?.abort();
   space?.replaceChildren();
+  if (proposal) {proposal.hidden=true;proposal.replaceChildren();}
 }
 function spacePager(parent, label, url, render) {
   const buttonMore = button(label, () => load(offset));
@@ -143,6 +185,7 @@ export function showSpace() {
   const canWrite = !!who && (!sid || who.selectedOptions[0]?.dataset.access==="interact");
   clearSpace();
   spaceRead = new AbortController();
+  if(!sid) reviewDraft(spaceRead.signal);
   const seen = new Set();
   spacePager(space,"更早的说说",base+"/space?sid="+sid+"&pos=",(data,pos)=>{
     const page = [];

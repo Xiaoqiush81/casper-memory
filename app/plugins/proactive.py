@@ -182,13 +182,11 @@ def check_in_prompt(mode, now, style, plan, history):
         + style.instructions()
     )
     recent = "\n".join(f"{m['role']}: {m['content'][-300:]}" for m in history)
-    prompt = (
-        f"本地时间 {now:%Y-%m-%d %H:%M}\n{plan.text if plan else ''}\n最近对话（仅作参考）\n{recent}"
-    )
+    prompt = f"本地时间 {now:%Y-%m-%d %H:%M}\n{plan.text if plan else ''}\n最近对话（仅作参考）\n{recent}"
     return system, prompt
 
 
-async def qq_check_in(chat):
+async def qq_check_in(chat, *, allow_draft=False):
     """No fabricated user message, no worker permission or PWA notification."""
     from types import SimpleNamespace
     from ..services import turn_metrics
@@ -201,7 +199,15 @@ async def qq_check_in(chat):
     check_budget(settings)
     style = ReplyStyle(bubbles=reply_style().bubbles)
     history = recent_history(chat, limit=4)
-    system, prompt = check_in_prompt("free", datetime.now(), style, recent_plans(chat, 180), history)
+    system, prompt = check_in_prompt(
+        "free", datetime.now(), style, recent_plans(chat, 180), history
+    )
+    if allow_draft:
+        system += (
+            "\n也可以放弃问候，写一条待审核的个人空间随笔。只写自己的小感想，不带对话原文、"
+            "人名、隐私、日程或链接，不编造经历。此时只输出 [[DRAFT]] 加一段不超过 500 字的正文。"
+            "三选一：问候、草稿、SKIP。"
+        )
     turn_metrics.stamp("model")
     reply = await generate_reply(settings, [{"role": "user", "content": prompt}], system)
     record_usage(
@@ -219,13 +225,29 @@ async def qq_check_in(chat):
         trace.data.update(model=reply.model, worker=False)
     if not reply.content.strip() or reply.content.strip().startswith("SKIP"):
         return
-    text, breaks, _ = style.parse(reply.content)
-    message = save_reply(
-        chat,
-        text,
-        {"breaks": breaks, "proactive": True, "model": reply.model, "provider": reply.provider},
-        [],
-        pending_delivery=True,
+    raw = reply.content.strip()
+    if raw.startswith("[[DRAFT]]"):
+        body = raw.removeprefix("[[DRAFT]]").strip()
+        if allow_draft and 0 < len(body) <= 500 and "[[" not in body:
+            return SimpleNamespace(draft=body)
+        return
+    if "[[DRAFT]]" in raw:
+        return
+    text, breaks, _ = style.parse(raw)
+    return SimpleNamespace(
+        draft=None, text=text, breaks=breaks, model=reply.model, provider=reply.provider
     )
+
+
+def save_check_in(chat, proposal):
+    from ..services import turn_metrics
+
+    metadata = {
+        "breaks": proposal.breaks,
+        "proactive": True,
+        "model": proposal.model,
+        "provider": proposal.provider,
+    }
+    message = save_reply(chat, proposal.text, metadata, [], pending_delivery=True)
     turn_metrics.stamp("saved")
-    return SimpleNamespace(message={**message, "breaks": breaks})
+    return {**message, "breaks": proposal.breaks}
