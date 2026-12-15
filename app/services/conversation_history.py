@@ -190,7 +190,7 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
         return message
 
 
-def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], candidate=None, *, connection=None) -> dict:
+def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], candidate=None, *, connection=None, pending_delivery=False) -> dict:
     # Publish the pending messages and their answer in the same transaction.
     with (database() if connection is None else nullcontext(connection)) as db:
         db.executemany("DELETE FROM message_state WHERE message_id=? AND state='pending'",
@@ -199,7 +199,10 @@ def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], cand
                        [(time.time(), mid) for mid in metadata.get("memory_ids", [])])
         if candidate and store_candidate(db, *candidate):
             metadata["context_stats"]["proposed_memory"] = candidate[0].title
-        return _insert_message(db, chat, "assistant", content, metadata)
+        reply = _insert_message(db, chat, "assistant", content, metadata)
+        if pending_delivery:
+            db.execute("INSERT INTO delivery_progress(message_id) VALUES (?)", (reply["id"],))
+        return reply
 
 
 def change_message(chat: str, message_id: str, text: str | None) -> None:
@@ -217,6 +220,7 @@ def change_message(chat: str, message_id: str, text: str | None) -> None:
             if not text.strip():
                 raise ValueError("消息不能为空")
             metadata = json.loads(row["metadata_json"])
+            db.execute("DELETE FROM delivery_progress WHERE message_id=?", (message_id,))
             metadata.pop("breaks", None)
             metadata["edited"] = True
             db.execute("UPDATE messages SET content=?, metadata_json=? WHERE id=?",

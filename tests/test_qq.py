@@ -8,8 +8,10 @@ from websockets.asyncio.server import serve
 
 from app import qq
 from app.db import database, initialize
-from app.services import runtime
-from app.services.conversation_history import create_conversation, message_page
+from app.services import orchestration, runtime
+from app.services.codex_runner import CodexResult, CodexRunner
+from app.services.codex_worker import configured_worker_mode
+from app.services.conversation_history import create_conversation, message_page, recent_history
 from app.services.orchestration import SupervisedReply
 from app.services.providers import ProviderReply
 
@@ -25,6 +27,7 @@ def binding(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "life")
     monkeypatch.setenv("CASPER_SEMANTIC", "0")
     monkeypatch.setenv("CASPER_CODEX_MODE", "workspace-write")
+    monkeypatch.delenv("CASPER_QQ_CODEX_MODE", raising=False)
     initialize(tmp_path / "casper.db")
     with database() as db:
         db.execute("INSERT INTO runtime_preferences VALUES ('bubbles', '2')")
@@ -74,7 +77,9 @@ def test_onebot_loopback(binding, monkeypatch):
 
         async def events(socket):
             assert socket.request.headers["Authorization"] == "Bearer test-ws"
-            for event in (EVENT, EVENT, EVENT | {"message_id": 18}):
+            for event in (EVENT | {"message_type": "group", "message_id": 16},
+                          EVENT | {"user_id": 10003, "message_id": 17},
+                          EVENT, EVENT, EVENT | {"message_id": 18}):
                 await socket.send(json.dumps(event))
             while len(replies) < 4 and socket.close_code is None:
                 await asyncio.sleep(.01)
@@ -93,6 +98,8 @@ def test_onebot_loopback(binding, monkeypatch):
 
     asyncio.run(run())
     assert len(message_page(binding.chat)) == 4
+    with database() as db:
+        assert {row[0] for row in db.execute("SELECT event_id FROM qq_receipts")} == {"-17", "18"}
 
 
 @pytest.mark.parametrize("wrong_account", [False, True])
@@ -110,10 +117,96 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
     async def run():
         async with httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)) as client:
             with pytest.raises(ValueError if wrong_account else httpx.ReadTimeout):
-                await qq.handle(binding, EVENT, client)
-            await qq.handle(binding, EVENT, client)
+                await qq.handle(binding, binding.incoming(EVENT), client)
+            await qq.handle(binding, binding.incoming(EVENT), client)
 
     asyncio.run(run())
     assert len(sent) == (0 if wrong_account else 2)
     with database() as db:
         assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == ("failed" if wrong_account else "unknown")
+
+    if not wrong_account:
+        assert recent_history(binding.chat)[-1]["content"] == "你好🐷"
+        assert message_page(binding.chat)[-1]["content"].endswith("[CQ:at,qq=all]")
+
+
+def local_client(sent):
+    def request(req):
+        data = {"user_id": 10001}
+        if req.url.path == "/send_private_msg":
+            sent.append(json.loads(req.content)["message"][0]["data"]["text"])
+            data = {"message_id": len(sent)}
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data=data))
+    return httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request))
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
+    from dataclasses import replace
+
+    assert configured_worker_mode("qq") == "disabled"
+    monkeypatch.setenv("CASPER_CODEX_MODE", "read-only")
+    monkeypatch.setenv("CASPER_QQ_CODEX_MODE", "workspace-write")
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path))
+    assert configured_worker_mode("home") == "read-only"
+    assert configured_worker_mode("piglink") == configured_worker_mode("group") == "disabled"
+    settings = replace(runtime.active_chat_settings(), provider="codex-cli")
+    monkeypatch.setattr(runtime, "active_chat_settings", lambda: settings)
+    monkeypatch.setattr(runtime, "generate_supervised_reply", orchestration.generate_supervised_reply)
+    modes, sent = [], []
+
+    def run(self, prompt, **options):
+        modes.append(options["sandbox"])
+        if options["sandbox"] == "workspace-write":
+            assert self.workdir == tmp_path.resolve()
+        if len(modes) == 1:
+            assert "绑定主号私聊" in prompt
+            if explicit:
+                return CodexResult('{"action":"delegate","task":"检查项目"}')
+        return CodexResult("完成")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def run_event():
+        async with local_client(sent) as client:
+            incoming = ("42", "/委派 检查项目" if explicit else "检查项目")
+            await qq.handle(binding, incoming, client)
+            await qq.handle(binding, incoming, client)
+
+    asyncio.run(run_event())
+    assert modes == (["read-only", "workspace-write", "read-only"] if explicit else ["workspace-write"])
+    assert sent == ["完成"]
+    assert recent_history(binding.chat)[-1]["content"] == "完成"
+
+
+def test_over_budget_notice(binding, monkeypatch):
+    sent = []
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("should not invoke any provider")
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", unexpected)
+
+    async def run():
+        async with local_client(sent) as client:
+            await qq.handle(binding, ("long", "水" * 30000), client)
+
+    asyncio.run(run())
+    assert len(sent) == 1 and "还没执行" in sent[0]
+    assert len(message_page(binding.chat)[0]["content"]) == 30000
+
+
+def test_unconfirmed_first_part_stays_out_of_recall(binding):
+    def request(req):
+        if req.url.path == "/send_private_msg":
+            raise httpx.ReadTimeout("unknown")
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data={"user_id": 10001}))
+
+    async def run():
+        async with httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)) as client:
+            with pytest.raises(httpx.ReadTimeout):
+                await qq.handle(binding, binding.incoming(EVENT), client)
+
+    asyncio.run(run())
+    assert [m["role"] for m in recent_history(binding.chat)] == ["user"]
+    assert message_page(binding.chat)[-1]["role"] == "assistant"

@@ -10,6 +10,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .db import database
+from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .services.runtime import run_turn
 
@@ -72,10 +73,16 @@ async def verify_account(client, account):
         raise ValueError("Wrong OneBot account")
 
 
-async def handle(binding, event, client):
-    incoming = binding.incoming(event)
-    if not incoming:
-        return
+async def send_part(client, binding, text):
+    await verify_account(client, binding.account)
+    receipt = result(await client.post("/send_private_msg", json={
+        "user_id": int(binding.peer), "message": [{"type": "text", "data": {"text": text}}],
+    }))
+    if receipt.get("message_id") is None:
+        raise ValueError("No delivery receipt")
+
+
+async def handle(binding, incoming, client):
     mid, text = incoming
     key = (binding.account, binding.peer, mid)
     with database() as db:
@@ -86,8 +93,10 @@ async def handle(binding, event, client):
                           "VALUES (?,?,?,'generating')", key).rowcount:
             return
 
-    def mark(state):
+    def mark(state, *, delivered=None):
         with database() as db:
+            if delivered:
+                db.execute("DELETE FROM delivery_progress WHERE message_id=?", (delivered,))
             db.execute("UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?",
                        (state, *key))
 
@@ -95,23 +104,41 @@ async def handle(binding, event, client):
     try:
         # HTTP and WS may be attached to different accounts. Never send as a different user.
         if pending_messages(binding.chat):
-            raise ValueError("QQ chat has pending PWA messages")
+            await send_part(client, binding, "小家这个窗口还有待回复的消息，请先处理。这条没有执行。")
+            mark("failed")
+            return
         await verify_account(client, binding.account)
-        turn = await run_turn(binding.chat, text, channel="qq")
+        try:
+            turn = await run_turn(binding.chat, text, channel="qq")
+        except InputTooLong:
+            await send_part(client, binding, "这条消息太长了，原文已保存在小家，还没执行。请拆成几条再发。")
+            mark("failed")
+            return
+
+        mark("sending")
+        failure = "unknown"
+        confirmed = 0
         for part in bubbles(turn.message):
-            await verify_account(client, binding.account)
-            if failure == "failed":
-                mark("sending")
-                failure = "unknown"
-            receipt = result(await client.post("/send_private_msg", json={
-                "user_id": int(binding.peer), "message": [{"type": "text", "data": {"text": part}}],
-            }))
-            if receipt.get("message_id") is None:
-                raise ValueError("No delivery receipt")
-        mark("sent")
+            await send_part(client, binding, part)
+            # SQLite substr counts code points, including one per emoji.
+            confirmed += len(part) + (2 if confirmed else 0)
+            if confirmed < len(turn.message["content"]):
+                with database() as db:
+                    db.execute("UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
+                               (confirmed, turn.message["id"]))
+        mark("sent", delivered=turn.message["id"])
     except (Exception, asyncio.CancelledError):
         mark(failure)
         raise
+
+
+async def consume(binding, inbox, client):
+    while True:
+        incoming = await inbox.get()
+        try:
+            await handle(binding, incoming, client)
+        except Exception as error:
+            log.warning("QQ event failed (%s); no automatic resend", type(error).__name__)
 
 
 async def listen(*, http_port=3000, ws_port=3001):
@@ -124,15 +151,21 @@ async def listen(*, http_port=3000, ws_port=3001):
     binding = Binding(account, peer, chat)
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{http_port}", trust_env=False,
                                  headers={"Authorization": "Bearer " + http}) as client:
-        while True:
-            try:
-                async with connect(f"ws://127.0.0.1:{ws_port}/", proxy=None,
-                                   additional_headers={"Authorization": "Bearer " + ws}) as socket:
-                    async for raw in socket:
-                        try:
-                            await handle(binding, json.loads(raw), client)
-                        except Exception as error:
-                            log.warning("QQ event failed (%s); no automatic resend", type(error).__name__)
-            except (OSError, TimeoutError, WebSocketException) as error:
-                log.warning("QQ disconnected (%s); retrying in 5s", type(error).__name__)
-            await asyncio.sleep(5)
+        # Drain the socket during long jobs. One consumer preserves the conversation order.
+        inbox = asyncio.Queue(maxsize=32)
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(consume(binding, inbox, client))
+            while True:
+                try:
+                    async with connect(f"ws://127.0.0.1:{ws_port}/", proxy=None,
+                                       additional_headers={"Authorization": "Bearer " + ws}) as socket:
+                        async for raw in socket:
+                            try:
+                                incoming = binding.incoming(json.loads(raw))
+                            except (ValueError, RecursionError):
+                                continue
+                            if incoming:
+                                await inbox.put(incoming)
+                except (OSError, TimeoutError, WebSocketException) as error:
+                    log.warning("QQ disconnected (%s); retrying in 5s", type(error).__name__)
+                await asyncio.sleep(5)

@@ -58,13 +58,17 @@ def text_budget():
     return int(os.getenv("CASPER_TEXT_TOKENS", "16384"))
 
 
+class InputTooLong(ValueError):
+    """Current input was stored but could not fit before inference."""
+
+
 def reference_budget(history, system):
     """Keep the current question and up to 4k tokens of recent turns ahead of extras."""
     recent = sum(estimate_tokens(m["content"]) + 4 for m in history[:-1])
     fixed = estimate_tokens(system) + estimate_tokens(history[-1]["content"]) + 4
     budget = text_budget()
     if fixed > budget:
-        raise ValueError(
+        raise InputTooLong(
             f"本轮消息和系统提示约需 {fixed} 个文本 token，超过预算 {budget}。"
             "原文已保留，尚未调用模型。请缩短本轮内容或调整文本预算。"
         )

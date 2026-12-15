@@ -57,9 +57,10 @@ class CodexWorker:
 
 
 def configured_worker_mode(channel: str) -> str:
-    mode = os.getenv("CASPER_CODEX_MODE", "disabled").strip().lower()
-    if mode not in {"disabled", "read-only", "workspace-write"}:
-        raise ValueError("CASPER_CODEX_MODE 必须是 disabled、read-only 或 workspace-write")
-    if channel != "home":
+    key = {"home": "CASPER_CODEX_MODE", "qq": "CASPER_QQ_CODEX_MODE"}.get(channel)
+    if not key:
         return "disabled"
+    mode = os.getenv(key, "disabled").strip().lower()
+    if mode not in {"disabled", "read-only", "workspace-write"}:
+        raise ValueError(f"{key} 必须是 disabled、read-only 或 workspace-write")
     return mode

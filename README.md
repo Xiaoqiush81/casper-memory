@@ -86,6 +86,7 @@ Codex 通过本地 stdio MCP 子进程接入，不依赖网页服务或 ngrok �
 
 ```dotenv
 CASPER_CODEX_MODE=disabled
+CASPER_QQ_CODEX_MODE=disabled
 CASPER_CODEX_WORKDIR=D:\path\to\trusted-workspace
 ```
 
