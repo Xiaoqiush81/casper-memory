@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=97" />
+    <link rel="stylesheet" href="/assets/styles.css?v=98" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=95" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v97" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v98" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -148,6 +148,7 @@
             <label>背景<textarea name="note" rows="2" maxlength="500" placeholder="只写可与对方分享的资料"></textarea></label>
             <label><input name="enabled" type="checkbox">允许回复</label>
             <label><input name="all" type="checkbox">群内所有消息都回应</label>
+            <label><input name="ambient" type="checkbox">也记录没 @ 我的群消息（不回复）</label>
             <small id="qqTriggerHint">默认仅在群内被 @ 时响应。群成员不能继承私聊权限。</small>
             <label>模型<input name="model" maxlength="60" placeholder="沿用本机 Codex"></label>
             <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
@@ -549,6 +550,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=97" type="module"></script>
+    <script src="/assets/app.js?v=98" type="module"></script>
   </body>
 </html>

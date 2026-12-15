@@ -56,7 +56,11 @@ def route(binding, event):
     scene = "group" if group else "friend"
     mid = event.get("message_id")
     parts = event.get("message")
-    if type(mid) not in (str, int) or not str(mid).lstrip("-").isdigit() or not isinstance(parts, list):
+    if (
+        type(mid) not in (str, int)
+        or not str(mid).lstrip("-").isdigit()
+        or not isinstance(parts, list)
+    ):
         return
     is_owner = not group and peer == binding.peer
     with database() as db:
@@ -82,32 +86,25 @@ def route(binding, event):
                 body.append("[提及群成员]")
         elif kind == "reply":
             quote = str(data.get("id", ""))
-            excerpt = ""
-            if not is_owner and rules.remember and quote.lstrip("-").isdigit():
-                with database() as db:
-                    source = db.execute(
-                        """SELECT substr(body,1,240) FROM channel_history WHERE session=?
-                        AND created>=unixepoch()-? AND (event_id=? OR (speaker='群成员' AND event_id LIKE ?))
-                        ORDER BY id DESC LIMIT 1""",
-                        (row["id"], rules.days * 86400, quote, "group:%:" + quote),
-                    ).fetchone()
-                if source:
-                    excerpt = " · " + source[0]
-            body.append("[引用消息" + excerpt + "]")
+            body.append("[引用消息 " + (quote if quote.lstrip("-").isdigit() else "?") + "]")
         elif kind == "face":
             body.append("[QQ表情 " + str(data.get("id", ""))[:8] + "]")
         else:
-            body.append({"image": "[图片]", "file": "[文件]", "record": "[语音]"}.get(kind, "[附件]"))
+            body.append(
+                {"image": "[图片]", "file": "[文件]", "record": "[语音]"}.get(kind, "[附件]")
+            )
     text = "".join(body).strip()
     if not text or len(text) > 100000:
         return
     if group:
-        if rules.trigger == "mention" and not mentioned:
-            return
         mid = "group:" + peer + ":" + sender + ":" + str(mid)
         info = event.get("sender")
         card = (info.get("card") or info.get("nickname") or "") if isinstance(info, dict) else ""
         text = "群成员 " + str(card)[:32].replace("\n", " ") + "（" + sender + "） · " + text
+        if rules.trigger == "mention" and not mentioned:
+            if rules.ambient and rules.remember:
+                contacts.remember(row["id"], mid, "群成员", text)
+            return
     return target, (str(mid), text)
 
 
@@ -116,7 +113,9 @@ def enabled():
 
 
 def owner():
-    return Binding(*(os.getenv("CASPER_QQ_" + key, "").strip() for key in ("ACCOUNT", "PEER", "CHAT")))
+    return Binding(
+        *(os.getenv("CASPER_QQ_" + key, "").strip() for key in ("ACCOUNT", "PEER", "CHAT"))
+    )
 
 
 def bind_owner():
@@ -126,7 +125,8 @@ def bind_owner():
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         if not db.execute(
-            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'", (binding.chat,)
+            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'",
+            (binding.chat,),
         ).fetchone():
             return False
         if (
@@ -207,7 +207,10 @@ def enqueue(binding, incoming, refs=None):
             (*key, binding.chat, text, time.time(), *key),
         )
         if refs and insert.rowcount:
-            db.execute("INSERT INTO qq_media VALUES (?,?)", (insert.lastrowid, json.dumps(refs)))
+            db.execute(
+                "INSERT INTO qq_media VALUES (?,?)",
+                (insert.lastrowid, json.dumps(refs)),
+            )
 
 
 async def handle(binding, incoming, client, *, arrived=None, refs=None):
@@ -217,7 +220,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
     trace = turn_metrics.Metrics(max(0, round((time.time() - arrived) * 1000)))
     with database() as db:
         if not db.execute(
-            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'", (binding.chat,)
+            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'",
+            (binding.chat,),
         ).fetchone():
             db.execute("DELETE FROM qq_inbox WHERE account=? AND peer=? AND event_id=?", key)
             log.warning("QQ conversation unavailable")
@@ -242,16 +246,22 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             )
             if delivered:
                 db.execute("DELETE FROM delivery_progress WHERE message_id=?", (delivered,))
-            db.execute(
-                "UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?", (state, *key)
-            )
+            return db.execute(
+                """UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?
+                AND state!='failed'""",
+                (state, *key),
+            ).rowcount
 
     token = turn_metrics.current.set(trace)
     failure = "failed"
     try:
         # HTTP and WS may be attached to different accounts. Never send as a different user.
         if pending_messages(binding.chat):
-            await send_part(client, binding, "小家这个窗口还有待回复的消息，请先处理。这条没有执行。")
+            await send_part(
+                client,
+                binding,
+                "小家这个窗口还有待回复的消息，请先处理。这条没有执行。",
+            )
             mark("failed")
             return
         await verify_account(client, binding.account)
@@ -313,10 +323,21 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             if busy or not latest.proactive or latest.quiet(datetime.now()):
                 mark("failed")
                 return
-        mark("sending")
+        if not mark("sending"):
+            return
         failure = "unknown"
         confirmed = 0
         for part in bubbles(turn.message):
+            if binding.guest:
+                if contacts.policy(binding.contact()) != policy:
+                    mark("failed")
+                    return
+                with database() as db:
+                    if not db.execute(
+                        "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
+                        key,
+                    ).fetchone():
+                        return
             ack = await send_part(client, binding, part)
             trace.data.setdefault("acks", []).append(ack)
             trace.stamp("first_ack")
@@ -355,7 +376,11 @@ async def consume(binding, signal, client):
             continue
         try:
             await handle(
-                binding, (row[0], row[1]), client, arrived=row[2], refs=json.loads(row[3] or "[]")
+                binding,
+                (row[0], row[1]),
+                client,
+                arrived=row[2],
+                refs=json.loads(row[3] or "[]"),
             )
         except Exception as error:
             log.warning("QQ event failed (%s); no automatic resend", type(error).__name__)
@@ -374,6 +399,8 @@ def recall_notice(event, account):
     }:
         return
     sender, mid = str(event.get("user_id")), str(event.get("message_id"))
+    if not sender.isdecimal() or not mid.lstrip("-").isdigit():
+        return
     group = event["notice_type"] == "group_recall"
     peer = str(event.get("group_id")) if group else sender
     if group:
@@ -383,7 +410,20 @@ def recall_notice(event, account):
         if not row or row["chat"] == owner().chat:
             return
         db.execute("DELETE FROM qq_inbox WHERE chat=? AND event_id=?", (row["chat"], mid))
-        db.execute("DELETE FROM channel_history WHERE session=? AND event_id=?", (row["id"], mid))
+        db.execute(
+            """INSERT OR IGNORE INTO qq_receipts(account,peer,event_id,state)
+            VALUES (?,?,?,'failed')""",
+            (account, peer, mid),
+        )
+        db.execute(
+            """UPDATE qq_receipts SET state='failed' WHERE account=? AND peer=?
+            AND event_id=? AND state IN ('generating','sending')""",
+            (account, peer, mid),
+        )
+        db.execute(
+            "DELETE FROM channel_history WHERE session=? AND event_id=?",
+            (row["id"], mid),
+        )
 
 
 async def run_reminders(account, schedule, client):
@@ -402,7 +442,10 @@ async def run_reminders(account, schedule, client):
                     if row["chat"] == owner().chat
                     else Binding(account, row["peer"], row["chat"], row["scene"], True)
                 )
-                enqueue(target, (mid, "根据已有对话，发一句自然的问候。不要声称刚收到对方消息。"))
+                enqueue(
+                    target,
+                    (mid, "根据已有对话，发一句自然的问候。不要声称刚收到对方消息。"),
+                )
                 schedule(target)
 
 
@@ -411,7 +454,9 @@ async def listen(*, http_port=3000, ws_port=3001):
         os.getenv("CASPER_QQ_" + k, "").strip()
         for k in ("ACCOUNT", "PEER", "CHAT", "HTTP_TOKEN", "WS_TOKEN")
     )
-    valid_ids = all(n.isascii() and n.isdecimal() and not n.startswith("0") for n in (account, peer))
+    valid_ids = all(
+        n.isascii() and n.isdecimal() and not n.startswith("0") for n in (account, peer)
+    )
     if not (valid_ids and account != peer and chat and http and ws):
         log.error("QQ disabled: check the local account, peer, conversation and tokens")
         return
@@ -432,7 +477,9 @@ async def listen(*, http_port=3000, ws_port=3001):
 
         with database() as db:
             db.execute("DELETE FROM qq_events WHERE arrived < unixepoch()-30*86400")
-            db.execute("UPDATE qq_receipts SET state='unknown' WHERE state IN ('sending','generating')")
+            db.execute(
+                "UPDATE qq_receipts SET state='unknown' WHERE state IN ('sending','generating')"
+            )
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(run_reminders(account, schedule, client))
             schedule(binding)
@@ -468,7 +515,9 @@ async def listen(*, http_port=3000, ws_port=3001):
                                 target, item = incoming
                                 rules = contacts.policy(target.contact()) if target.guest else None
                                 refs = qq_media.references(
-                                    event, not rules or rules.media, not rules or rules.files
+                                    event,
+                                    not rules or rules.media,
+                                    not rules or rules.files,
                                 )
                                 enqueue(target, item, refs)
                                 schedule(target)

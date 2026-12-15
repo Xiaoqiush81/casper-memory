@@ -125,7 +125,15 @@ def events(
                 parts=len(data.get("acks", [])),
                 **{
                     k: data[k]
-                    for k in ("ms", "calls", "model", "plugins", "worker", "estimated", "error")
+                    for k in (
+                        "ms",
+                        "calls",
+                        "model",
+                        "plugins",
+                        "worker",
+                        "estimated",
+                        "error",
+                    )
                     if k in data
                 },
             )
@@ -137,9 +145,14 @@ def guest(sid):
     owner = qq.owner()
     with database() as db:
         row = db.execute(
-            "SELECT * FROM channel_sessions WHERE id=? AND account=?", (sid, owner.account)
+            "SELECT * FROM channel_sessions WHERE id=? AND account=?",
+            (sid, owner.account),
         ).fetchone()
-    if not row or row["chat"] == owner.chat or (row["scene"] == "friend" and row["peer"] == owner.peer):
+    if (
+        not row
+        or row["chat"] == owner.chat
+        or (row["scene"] == "friend" and row["peer"] == owner.peer)
+    ):
         raise HTTPException(404, "未找到可编辑联系人")
     return row
 
@@ -172,6 +185,27 @@ def contact_history(sid: int):
             {k: r[k] for k in ("id", "speaker", "body", "created")}
             for r in directory.history(db, sid, directory.policy(settings).days, 50)
         ]
+
+
+@router.get("/contacts/{sid}/notes")
+def contact_notes(sid: int):
+    row = guest(sid)
+    with database() as db:
+        settings = directory.settings(db, row["account"], row["scene"], row["peer"])
+        return [dict(r) for r in directory.notes(db, sid, directory.policy(settings).days)]
+
+
+@router.put("/contacts/{sid}/notes/{source}")
+def review_note(sid: int, source: int, payload: directory.Note):
+    row = guest(sid)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        settings = directory.settings(db, row["account"], row["scene"], row["peer"])
+        try:
+            directory.review(db, settings, source, payload)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return {"ok": True}
 
 
 @router.delete("/contacts/{sid}/history")

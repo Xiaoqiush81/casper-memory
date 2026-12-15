@@ -121,7 +121,8 @@ def test_onebot_loopback(binding, monkeypatch):
         ):
             task = asyncio.create_task(
                 qq.listen(
-                    http_port=http.sockets[0].getsockname()[1], ws_port=ws.sockets[0].getsockname()[1]
+                    http_port=http.sockets[0].getsockname()[1],
+                    ws_port=ws.sockets[0].getsockname()[1],
                 )
             )
             try:
@@ -135,7 +136,10 @@ def test_onebot_loopback(binding, monkeypatch):
     asyncio.run(run())
     assert len(message_page(binding.chat)) == 4
     with database() as db:
-        assert {row[0] for row in db.execute("SELECT event_id FROM qq_receipts")} == {"-17", "18"}
+        assert {row[0] for row in db.execute("SELECT event_id FROM qq_receipts")} == {
+            "-17",
+            "18",
+        }
 
 
 @pytest.mark.parametrize("wrong_account", [False, True])
@@ -145,7 +149,8 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
     def request(req):
         if req.url.path == "/get_login_info":
             return httpx.Response(
-                200, json=dict(status="ok", retcode=0, data={"user_id": 10001 + wrong_account})
+                200,
+                json=dict(status="ok", retcode=0, data={"user_id": 10001 + wrong_account}),
             )
         sent.append(req)
         if len(sent) == 1:
@@ -195,7 +200,9 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
     assert configured_worker_mode("piglink") == configured_worker_mode("group") == "disabled"
     settings = replace(runtime.active_chat_settings(), provider="codex-cli")
     monkeypatch.setattr(runtime, "active_chat_settings", lambda: settings)
-    monkeypatch.setattr(runtime, "generate_supervised_reply", orchestration.generate_supervised_reply)
+    monkeypatch.setattr(
+        runtime, "generate_supervised_reply", orchestration.generate_supervised_reply
+    )
     modes, sent = [], []
 
     def run(self, prompt, **options):
@@ -217,7 +224,9 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
             await qq.handle(binding, incoming, client)
 
     asyncio.run(run_event())
-    assert modes == (["read-only", "workspace-write", "read-only"] if explicit else ["workspace-write"])
+    assert modes == (
+        ["read-only", "workspace-write", "read-only"] if explicit else ["workspace-write"]
+    )
     assert sent == ["完成"]
     assert recent_history(binding.chat)[-1]["content"] == "完成"
 
@@ -320,9 +329,9 @@ def test_contact_scope_and_group_trigger(binding, monkeypatch):
     friend = api.add_contact(
         contacts.NewContact(scene="friend", peer="10003", alias="主号", enabled=True)
     )["id"]
-    group = api.add_contact(contacts.NewContact(scene="group", peer="10004", alias="群", enabled=True))[
-        "id"
-    ]
+    group = api.add_contact(
+        contacts.NewContact(scene="group", peer="10004", alias="群", enabled=True)
+    )["id"]
     contacts.remember(friend, "1", "好友", "PRIVATE_FRIEND")
     contacts.remember(group, "1", "群成员", "PUBLIC_GROUP")
     assert not conversation_page()
@@ -338,7 +347,9 @@ def test_contact_scope_and_group_trigger(binding, monkeypatch):
         return CodexResult("收到")
 
     monkeypatch.setattr(CodexRunner, "run", run)
-    monkeypatch.setattr(runtime, "generate_supervised_reply", lambda *a, **kw: pytest.fail("owner path"))
+    monkeypatch.setattr(
+        runtime, "generate_supervised_reply", lambda *a, **kw: pytest.fail("owner path")
+    )
     sent = []
 
     async def execute():
@@ -364,7 +375,14 @@ def test_reminders_respect_local_hours_and_wait(binding):
     from app.services import contacts
 
     policy = contacts.NewContact(
-        peer="12345", scene="friend", alias="A", enabled=True, start=0, end=24, proactive=True, idle=15
+        peer="12345",
+        scene="friend",
+        alias="A",
+        enabled=True,
+        start=0,
+        end=24,
+        proactive=True,
+        idle=15,
     )
     sid = contacts.upsert(binding.account, policy)
     contacts.remember(sid, "123", "好友", "hello")
@@ -510,7 +528,9 @@ def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
     with database() as db:
         db.execute("UPDATE messages SET created_at=created_at-1800")
     assert not contacts.reminders(binding.account)
-    api.owner_activity(contacts.Policy(alias="主号", start=0, end=24, idle=15, proactive=True, daily=0))
+    api.owner_activity(
+        contacts.Policy(alias="主号", start=0, end=24, idle=15, proactive=True, daily=0)
+    )
     row, mid = contacts.reminders(binding.account)[0]
     assert row["chat"] == binding.chat
 
@@ -529,8 +549,70 @@ def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
 
     asyncio.run(run())
     assert sent == ["今天过得怎么样"]
-    assert [m["role"] for m in recent_history(binding.chat)] == ["user", "assistant", "assistant"]
+    assert [m["role"] for m in recent_history(binding.chat)] == [
+        "user",
+        "assistant",
+        "assistant",
+    ]
     with database() as db:
         db.execute("UPDATE messages SET created_at=created_at-3600")
         db.execute("UPDATE qq_events SET arrived=arrived-3600")
     assert not contacts.reminders(binding.account)
+
+
+def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
+    from app import channel_routes as api
+    from app.services import contacts as c
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+
+    def add(scene, peer):
+        sid = c.upsert(
+            binding.account,
+            c.NewContact(scene=scene, peer=peer, alias="小蓝", enabled=True, ambient=True),
+        )
+        with database() as db:
+            return c.settings(db, binding.account, scene, peer)
+
+    g = add("group", "10004")
+    other = add("group", "10005")
+    friend = add("friend", "10003")
+    e = EVENT | {
+        "message_type": "group",
+        "group_id": 10004,
+        "user_id": 10003,
+        "sender": {"card": "同名"},
+    }
+    assert not qq.route(binding, e)
+    source = api.contact_history(g["id"])[0]["id"]
+    with pytest.raises(ValueError):
+        with database() as db:
+            c.review(db, other, source, c.Note(text="wrong group"))
+    api.review_note(g["id"], source, c.Note(text="爱吃蓝莓"))
+
+    def check(row, mid):
+        with database() as db:
+            return c.enrich(db, row, c.policy(row), mid, [{"content": "我换名字啦"}], "")
+
+    for i in range(40):
+        c.remember(g["id"], f"group:10004:10008:{i}", "群成员", "大" * 10000)
+    assert "蓝莓" in check(g, "group:10004:10003:42")
+    assert "蓝莓" not in check(g, "group:10004:10008:43")
+    assert not check(other, "group:10005:10003:42") and not check(friend, "1")
+    api.review_note(g["id"], source, c.Note(text="群约定", shared=True))
+    assert "群约定" in check(g, "group:10004:10008:43")
+    qq.recall_notice(e | {"notice_type": "group_recall"}, binding.account)
+    assert not api.contact_notes(g["id"])
+    assert not qq.route(binding, e)
+    assert not check(g, "group:10004:10003:42")
+    c.remember(friend["id"], "1", "好友", "喜欢蓝莓")
+    fid = api.contact_history(friend["id"])[0]["id"]
+    api.review_note(friend["id"], fid, c.Note(text="蓝莓"))
+    assert "蓝莓" in check(friend, "3")
+    assert not check(g, "group:10004:10003:3")
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=0 WHERE id=?", (fid,))
+    assert not check(friend, "3")
+    api.forget_contact(friend["id"])
+    with database() as db:
+        assert not db.execute("SELECT * FROM channel_notes").fetchone()

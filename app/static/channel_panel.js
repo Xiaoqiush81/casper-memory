@@ -69,6 +69,7 @@ let editing, scene;
 function edit(person, kind) {
   editing = person;
   scene = kind;
+  memoryRead?.abort();
   history.hidden = true;
   form.reset();
   const fields = form.elements;
@@ -82,7 +83,7 @@ function edit(person, kind) {
   fields.peer.parentElement.hidden = !!person;
   $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
   fields.workspace.disabled = kind==="group" || owner;
-  fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
+  fields.ambient.parentElement.hidden = fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
   $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
     ...person,...person?.options,all:person?.options.trigger==="all"};
@@ -108,6 +109,7 @@ form.onsubmit = async event => {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
+  values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
   values.workspace=scene==="friend" && !editing?.owner ? input.workspace.value : "";
   if (values.workspace && values.workspace!==editing?.options.workspace &&
       !confirm("允许这位可信好友通过 /委派 在 "+values.workspace+" 运行本机开发命令？")) return;
@@ -121,21 +123,58 @@ form.onsubmit = async event => {
     feedback("已保存");
   } catch(e) {feedback(e.message);} finally {submit.disabled=false;}
 };
+let memoryRead;
 async function showHistory(c) {
-  const url=base+"/contacts/"+c.id+"/history";
-  history.hidden = false;
+  const url=base+"/contacts/"+c.id;
+  const request=memoryRead=new AbortController();
+  const close=()=>{request.abort();history.hidden=true;history.replaceChildren();};
+  history.hidden=false;
   history.textContent="正在读取…";
   history.scrollIntoView({block:"start"});
   try {
-    const rows=await api(url);
-    history.replaceChildren(el("strong",c.alias+" · 最近 "+rows.length+" 条"),
-      ...rows.map(r=>el("p",r.speaker+" · "+r.body)),button("收起",()=>{history.hidden=true;history.replaceChildren();}),
+    const [rows,notes]=await Promise.all(["history","notes"].map(name=>api(url+"/"+name,{signal:request.signal})));
+    if (request!==memoryRead || request.signal.aborted) return;
+    const saved=new Map(notes.map(n=>[n.id,n]));
+    const group=c.scene==="group";
+    function entry(r) {
+      const box=el("details"), n=saved.get(r.id);
+      const who=group ? (n?.member ? "群成员 "+n.member : "本群") : "好友";
+      box.append(el("summary",n ? who+" · "+n.note : r.speaker+" · "+r.body.slice(0,60)),
+        el("small",when(r.created)),el("p",r.body));
+      if (r.speaker==="Casper") return box;
+      const text=el("textarea"), shared=el("input");
+      text.maxLength=320;
+      text.rows=3;
+      text.placeholder="写下已确认的事实或偏好";
+      text.value=n?.note || "";
+      shared.type="checkbox";
+      shared.checked=n?.member==="";
+      box.append(text);
+      if(group){
+        const label=el("label");
+        label.append(shared,"全群共用（默认只在该成员发言时带入）");
+        box.append(label);
+      }
+      async function save(value){
+        try{
+          await api(url+"/notes/"+r.id,{method:"PUT",body:JSON.stringify({text:value,shared:shared.checked})});
+          if(request===memoryRead && !request.signal.aborted) await showHistory(c);
+        }catch(e){feedback(e.message);}
+      }
+      box.append(button(n?"更新记忆":"确认记住",()=>text.value.trim()?save(text.value.trim()):text.focus()));
+      if(n) box.append(button("忘记这条",()=>save("")));
+      return box;
+    }
+    history.replaceChildren(el("strong",c.alias+" · 已确认 "+notes.length+" 条"), button("收起",close),
+      el("small","只在这里使用。随原消息撤回、清除或到期一起删除。最多 64 条。"),
+      ...notes.map(entry),el("strong","最近消息 · 点开整理"),
+      ...rows.reverse().filter(r=>!saved.has(r.id)).map(entry),
       button("清除本地记录",async()=>{
-        if (!confirm("确认清除 "+c.alias+" 的本地对话记录？")) return;
-        try {await api(url,{method:"DELETE"}); history.replaceChildren();history.hidden=true;}
+        if (!confirm("清除 "+c.alias+" 的对话和已确认记忆？")) return;
+        try {await api(url+"/history",{method:"DELETE"}); if(request===memoryRead)close();}
         catch(e) {feedback(e.message);}
       }));
-  } catch(e) {history.textContent=e.message;}
+  } catch(e) {if(request===memoryRead && !request.signal.aborted)history.textContent=e.message;}
 }
 function contacts(data) {
   const peers = $("#qqPeers"), select = filters.elements.contact;
@@ -258,6 +297,7 @@ $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].ma
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
+  memoryRead?.abort();
   history.replaceChildren();
   form.hidden = history.hidden = true;
 });
