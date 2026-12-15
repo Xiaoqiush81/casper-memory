@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from . import qq
 from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
 from .db import database, initialize
@@ -74,13 +75,17 @@ from .services.theme import save_theme, theme_payload
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    task = asyncio.create_task(proactive.run(deliver))
+    tasks = [asyncio.create_task(proactive.run(deliver))]
+    if qq.enabled():
+        tasks.append(asyncio.create_task(qq.listen()))
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
         await drain_turns()
 
 

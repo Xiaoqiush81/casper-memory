@@ -96,7 +96,9 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     else:
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
-    style = reply_style() if channel == "home" else ReplyStyle()
+    style = reply_style() if channel in {"home", "qq"} else ReplyStyle()
+    if channel == "qq":
+        style = ReplyStyle(bubbles=style.bubbles)  # No lock-screen caption on QQ.
     mode = configured_worker_mode(channel)
     explicit = content.lstrip().startswith("/委派")
     with _stage("组装上下文"):

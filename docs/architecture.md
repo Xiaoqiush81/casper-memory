@@ -70,6 +70,8 @@ The active chat engine is a runtime preference independent from saved API profil
 
 ### Clients and adapters
 
+The optional [QQ adapter](qq.md) receives OneBot v11 friend text on loopback and calls the same in-process `run_turn` as the PWA. The public chat API cannot select this channel. Only Home may delegate to the Codex worker. QQ shares the bubble preference and delivers plain text directly without a push caption. Delivery acknowledgements belong to the adapter, separate from saved conversation history.
+
 The PWA uses the authenticated HTTP surface. Codex uses a local stdio MCP adapter that calls the same service layer and the same SQLite source of truth, so it does not require the web server or tunnel to remain running. Client-specific presentation and transport rules stay outside the runtime. A future remote MCP transport should reuse the same tool functions rather than duplicate data access.
 
 The MCP adapter exposes bounded reads for subject state, active memories, and conversation evidence. Projectless MCP listing and direct reads follow the same cross-window and project visibility rules as a global chat. Codex's own local memory is the default destination for ordinary remember requests. Its only write creates a shared `candidate` memory after an explicit Runtime/Casper Home promotion request; it cannot activate, overwrite, or delete long-term memory. There is no automatic two-way synchronization, so local working memory and reviewed cross-client memory remain separate.
