@@ -281,11 +281,17 @@ def enrich(db, row, rules, mid, turns, context, quote=None):
     return context
 
 
+def delegated(text):
+    return text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
+
+
 _locks = {}
 _slots = asyncio.Semaphore(3)
 
 
-async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=False, quote=None):
+async def guest_turn(
+    row, mid, text, speaker, images=None, *, isolated_file=False, quote=None, progress=None
+):
     rules = policy(row)
     turn_metrics.stamp("context")
     sid = row["id"]
@@ -321,7 +327,7 @@ async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=Fals
         not isolated_file
         and row["scene"] == "friend"
         and speaker == "好友"
-        and text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
+        and delegated(text)
         and bool(rules.workspace)
     )
     workdir = workspaces().get(rules.workspace) if task else None
@@ -341,12 +347,16 @@ async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=Fals
     if trace := turn_metrics.current.get():
         trace.data.update(stats, model=model, worker=bool(task))
         trace.stamp("ready")
+    if task and progress and not progress("waiting"):
+        return None
     lock = _locks.setdefault(workdir, asyncio.Lock()) if task else nullcontext()
     async with lock, _slots:
         with database() as db:
             latest = settings(db, row["account"], row["scene"], row["peer"])
             if not latest or not latest["enabled"] or policy(latest) != rules:
                 raise ValueError("权限已变更")
+        if progress and not progress("running" if task else None):
+            return None
         turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,

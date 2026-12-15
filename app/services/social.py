@@ -2,7 +2,7 @@
 
 import re
 
-_DIRECT = re.compile(r"^(?:casper\b|casper(?=[\u3400-\u9fff])|卡斯珀)", re.I)
+_DIRECT = re.compile(r"^(?:casper\b|casper(?=[\u3400-\u9fff])|卡斯珀)", re.IGNORECASE)
 _OPEN = re.compile(r"^(?:有没有人|谁(?:能|会|知道)|请教(?:一下|大家)|大家觉得|有人知道|有人能)")
 _SELF = re.compile(
     r"^(?:我(?:更?喜欢|偏好|习惯|平时|最爱|常用|叫|的名字是|希望你叫我)|请叫我|以后叫我)"

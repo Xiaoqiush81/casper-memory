@@ -1199,3 +1199,77 @@ def test_observe_selective_and_memory_suggestions(binding, monkeypatch):
     ):
         assert not suggestion("好友", s)
     assert not suggestion("Casper", "我喜欢蓝莓")
+
+
+def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from app import qq_jobs
+    from app.services import contacts as c
+
+    root = tmp_path / "copies"
+    work = root / "demo"
+    (work / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "other"))
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    c.upsert(
+        binding.account,
+        c.NewContact(scene="friend", peer="10009", alias="测试", workspace="demo", enabled=True),
+    )
+
+    def item(n):
+        return qq.route(
+            binding,
+            EVENT
+            | {
+                "user_id": 10009,
+                "message_id": n,
+                "message": [{"type": "text", "data": {"text": "/委派 模拟"}}],
+            },
+        )
+
+    target, first = item(1)
+    qq.enqueue(target, first)
+    queued = qq_jobs.jobs()[0]
+    assert queued["phase"] == "queued" and "模拟" not in str(queued)
+    qq_jobs.cancel(queued["key"])
+    qq.enqueue(target, first)
+    assert not qq_jobs.jobs()
+    with pytest.raises(HTTPException):
+        qq_jobs.cancel(queued["key"])
+    ran = []
+
+    def run(self, *args, **kwargs):
+        ran.append(1)
+        active = qq_jobs.jobs()[0]
+        assert active["phase"] == "running"
+        with pytest.raises(HTTPException):
+            qq_jobs.cancel(active["key"])
+        return CodexResult("done")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def exercise():
+        lock = asyncio.Lock()
+        monkeypatch.setitem(c._locks, work.resolve(), lock)
+        async with local_client([]) as client:
+            for n in (2, 3):
+                async with lock:
+                    pending = asyncio.create_task(qq.handle(*item(n), client))
+                    await asyncio.sleep(0)
+                    waiting = qq_jobs.jobs()[0]
+                    assert waiting["phase"] == "waiting"
+                    if n == 2:
+                        qq_jobs.cancel(waiting["key"])
+                    else:
+                        qq.recall_notice(
+                            EVENT
+                            | {"user_id": 10009, "message_id": n, "notice_type": "friend_recall"},
+                            binding.account,
+                        )
+                await pending
+            assert not ran
+            await qq.handle(*item(4), client)
+            assert ran == [1] and not qq_jobs.jobs()
+
+    asyncio.run(exercise())

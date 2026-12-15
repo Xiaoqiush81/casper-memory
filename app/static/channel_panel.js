@@ -43,7 +43,36 @@ function record(row) {
   box.append(label,details);
   return box;
 }
+let jobsRead;
+async function jobs(){
+  const host=$("#qqJobs");
+  if (!host || host.closest("section").hidden) return;
+  jobsRead?.abort();
+  const request=jobsRead=new AbortController();
+  try {
+    const data=await api(base+"/jobs",{signal:request.signal,cache:"no-store"});
+    if(request.signal.aborted) return;
+    host.hidden=!data.length;
+    host.replaceChildren(...data.map(job=>{
+      const card=el("article",null,"qqCard");
+      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中"}[job.phase];
+      card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
+      if(job.phase!=="running") card.append(button("取消等待",async e=>{
+        if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
+        e.currentTarget.disabled=true;
+        try {
+          await api(base+"/jobs/"+job.key,{method:"DELETE"});
+          feedback("已取消等待，没有启动电脑任务。");
+        } catch(error) {feedback(error.message);}
+        await jobs();
+      }));
+      else card.append(el("small","已经交给电脑执行，关闭面板不会中止任务。"));
+      return card;
+    }));
+  } catch(error) { if(!request.signal.aborted) feedback(error.message); }
+}
 async function events(before=0) {
+  if(!before) jobs();
   activeRead?.abort();
   activeRead = new AbortController();
   const params = new URLSearchParams(new FormData(filters));
@@ -304,6 +333,7 @@ async function refresh(full=false) {
   try {
     const data = await api(base,{signal:request.signal});
     updateSpace(data.contacts);
+    if(data.queued || data.busy || $("#qqJobs")?.hidden===false) jobs();
     if (data.matched===false) {closeDirectory();clearSpace();}
     const health=$("#qqHealth");
     const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
@@ -344,6 +374,7 @@ async function refresh(full=false) {
   finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
 }
 function stop() {
+  jobsRead?.abort();
   clearTimeout(timer);
   snapshotRead?.abort();
   activeRead?.abort();

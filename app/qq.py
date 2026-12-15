@@ -353,18 +353,26 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         )
 
     def mark(state, *, delivered=None):
+        # A recall or cancellation that claimed the receipt first must stay terminal.
         with database() as db:
+            if not db.execute(
+                """UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?
+                AND state IN ('generating','sending')""",
+                (state, *key),
+            ).rowcount:
+                return False
             db.execute(
                 "UPDATE qq_events SET details=? WHERE account=? AND peer=? AND event_id=?",
                 (json.dumps(trace.data), *key),
             )
             if delivered:
                 db.execute("DELETE FROM delivery_progress WHERE message_id=?", (delivered,))
-            return db.execute(
-                """UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?
-                AND state!='failed'""",
-                (state, *key),
-            ).rowcount
+            return True
+
+    def progress(phase):
+        if phase:
+            trace.data["phase"] = phase
+        return mark("generating")
 
     token = turn_metrics.current.set(trace)
     failure = "failed"
@@ -433,6 +441,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         [v for k, v in extra if k == "image"],
                         isolated_file=isolated_file,
                         quote=quote,
+                        progress=progress,
                     )
                 else:
                     from .plugins.proactive import qq_check_in
