@@ -126,7 +126,7 @@ async def generate_supervised_reply(
         "JSON or expose orchestration markup).\n\n" + worker_section
     )
     if explicit and trace:
-        review += "\n这是 QQ 委派。先简短说明做了什么、验证结果和剩下的问题。不要粘贴日志。"
+        review += "\n这是聊天委派。先简短说明做了什么、验证结果和剩下的问题。不要粘贴日志。"
     final_history = followup_history(history, system_context, review, previous=extra)
     final_reply = await generate(final_history, system_context)
     return SupervisedReply(final_reply, True, worker_thread_id, worker_usage)

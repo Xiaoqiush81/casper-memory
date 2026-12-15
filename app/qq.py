@@ -20,6 +20,7 @@ from .services import contacts, turn_metrics
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
+from .services.reply_style import bubbles
 from .services.runtime import run_turn
 from .services.social import group_interest
 
@@ -244,16 +245,6 @@ def bind_owner():
         )
 
 
-def bubbles(message):
-    # The PWA's break offsets count UTF-16 code units, including emoji pairs.
-    body = message["content"].encode("utf-16-le")
-    start = 0
-    for end in message["breaks"]:
-        yield body[start : end * 2].decode("utf-16-le")
-        start = (end + 2) * 2
-    yield body[start:].decode("utf-16-le")
-
-
 def result(response):
     data = response.raise_for_status().json()
     if data["status"] != "ok" or data["retcode"] != 0:
@@ -444,16 +435,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 return
         except ValueError:
             return
-        messages = {
-            "waiting": "收到，正在等前一个任务结束。",
-            "running": "开始处理这项委派了，做完告诉你结果。",
-            "command": "已经跑完第一步检查，还在处理。",
-            "changed": "已经写入了改动，最终结果等验证完再说。",
-            "review": "执行结束了，正在核对结果。",
-            "failed": "这次委派中断了，结果还没确认。请先核对再重试。",
-        }
         try:
-            await send_part(client, binding, messages[phase])
+            await send_part(client, binding, turn_metrics.PROGRESS[phase])
         except (ValueError, KeyError, TypeError, httpx.HTTPError):
             log.warning("QQ progress update not confirmed")
 

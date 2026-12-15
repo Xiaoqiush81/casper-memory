@@ -3,6 +3,8 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=110";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
+import { showBots } from "./bots.js?v=116";
+
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
 const labels = { draft:"留下草稿", skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
@@ -513,7 +515,15 @@ if ($("#qqSpace")) {
   tabs.push("空间");
 }
 if(controls) tabs.push("偏好");
+const botList=$("#botList");
+if(botList) {
+  tabs.push("TG/DC");
+  $("#refreshBots").onclick=()=>showBots(botList);
+}
 const select = panel(sheet,tabs,name=>{
+  $("#qqHealth").hidden=$("#qqFeedback").hidden=name==="TG/DC";
+  if(name==="TG/DC")showBots(botList);
+  else botList?.replaceChildren();
   if(name==="偏好") loadPreferences();
   if (name!=="联系人") closeDirectory();
   if (name==="空间") showSpace();
@@ -527,6 +537,7 @@ $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].ma
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
+  botList?.replaceChildren();
   preferences=null;
   if(controls) controls.querySelector("fieldset").disabled=true;
   closeDirectory();
@@ -537,8 +548,8 @@ sheet.addEventListener("close",()=>{
 });
 document.addEventListener("visibilitychange",()=>document.hidden ? stop() : refresh());
 export function openChannels() {
-  select();
   sheet.showModal();
+  select();
   feedback("");
   refresh(true);
 }

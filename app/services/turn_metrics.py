@@ -32,3 +32,13 @@ class Metrics:
 def stamp(label):
     if trace := current.get():
         trace.stamp(label)
+
+
+PROGRESS = {
+    "waiting": "收到，正在等前一个任务结束。",
+    "running": "开始处理这项委派了，做完告诉你结果。",
+    "command": "已经跑完第一步检查，还在处理。",
+    "changed": "已经写入了改动，最终结果等验证完再说。",
+    "review": "执行结束了，正在核对结果。",
+    "failed": "这次委派中断了，结果还没确认。请先核对再重试。",
+}

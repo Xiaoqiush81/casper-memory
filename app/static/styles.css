@@ -817,6 +817,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 }
 #qqFaceList { display:grid; gap:10px; }
 #qqFaceList img { object-fit:contain; justify-self:center; }
+#channelSheet .botForm { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+#channelSheet .botForm label { justify-content:space-between; flex-wrap:wrap; }
+#channelSheet .botForm input:not([type=checkbox]) { max-width:100%; padding:10px; }
+#channelSheet .botForm input[type=number] { width:6em; }
+#channelSheet .botForm a { color:inherit; text-align:center; padding:12px; }
 #channelSheet [hidden] { display:none; }
 #qqControls fieldset { margin:0; padding:0; border:none; display:grid; gap:12px; min-width:0; }
 #qqControls input[type=number] { width:6em; margin-inline-start:auto; text-align:center; }

@@ -1,0 +1,173 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.bots import routes
+from app.bots.link import Link, parts
+from app.bots.transport import Incoming, telegram_message
+from app.db import database, initialize
+from app.services import contacts, runtime, turn_metrics
+
+
+class Fake:
+    limit = 4096
+
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, peer, text, group=False):
+        self.sent.append((peer, text, group))
+        return len(self.sent)
+
+
+@pytest.fixture
+def bot(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "p.json"))
+    initialize()
+    link = Link("telegram", "55555", Fake())
+    link.ready("55555", "test")
+    monkeypatch.setattr(routes, "links", {"telegram": link})
+    return link
+
+
+async def drain(link):
+    await asyncio.gather(*link.queues.values())
+
+
+async def pair(link):
+    code = link.issue()
+    await link.receive(Incoming("12345", "12345", "1", code), 2)
+    await drain(link)
+    assert link.config()["owner_session"]
+    return code
+
+
+def test_binding_and_dedupe(bot, monkeypatch):
+    turns = []
+
+    async def run(chat, text, channel, files, **kwargs):
+        turns.append((chat, text, channel, kwargs))
+        return SimpleNamespace(
+            message={"content": "一\n\n二", "breaks": [1], "id": "fake"},
+            usage={"input_tokens": 51, "cached_input_tokens": 10},
+        )
+
+    monkeypatch.setattr(runtime, "run_turn", run)
+
+    async def check():
+        await bot.receive(Incoming("12345", "12345", "0", "旧消息"), 1)
+        await bot.receive(Incoming("-88", "12345", "0", bot.issue(), True))
+        assert not bot.config()["owner_session"]
+        code = await pair(bot)
+        await bot.receive(Incoming("33333", "33333", "2", code))
+        await bot.receive(Incoming("12345", "33333", "3", "冒充"))
+        for _ in range(2):
+            await bot.receive(Incoming("12345", "12345", "4", "早呀"), 5)
+        await drain(bot)
+        assert len(turns) == 1
+        assert turns[0][3]["action_active"] is None
+        assert [s[1] for s in bot.adapter.sent[1:]] == ["一", "二"]
+        assert (await routes.status())[0]["latest"]["cached"] == 10
+        assert code not in json.dumps(await routes.status())
+        with database() as db:
+            assert not db.execute(
+                "SELECT * FROM web_conversations WHERE id=?", (turns[0][0],)
+            ).fetchone()
+            assert not db.execute(
+                "SELECT 1 FROM bot_deliveries WHERE payload IS NOT NULL"
+            ).fetchone()
+        await routes.unlink("telegram")
+        await bot.receive(Incoming("12345", "12345", "5", "失效"))
+        assert not bot.queues
+        assert bot.config()["cursor"] == 5
+
+    asyncio.run(check())
+
+
+def test_room_uses_guest_only(bot, monkeypatch):
+    async def guest(row, mid, text, speaker):
+        contacts.remember(row["id"], mid, speaker, text)
+        return SimpleNamespace(message={"content": "公开回复", "breaks": []})
+
+    monkeypatch.setattr(contacts, "guest_turn", guest)
+
+    async def check():
+        await pair(bot)
+        await routes.group("telegram", routes.Room(peer="-888", alias="群", enabled=True, daily=1))
+        assert (await routes.status())[0]["groups"][0]["alias"] == "群"
+        for i in range(2):
+            await bot.receive(Incoming("-888", "12345", str(i), "测试群", True))
+        await drain(bot)
+        assert bot.adapter.sent[1:] == [("-888", "公开回复", True)]
+        with database() as db:
+            assert db.execute("select count(*) from channel_history").fetchone()[0] == 2
+        other = Link("discord", "55555", Fake())
+        other.ready("55555", "other")
+        await other.receive(Incoming("12345", "12345", "1", "same id"))
+        assert not other.queues and not other.config()["owner_session"]
+
+    asyncio.run(check())
+
+
+def test_task_permissions(bot, monkeypatch):
+    async def run(chat, text, channel, files, **kwargs):
+        assert kwargs["worker_mode"] == "read-only"
+        with database() as db:
+            assert kwargs["action_active"](db)
+        await turn_metrics.current.get().progress("running")
+        return SimpleNamespace(message={"content": "完成", "id": "fake", "breaks": []})
+
+    monkeypatch.setattr(runtime, "run_turn", run)
+
+    async def check():
+        await pair(bot)
+        await bot.receive(Incoming("12345", "12345", "2", "/委派 检查"))
+        await drain(bot)
+        assert "还没开" in bot.adapter.sent[-1][1]
+        with database() as db:
+            db.execute("update bot_links set worker='read-only',actions=1")
+        await bot.receive(Incoming("12345", "12345", "3", "/委派 检查"))
+        await drain(bot)
+        assert "开始处理" in bot.adapter.sent[-2][1] and bot.adapter.sent[-1][1] == "完成"
+
+    asyncio.run(check())
+
+
+def test_protocol():
+    event = {
+        "message_id": 2,
+        "chat": {"type": "supergroup", "id": -11},
+        "from": {"id": 11},
+        "text": "未提及",
+    }
+    assert not telegram_message(event, "Casper")
+    event["text"] = "/ask@Casper 你好"
+    assert telegram_message(event, "Casper").text == "你好"
+    event["forward_origin"] = {"type": "user"}
+    assert not telegram_message(event, "Casper")
+    assert list(parts({"content": "a😀b\n\n好", "breaks": [4]}, 3)) == ["a😀", "b", "好"]
+
+
+def test_outbound_only_bound_owner(bot, monkeypatch):
+    from app.plugins import actions
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "bots,account")
+
+    async def check():
+        await pair(bot)
+        with database() as db:
+            db.execute("update bot_links set actions=1")
+        menu = actions.offers("发到我的TG：晚安", [], lambda db: True)
+        assert list(menu) == ["telegram.send"]
+        call = menu["telegram.send"].execute
+        await call("one", {})
+        await call("one", {})
+        assert bot.adapter.sent[1:] == [("12345", "晚安", False)]
+        await routes.unlink("telegram")
+        assert "变化" in await call("two", {})
+        assert len(bot.adapter.sent) == 2
+
+    asyncio.run(check())

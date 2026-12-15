@@ -1,0 +1,167 @@
+"""Only the authenticated home panel can create or revoke bot links."""
+
+import asyncio
+import os
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict
+
+from ..config import get_settings
+from ..db import database
+from ..services import contacts
+from .link import Link
+from .transport import Discord, Telegram
+
+router = APIRouter(prefix="/api/channels/bots")
+links: dict[str, Link] = {}
+
+
+def restore():
+    if not get_settings().app_token or os.getenv("CASPER_BOTS_ENABLED") != "1":
+        return
+    for kind, adapter in (("telegram", Telegram), ("discord", Discord)):
+        prefix = "CASPER_" + kind.upper()
+        secret = os.getenv(prefix + "_TOKEN")
+        identity = os.getenv(prefix + "_ID", "")
+        if secret and identity.isdecimal():
+            link = Link(kind, identity, adapter(secret, os.getenv("CASPER_BOT_PROXY")))
+            links[kind] = link
+            link.start()
+
+
+async def stop():
+    await asyncio.gather(*(link.stop() for link in links.values()))
+    tasks = [task for link in links.values() for task in link.queues.values()]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    links.clear()
+
+
+def get(kind):
+    if kind not in links:
+        raise HTTPException(404, "这个机器人还没有配置")
+    return links[kind]
+
+
+@router.get("")
+async def status():
+    result = []
+    with database() as db:
+        for kind, link in list(links.items()):
+            cfg = link.config()
+            peer = db.execute(
+                "SELECT peer FROM channel_sessions WHERE id=?", (cfg["owner_session"],)
+            ).fetchone()
+            groups = db.execute(
+                """SELECT s.peer,s.alias,s.note,s.enabled,p.options FROM channel_sessions s
+                JOIN channel_policy p ON p.session=s.id WHERE s.account=? AND scene='group'""",
+                (link.account,),
+            )
+            latest = db.execute(
+                """SELECT state,elapsed,cached,tokens,arrived FROM bot_deliveries d
+                JOIN channel_sessions s ON s.id=d.session WHERE account=? ORDER BY d.rowid DESC LIMIT 1""",
+                (link.account,),
+            ).fetchone()
+            result.append(
+                {
+                    "kind": kind,
+                    "id": link.bot_id,
+                    "name": link.username,
+                    "online": link.online,
+                    "bound": peer["peer"][-4:] if peer else "",
+                    "latest": dict(latest) if latest else None,
+                    "preferences": {
+                        k: bool(cfg[k]) if k != "worker" else cfg[k] for k in Options.model_fields
+                    },
+                    "groups": [
+                        {
+                            "peer": g["peer"],
+                            "alias": g["alias"],
+                            "enabled": bool(g["enabled"]),
+                            "daily": contacts.policy(g).daily,
+                            "days": contacts.policy(g).days,
+                        }
+                        for g in groups
+                    ],
+                }
+            )
+    return result
+
+
+@router.post("/{kind}/code")
+async def code(kind: str):
+    link = get(kind)
+    if not link.online or link.config()["owner_session"]:
+        raise HTTPException(409, "请先确认机器人在线且尚未绑定")
+    return {"code": link.issue()}
+
+
+@router.post("/{kind}/unlink")
+async def unlink(kind: str):
+    link = get(kind)
+    link.ticket = None
+    with database() as db:
+        db.execute("""UPDATE channel_sessions SET enabled=0 WHERE account=?""", (link.account,))
+        db.execute(
+            """UPDATE bot_links SET owner_session=NULL, actions=0,worker='disabled',
+            revision=revision+1 WHERE account=?""",
+            (link.account,),
+        )
+    return {"ok": True}
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+    actions: bool
+    worker: Literal["disabled", "read-only", "workspace-write"]
+    progress: bool
+    media: bool
+
+
+@router.put("/{kind}")
+async def save(kind: str, data: Options):
+    link = get(kind)
+    if not link.config()["owner_session"] and (data.actions or data.worker != "disabled"):
+        raise HTTPException(409, "绑定主号后才能开放操作")
+    with database() as db:
+        db.execute(
+            """UPDATE bot_links SET enabled=:enabled,actions=:actions,worker=:worker,
+            progress=:progress,media=:media,revision=revision+1 WHERE account=:account""",
+            dict(data.model_dump(), account=link.account),
+        )
+    if data.enabled:
+        link.start()
+    else:
+        await link.stop()
+    return {"ok": True}
+
+
+class Room(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    peer: str
+    alias: str
+    enabled: bool
+    days: int = 30
+    daily: int = 30
+
+
+@router.put("/{kind}/group")
+async def group(kind: str, data: Room):
+    link = get(kind)
+    if not link.config()["owner_session"]:
+        raise HTTPException(409, "请先绑定主号")
+    if data.peer.startswith("-") != (kind == "telegram"):
+        raise HTTPException(400, "Telegram 群号以负号开头，Discord 请用频道 ID")
+    with database() as db:
+        row = contacts.settings(db, link.account, "group", data.peer)
+    try:
+        contact = contacts.ChannelContact(scene="group", **data.model_dump())
+        contacts.upsert(link.account, contact, row["id"] if row else None)
+    except ValueError as exc:
+        raise HTTPException(400, "请检查群号、名称、记忆天数和每日上限") from exc
+    with database() as db:
+        db.execute("UPDATE bot_links SET revision=revision+1 WHERE account=?", (link.account,))
+    return {"ok": True}

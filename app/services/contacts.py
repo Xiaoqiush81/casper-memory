@@ -67,8 +67,12 @@ class Policy(BaseModel):
         ).quiet(now)
 
 
-class NewContact(Policy):
+class ChannelContact(Policy):
     scene: Literal["group", "friend"]
+    peer: str = Field(pattern=r"^-?[1-9][0-9]{0,19}$")
+
+
+class NewContact(ChannelContact):
     peer: str = Field(pattern="^[1-9][0-9]{4,11}$")
 
 
@@ -122,8 +126,8 @@ def upsert(account, data, sid=None):
             chat = str(uuid.uuid4())
             db.execute(
                 """INSERT INTO conversations(id,source,title,cross_recall,created_at,updated_at,imported_at)
-                          VALUES (?,'local','QQ',0,?,?,?)""",
-                (chat, now, now, now),
+                          VALUES (?,'local',?,0,?,?,?)""",
+                (chat, account.partition(":")[0].title() if ":" in account else "QQ", now, now, now),
             )
             sid = db.execute(
                 "INSERT INTO channel_sessions(account,scene,peer,chat) VALUES (?,?,?,?)",
@@ -140,7 +144,7 @@ def upsert(account, data, sid=None):
         if not data.proactive or not data.propose_space:
             db.execute("DELETE FROM space_proposals WHERE session=?", (sid,))
         pause = not data.enabled or data.trigger == "observe"
-        if pause or not data.proactive:
+        if ":" not in account and (pause or not data.proactive):
             db.execute(
                 """DELETE FROM qq_inbox WHERE chat=(SELECT chat FROM channel_sessions WHERE id=?)
                 AND (? OR event_id LIKE 'idle:%')""",
@@ -174,12 +178,12 @@ def policy(row):
 def remember(sid, mid, speaker, text):
     with database() as db:
         row = db.execute(
-            """SELECT enabled,options FROM channel_sessions s JOIN channel_policy p
+            """SELECT enabled,options,account FROM channel_sessions s JOIN channel_policy p
                             ON s.id=p.session WHERE s.id=?""",
             (sid,),
         ).fetchone()
         if row and row["enabled"] and json.loads(row["options"])["remember"]:
-            if db.execute(
+            if ":" not in row["account"] and db.execute(
                 """SELECT 1 FROM qq_receipts r JOIN channel_sessions s
                     ON r.account=s.account AND r.peer=s.peer
                     WHERE s.id=? AND r.event_id=? AND r.state='failed'""",

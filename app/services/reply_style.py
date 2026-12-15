@@ -82,3 +82,13 @@ def reply_style():
         row = db.execute("SELECT value FROM runtime_preferences WHERE key='bubbles'").fetchone()
         caption = db.execute("SELECT 1 FROM push_subscriptions WHERE style='casper' LIMIT 1").fetchone()
     return ReplyStyle(int(row[0]) if row else 1, bool(caption))
+
+
+def bubbles(message):
+    # The PWA's break offsets count UTF-16 code units, including emoji pairs.
+    body = message["content"].encode("utf-16-le")
+    start = 0
+    for end in message["breaks"]:
+        yield body[start : end * 2].decode("utf-16-le")
+        start = (end + 2) * 2
+    yield body[start:].decode("utf-16-le")

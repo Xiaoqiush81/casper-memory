@@ -1,0 +1,126 @@
+import {api} from "./ui.js";
+import {button,el} from "./channel_ui.js";
+
+const base="/api/channels/bots";
+const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",expired:"消息已过期或权限有变化"};
+function input(form,title,type,value){
+  const label=el("label",title), node=el("input");
+  node.type=type;
+  if(type==="checkbox")node.checked=value;
+  else {node.value=value;node.required=true;}
+  label.append(node);
+  form.append(label);
+  return node;
+}
+
+function group(card,item,save){
+  const box=el("details",null,"qqCard");
+  box.append(el("summary",item.alias?item.alias+(item.enabled?" · 已开启":" · 已暂停"):"添加群聊"));
+  const form=el("form",null,"botForm");
+  const peer=input(form,"群或频道 ID","text",item.peer||"");
+  peer.readOnly=!!item.peer;
+  const alias=input(form,"备注","text",item.alias||"");
+  alias.maxLength=40;
+  const days=input(form,"记住最近几天","number",item.days??30);
+  Object.assign(days,{min:1,max:365});
+  const daily=input(form,"每天最多回应几次","number",item.daily??30);
+  Object.assign(daily,{min:0,max:500});
+  const enabled=input(form,"允许回应群内的 @","checkbox",!!item.enabled);
+  const submit=el("button","保存群聊","ghost");
+  form.append(el("small","填 0 不限次数。只记住点名机器人的文字，不用主号记忆，也不能委派电脑任务。"),submit);
+  form.onsubmit=e=>{
+    e.preventDefault();
+    save("/group",{peer:peer.value.trim(),alias:alias.value.trim(),days:+days.value,daily:+daily.value,enabled:enabled.checked},submit);
+  };
+  box.append(form);
+  card.append(box);
+}
+
+function render(bot,host){
+  const tg=bot.kind==="telegram", name=tg?"Telegram":"Discord";
+  const card=el("article",null,"qqCard"),note=el("small");
+  note.setAttribute("role","status");
+  const p=bot.preferences;
+  const url=base+"/"+bot.kind;
+  const save=async (path,data,node)=>{
+    node.disabled=true;
+    try{
+      await api(url+path,{method:data?"PUT":"POST",body:data?JSON.stringify(data):undefined});
+      await showBots(host,"已保存");
+    }catch(e){note.textContent=e.message;node.disabled=false;}
+  };
+  card.append(el("strong",name+" · "+(!p.enabled?"已暂停":bot.online?"在线":"正在重连")),
+    el("small",(bot.name?"@"+bot.name+" · ":"")+(bot.bound?"主号尾号 "+bot.bound:"还没绑定主号")),note);
+  if(!bot.bound && bot.online){
+    const result=el("div",null,"botForm");
+    const make=button("获取一次性口令",async()=>{
+      make.disabled=true;
+      try {
+        const {code}=await api(url+"/code",{method:"POST"});
+        const field=input(result,"口令","text",code);
+        field.readOnly=true;
+        result.append(button("复制口令",async()=>{
+          try{await navigator.clipboard.writeText(code);note.textContent="已复制";}
+          catch{field.select();note.textContent="请长按复制。";}
+        }),el("small","十分钟内把整行私发给机器人，收到确认后点刷新。不要发到群里。"));
+        const link=el("a","打开 "+name);
+        link.href=tg?"https://t.me/"+encodeURIComponent(bot.name):"https://discord.com/users/"+bot.id;
+        link.target="_blank";link.rel="noopener noreferrer";
+        result.append(link);
+      }catch(e){note.textContent=e.message;make.disabled=false;}
+    });
+    card.append(make,result);
+  }
+  const form=el("form",null,"botForm");
+  const enabled=input(form,"保持连接","checkbox",p.enabled);
+  const data={...p};
+  const switches={};
+  let worker;
+  if(bot.bound){
+    switches.media=input(form,"接收私聊图片和文本附件","checkbox",p.media);
+    switches.actions=input(form,"允许跨平台操作和接收转发","checkbox",p.actions);
+    switches.progress=input(form,"委派时报告进度","checkbox",p.progress);
+    const label=el("label","电脑委派");
+    worker=el("select");
+    for(const [value,text] of [["disabled","关闭"],["read-only","只读"],["workspace-write","可修改工作区"]]){
+      worker.add(new Option(text,value,false,value===p.worker));
+    }
+    label.append(worker);
+    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务请以 /委派 开头。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
+  }
+  const submit=el("button","保存 "+name+" 设置","ghost");
+  form.onsubmit=e=>{
+    e.preventDefault();
+    for(const [k,v] of Object.entries(switches))data[k]=v.checked;
+    if(worker)data.worker=worker.value;
+    data.enabled=enabled.checked;
+    save("",data,submit);
+  };
+  form.append(submit);
+  card.append(form);
+  if(bot.bound){
+    card.append(el("small",tg?"添加群后，用 /ask@机器人用户名 加空格提问。群 ID 以负号开头。":"填写服务器里的文字频道 ID，在消息开头 @ 机器人提问。"));
+    for(const item of [...bot.groups,{}])group(card,item,save);
+    const unlink=button("解除绑定",()=>{
+      if(confirm("解除主号绑定并暂停这个平台的所有群聊？已有记录保留。"))save("/unlink",null,unlink);
+    });
+    card.append(unlink);
+  }
+  if(bot.latest){
+    const {state,elapsed,tokens,cached}=bot.latest;
+    card.append(el("small","最近一次 · "+states[state]+(elapsed!=null?" · "+(elapsed/1000).toFixed(1)+" 秒":"")+
+      (tokens?" · 输入 "+tokens+" · 缓存命中 "+Math.round(100*cached/tokens)+"%":"")));
+  }
+  host.append(card);
+}
+
+export async function showBots(host,message=""){
+  const status=el("small","正在读取机器人状态…");
+  host.replaceChildren(status);
+  try{
+    const bots=await api(base,{cache:"no-store"});
+    if(status.parentNode!==host)return;
+    status.textContent=bots.length?(message||"只绑定自己的私聊。旧消息不会自动当作指令。"):"还没有配置机器人。";
+    for(const bot of bots)render(bot,host);
+  }catch(e){status.textContent=e.message;}
+}

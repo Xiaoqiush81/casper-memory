@@ -23,7 +23,7 @@ class Action:
     preview_only: bool = False
 
 
-PLUGINS = {"space": ".space_post", "account": ".qq_actions"}
+PLUGINS = {"bots": ".bot_message", "space": ".space_post", "account": ".qq_actions"}
 
 
 def offers(text, images, active, files=(), *, chat=None):
@@ -44,7 +44,7 @@ def offers(text, images, active, files=(), *, chat=None):
             continue
         if offered:
             for action in [offered] if isinstance(offered, Action) else offered:
-                if action.preview_only:
+                if action.preview_only or getattr(plugin, "EXCLUSIVE", False):
                     return {action.name: action}
                 actions[action.name] = action
     return actions

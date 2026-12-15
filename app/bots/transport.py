@@ -1,0 +1,220 @@
+"""Translate official bot protocols into private messages and explicit group mentions."""
+
+import asyncio
+import io
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiohttp
+
+from ..services.attachments import MAX_UPLOAD_BYTES, TYPES, save_attachment
+
+
+@dataclass(frozen=True)
+class Incoming:
+    peer: str
+    sender: str
+    remote: str
+    text: str
+    group: bool = False
+    file: str = ""
+    name: str = ""
+    size: int = 0
+
+
+def telegram_message(msg, username):
+    if msg.get("date", time.time()) < time.time() - 900:
+        return
+    chat = msg["chat"]
+    sender = msg.get("from") or {}
+    if (
+        sender.get("is_bot")
+        or "id" not in sender
+        or msg.get("sender_chat")
+        or msg.get("forward_origin")
+    ):
+        return
+    text = msg.get("text") or msg.get("caption", "")
+    group = chat["type"] != "private"
+    if group:
+        prefix = re.match(r"^(?:/ask)?@" + re.escape(username) + r"\s+", text, re.IGNORECASE)
+        if not prefix or chat["type"] not in ("group", "supergroup"):
+            return
+        text = text[prefix.end() :]
+    elif chat["id"] != sender["id"]:
+        return
+    photo = msg.get("photo")
+    item = photo[-1] if photo else msg.get("document") or msg.get("sticker") or {}
+    name = "photo.jpg" if photo else item.get("file_name", "sticker.webp")
+    if item.get("is_animated") or item.get("is_video"):
+        name = "unsupported"
+    if text or item:
+        return Incoming(
+            str(chat["id"]),
+            str(sender["id"]),
+            str(msg["message_id"]),
+            text,
+            group,
+            item.get("file_id", ""),
+            name,
+            item.get("file_size", 0),
+        )
+
+
+class Telegram:
+    limit = 4096
+
+    def __init__(self, token, proxy):
+        self.base = "https://api.telegram.org/bot" + token + "/"
+        self.proxy = proxy
+
+    async def call(self, method, **data):
+        async with self.client.post(
+            self.base + method, json=data, proxy=self.proxy, allow_redirects=False
+        ) as response:
+            if response.status != 200:
+                raise RuntimeError("Telegram " + str(response.status))
+            return (await response.json())["result"]
+
+    async def run(self, link):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=50)) as self.client:
+            me = await self.call("getMe")
+            if (await self.call("getWebhookInfo"))["url"]:
+                raise RuntimeError("Webhook active")
+            offset = link.ready(str(me["id"]), me["username"])
+            while True:
+                updates = await self.call(
+                    "getUpdates", offset=offset, timeout=25, allowed_updates=["message"], limit=25
+                )
+                for item in updates:
+                    event = (
+                        telegram_message(item["message"], me["username"])
+                        if "message" in item
+                        else None
+                    )
+                    offset = item["update_id"] + 1
+                    await link.receive(event, offset)
+
+    async def send(self, peer, text, group=False):
+        return (
+            await self.call(
+                "sendMessage", chat_id=peer, text=text, link_preview_options={"is_disabled": True}
+            )
+        )["message_id"]
+
+    async def download(self, event):
+        info = await self.call("getFile", file_id=event.file)
+        url = self.base.replace("/bot", "/file/bot", 1) + info["file_path"]
+        async with self.client.get(url, proxy=self.proxy, allow_redirects=False) as response:
+            if response.status != 200:
+                raise ValueError("附件读取失败")
+            return await bounded(response)
+
+
+async def bounded(response):
+    data = io.BytesIO()
+    async for chunk in response.content.iter_chunked(65536):
+        if data.tell() + len(chunk) > MAX_UPLOAD_BYTES:
+            raise ValueError("附件过大")
+        data.write(chunk)
+    data.seek(0)
+    return data
+
+
+async def store_media(adapter, event):
+    if event.size > MAX_UPLOAD_BYTES or Path(event.name).suffix.lower() not in TYPES:
+        raise ValueError("附件类型或大小不支持")
+    stream = await adapter.download(event)
+    item = await asyncio.to_thread(save_attachment, stream, Path(event.name).name)
+    return item["id"]
+
+
+class Discord:
+    limit = 2000
+
+    def __init__(self, token, proxy):
+        self.token = token
+        self.proxy = proxy
+
+    async def run(self, link):
+        import discord
+
+        client = self.client = discord.Client(
+            intents=discord.Intents(dm_messages=True, guild_messages=True),
+            allowed_mentions=discord.AllowedMentions.none(),
+            proxy=self.proxy,
+            max_messages=None,
+        )
+
+        @client.event
+        async def on_ready():
+            link.ready(str(client.user.id), client.user.name)
+
+        @client.event
+        async def on_disconnect():
+            link.online = False
+
+        @client.event
+        async def on_resumed():
+            await on_ready()
+
+        @client.event
+        async def on_message(message):
+            if (
+                message.author.bot
+                or message.webhook_id
+                or message.is_system()
+                or message.created_at.timestamp() < time.time() - 900
+            ):
+                return
+            group = message.guild is not None
+            text = message.content
+            if group:
+                mention = re.match(r"^<@!?" + str(client.user.id) + r">\s*", text)
+                if not mention:
+                    return
+                text = text[mention.end() :]
+            elif not isinstance(message.channel, discord.DMChannel):
+                return
+            sender = str(message.author.id)
+            peer = str(message.channel.id) if group else sender
+            media = message.attachments
+            if text or media:
+                item = media[0] if media else None
+                await link.receive(
+                    Incoming(
+                        peer,
+                        sender,
+                        str(message.id),
+                        text,
+                        group,
+                        item.url if item else "",
+                        item.filename if len(media) == 1 else "",
+                        item.size if item else 0,
+                    )
+                )
+
+        async with client:
+            await client.start(self.token, reconnect=True)
+
+    async def send(self, peer, text, group=False):
+        if group:
+            channel = self.client.get_partial_messageable(int(peer))
+        else:
+            import discord
+
+            channel = await self.client.create_dm(discord.Object(id=int(peer)))
+        return (await channel.send(text)).id
+
+    async def download(self, event):
+        if not event.file.startswith("https://cdn.discordapp.com/attachments/"):
+            raise ValueError("附件来源不可用")
+        async with (
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as client,
+            client.get(event.file, proxy=self.proxy, allow_redirects=False) as response,
+        ):
+            if response.status != 200:
+                raise ValueError("附件读取失败")
+            return await bounded(response)

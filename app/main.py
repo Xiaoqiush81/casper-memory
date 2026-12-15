@@ -78,6 +78,7 @@ from .services.recall import reply_sources
 from .services.runtime import run_turn, writing_chat
 from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
+from .bots import routes as bots
 from .services.theme import save_theme, theme_payload
 
 
@@ -86,6 +87,7 @@ async def lifespan(_: FastAPI):
     initialize()
     tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain))]
     qq.connection.restore()
+    bots.restore()
     try:
         yield
     finally:
@@ -94,6 +96,7 @@ async def lifespan(_: FastAPI):
         for task in tasks:
             with suppress(asyncio.CancelledError):
                 await task
+        await bots.stop()
         await qq.connection.stop()
         await drain_turns()
 
@@ -115,6 +118,7 @@ app.include_router(provider_router, dependencies=api_dependencies)
 app.include_router(push_router, dependencies=api_dependencies)
 app.include_router(plugin_router, dependencies=api_dependencies)
 app.include_router(channel_router, dependencies=api_dependencies)
+app.include_router(bots.router, dependencies=api_dependencies)
 app.include_router(controls_router, dependencies=api_dependencies)
 app.include_router(stickers_router, dependencies=api_dependencies)
 app.include_router(account_router, dependencies=api_dependencies)
