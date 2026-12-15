@@ -517,6 +517,8 @@ def test_profile_uses_live_info_not_login_cache(owner_chat, monkeypatch, fresh):
     last = qq_account.looks()["last"]
     assert last["previous_name"] == "之前的名字"
     assert last["result"] == ("accepted" if fresh else "unknown")
+    if fresh:
+        receipt = receipt.text
     assert ("现在叫「海月」" if fresh else "已接收昵称、头像修改") in receipt
     assert "头像" in receipt
     asyncio.run(call("test-profile", args))
@@ -546,7 +548,7 @@ def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
     change = available("想看粑粑自己换头像和名字")
     assert set(change) == {"profile.update"}
     assert "不完整" in run(change, "profile.update", {"nickname": "测试"})
-    assert "头像" in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look")
+    assert "头像" in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look").text
     assert sent[-1][0] == "set_qq_avatar"
     assert "最近" in run(available("看看你的空间"), "space.read", {})
     assert "已受理" in run(available("点赞你的空间最新一条说说"), "space.interact", {})
@@ -627,4 +629,61 @@ def test_avatar_preview_and_same_chat_confirmation(owner_chat, monkeypatch):
     done = asyncio.run(runtime.run_turn(chat, "没看见照片耶。直接换就好的！"))
     assert "新头像" in done.message["content"]
     assert [p for p, _ in sent] == ["set_qq_avatar"]
+    assert not actions.offers("直接换", [], lambda db: True, chat=chat)
+
+
+def test_avatar_replacement_returns_actual_bytes_and_keeps_target(owner_chat, monkeypatch):
+    import base64
+
+    from app.db import database
+    from app.plugins import actions
+    from app.services import runtime
+    from app.services.attachments import attachment_path
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.portraits import portrait
+    from app.services.providers import ProviderReply
+
+    binding, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
+    chat = create_conversation("头像")["id"]
+    old = portrait("海月")
+    with database() as db:
+        db.execute(
+            "INSERT INTO runtime_preferences VALUES (?,?)",
+            ("qq.last_avatar:" + binding.account, old),
+        )
+
+    async def decide(settings, history, system, **kwargs):
+        assert "profile.update" in system
+        return SupervisedReply(
+            ProviderReply(
+                '{"action":"call","name":"profile.update","args":{"avatar":"海月"}}', "demo", "demo"
+            )
+        )
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    first = asyncio.run(runtime.run_turn(chat, "粑粑！现在重新试试换头像"))
+    asset = first.message["attachments"][0]["id"]
+    assert asset != old
+    assert "profile.preview" in actions.offers(
+        "先预览，给 QQ 换个夜巡猪幽灵头像", [], lambda db: True, chat=chat
+    )
+    assert not actions.offers("先预览，给 QQ 换个头像", [old], lambda db: True, chat=chat)
+    waiting = asyncio.run(runtime.run_turn(chat, "换个夜巡猪幽灵头像"))
+    assert "一分钟" in waiting.message["content"] and len(sent) == 1
+    assert waiting.message["attachments"] and actions.offers(
+        "直接换", [], lambda db: True, chat=chat
+    )
+    assert not actions.offers("别换，重新设计一个然后换上？", [], lambda db: True, chat=chat)
+    assert not actions.offers("再换一个模型", [], lambda db: True, chat=chat)
+    with database() as db:
+        db.execute("UPDATE qq_changes SET happened=happened-61")
+    second = asyncio.run(runtime.run_turn(chat, "没看到哦 粑粑自己重新设计一个然后换上吧"))
+    assert "夜巡猪幽灵" in second.message["content"]
+    assert len(sent) == 2
+    for (route, payload), turn in zip(sent, [first, second], strict=True):
+        assert route == "set_qq_avatar"
+        wire = base64.b64decode(payload["file"].split("://")[1])
+        assert wire == attachment_path(turn.message["attachments"][0]["id"]).read_bytes()
     assert not actions.offers("直接换", [], lambda db: True, chat=chat)

@@ -207,11 +207,13 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             lookup=context.lookup,
         )
     reply = supervised.reply
-    preview = None
+    attachment_receipt = None
     if offered:
         receipt = await actions.dispatch(offered, user_id, reply.content)
-        if isinstance(receipt, actions.Preview):
-            preview, receipt = receipt, receipt.text
+        if isinstance(receipt, actions.AttachmentReceipt):
+            if channel == "home":
+                attachment_receipt = receipt
+            receipt = receipt.text
         context.stats["action_receipt"] = True
         reply.content = receipt or "这次没有执行。请说明要直接完成的操作。"
     if trace:
@@ -236,10 +238,11 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             answer, sticker = stickers.pick(answer, menu) if menu else (answer, None)
             answer, breaks, caption = style.parse(answer)
         media = [get_attachment(sticker["asset"])] if sticker else []
-        if preview:
-            media = [get_attachment(preview.asset)]
+        if attachment_receipt:
+            media = [get_attachment(attachment_receipt.asset)]
         message = save_reply(conversation_id, answer, {
-            **({"preview_target": preview.target} if preview else {}),
+            **({"preview_target" if attachment_receipt.preview else "action_target": attachment_receipt.target}
+               if attachment_receipt else {}),
             "breaks": breaks,
             "attachments": media,
             "provider": reply.provider,

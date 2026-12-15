@@ -11,7 +11,7 @@ from fastapi import HTTPException, UploadFile
 from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
 from ..db import database
 from ..services.attachments import attachment_path
-from .actions import Action, Preview
+from .actions import Action, AttachmentReceipt
 
 _CHANGE = r"(?:换|改|设置|更新|起)(?:一?个|一下|下|我的|你的|QQ|小号|自己的|新|个|\s){0,6}"
 _SPACE = r"(?:看看?|读读?|查看|点赞|点个赞|取消赞|评论|回复)"
@@ -35,8 +35,24 @@ def contact(db, binding, name):
         return (r["id"], r["scene"], r["peer"])
 
 
+def _design(account, theme, text):
+    from ..services.portraits import PALETTES, portrait
+
+    mascot = bool(re.search(r"设计|重画|重新画|幽灵|猪咪|小猪", text))
+    with database() as db:
+        last = db.execute(
+            "SELECT value FROM runtime_preferences WHERE key=?", ("qq.last_avatar:" + account,)
+        ).fetchone()
+    asset = portrait(theme, mascot)
+    if last and last[0] == asset and theme not in text:
+        names = list(PALETTES)
+        theme = names[(names.index(theme) + 1) % len(names)]
+        asset = portrait(theme, mascot)
+    return asset, ("夜巡猪幽灵·" if mascot else "") + theme
+
+
 def prepare(chat, text, images, active):
-    """Only a real, recent preview can supply the target of a short confirmation."""
+    """Only a real, recent avatar receipt can supply an omitted target."""
     if images:
         return
     confirm = re.fullmatch(
@@ -44,7 +60,15 @@ def prepare(chat, text, images, active):
         r"(?:换(?:上|掉|成这张)?|用这张)(?:就好[的了]?|吧|啦|呀|惹|了)?[！!。~～ ]*",
         text.strip(),
     )
-    if confirm:
+    redesign = re.fullmatch(
+        r"(?:(?:没看到|没看见|没收到|不好看|不喜欢)[呀哦呢啊]?[，。!！, ]*)?"
+        r"(?:粑粑|爸爸|你|那|就|请|自己|帮我|给我|再|直接|现在|[，, ])*"
+        r"(?:(?:重新设计|重画|重新画|再设计|再画|设计)(?:一[个张版]|个|张)?(?:然后|再|直接|并|[，, ])*"
+        r"(?:换上|用上|换掉)|(?:再换|换)(?:一[个张]|个|张)(?:新的)?)"
+        r"(?:吧|呀|啦|惹|了)?[！!。~～ ]*",
+        text.strip(),
+    )
+    if confirm or redesign:
         with database() as db:
             previous = db.execute(
                 """SELECT role,metadata_json FROM visible_messages WHERE conversation_id=?
@@ -54,7 +78,21 @@ def prepare(chat, text, images, active):
         if not previous or previous["role"] != "assistant":
             return
         meta = json.loads(previous["metadata_json"])
-        if meta.get("preview_target") != "qq.avatar:" + qq.owner().account:
+        target = "qq.avatar:" + qq.owner().account
+        if redesign:
+            if target not in (meta.get("action_target"), meta.get("preview_target")):
+                return
+            selected = offer("换QQ头像，" + text, [], active)
+            if selected:
+                action = selected[0]
+                return Action(
+                    action.name,
+                    "用户本轮要求重新换上 QQ 头像。只更换头像，选择新的配色。"
+                    + action.instructions,
+                    action.execute,
+                )
+            return
+        if meta.get("preview_target") != target:
             return
         asset = meta["attachments"][0]["id"]
         selected = offer("换QQ头像", [asset], active)
@@ -67,7 +105,7 @@ def prepare(chat, text, images, active):
             )
         return
     if (
-        not re.search(r"(?:换|改|挑|做|选|画).{0,10}头像", text)
+        not re.search(r"(?:换|改|挑|做|选|画|设计|预览).{0,10}头像", text)
         or not re.search(r"能不能|可不可以|预览|先看看|先给我看|换.{0,8}头像.{0,4}[？?]", text)
         or re.search("别换|不要|不用|如果|假如|怎么|如何|比如|[图照]片|这张|昵称|名字|签名", text)
     ):
@@ -77,16 +115,17 @@ def prepare(chat, text, images, active):
         return
 
     async def preview(request_id, args):
-        from ..services.portraits import PALETTES, portrait
+        from ..services.portraits import PALETTES
 
         theme = args.get("avatar")
         if not isinstance(theme, str) or theme not in PALETTES:
             return "没选出可预览的头像，小号没有改动。"
-        asset = await asyncio.to_thread(portrait, theme)
-        return Preview(
+        asset, theme = await asyncio.to_thread(_design, binding.account, theme, text)
+        return AttachmentReceipt(
             f"爸爸挑了「{theme}」。这是预览，QQ 还没改。喜欢的话，十分钟内回一句「直接换」就行。",
             asset,
             "qq.avatar:" + binding.account,
+            preview=True,
         )
 
     return Action(
@@ -155,9 +194,19 @@ def offer(text, images, active, files=()):
         instruction = json.dumps(
             {"action": "call", "name": name, "args": example}, ensure_ascii=False
         )
+        if name == "profile.update":
+            instruction = (
+                "profile.update 专门修改当前绑定的 QQ 小号，目标已确定。明确说换头像、重新试试换头像、"
+                "自己设计并换上，均表示现在更换这个小号的头像。未附图时由你选配色，"
+                "小家会在本地生成图片。只选一个配色名，不要照抄选项说明。"
+                "若要求特定文件而本轮没有提供，不执行。\n" + instruction
+            )
         result.append(Action(name, instruction, execute))
 
-    if re.search(_CHANGE + r"(?:头像|昵称|名字|签名|资料)", directive):
+    if not re.search("预览|先看看|先给我看", text) and (
+        re.search(_CHANGE + r"(?:(?:夜巡)?猪幽灵头像|头像|昵称|名字|签名|资料)", directive)
+        or ("头像" in directive and re.search("换上|换掉|用上", directive))
+    ):
         allowed = {}
         if "头像" in directive:
             allowed["avatar"] = "本轮图片" if images else "选海月、晴湾、夕照之一"
@@ -178,7 +227,7 @@ def offer(text, images, active, files=()):
                     return "昵称或签名太长，没改。"
                 avatar = ""
                 if "avatar" in args:
-                    from ..services.portraits import PALETTES, portrait
+                    from ..services.portraits import PALETTES
 
                     if images:
                         if len(images) != 1 or args["avatar"] != "本轮图片":
@@ -187,7 +236,9 @@ def offer(text, images, active, files=()):
                     elif args["avatar"] in PALETTES and not re.search(
                         "这张|这幅|图片|照片", directive
                     ):
-                        avatar = await asyncio.to_thread(portrait, args["avatar"])
+                        avatar, design = await asyncio.to_thread(
+                            _design, binding.account, args["avatar"], text
+                        )
                     else:
                         return "没找到要换的头像，没改。"
                 patch = {"id": 0, "nickname": nick, "signature": sign, "avatar": avatar}
@@ -202,11 +253,28 @@ def offer(text, images, active, files=()):
                         )
                         return f"QQ 已接收{fields}修改，暂时没法核对最新资料。可以点开小号看看，不用再发一次。"
                     if not changed:
-                        return "没有修改，请核对设置。两次换装至少间隔一分钟。"
-                return (
-                    (f"小号现在叫「{nick}」啦。" if nick else "")
-                    + ("签名改好了。" if sign else "")
-                    + ("新头像已交给 QQ 更新，点开头像就能看效果啦。" if avatar else "")
+                        with database() as db:
+                            if not authorize(db):
+                                return "权限已变化，未执行。"
+                        reason = "这次没改，两次换装至少要间隔一分钟。"
+                        if avatar and not nick and not sign:
+                            return AttachmentReceipt(
+                                reason + "先看看这张图，等满一分钟后，十分钟内回「直接换」就好。",
+                                avatar,
+                                "qq.avatar:" + binding.account,
+                                preview=True,
+                            )
+                        return reason
+                message = (f"小号现在叫「{nick}」啦。" if nick else "") + (
+                    "签名改好了。" if sign else ""
+                )
+                if not avatar:
+                    return message
+                label = "这张图" if images else f"「{design}」"
+                return AttachmentReceipt(
+                    message + f"QQ 已接收新头像{label}，还没核对显示效果。",
+                    avatar,
+                    "qq.avatar:" + binding.account,
                 )
 
             register("profile.update", "profile", allowed, profile)

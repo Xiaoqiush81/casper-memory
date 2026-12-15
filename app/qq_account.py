@@ -464,6 +464,11 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
         outcome = "accepted" if row["avatar"] else "confirmed"
         with database() as db:
             db.execute("UPDATE qq_changes SET result=? WHERE id=?", (outcome, change))
+            if row["avatar"]:
+                db.execute(
+                    "INSERT OR REPLACE INTO runtime_preferences VALUES (?,?)",
+                    ("qq.last_avatar:" + account, row["avatar"]),
+                )
             db.execute("UPDATE qq_looks SET used=? WHERE id=?", (time.time(), row["id"]))
         if row["nickname"] and not patch:
             for group in synced_groups(account):

@@ -9,17 +9,20 @@ from importlib import import_module
 
 
 @dataclass(frozen=True)
-class Preview:
+class AttachmentReceipt:
+    """Plugin-issued local attachment. Never accept a model-supplied path or asset ID."""
+
     text: str
     asset: str
     target: str
+    preview: bool = False
 
 
 @dataclass(frozen=True)
 class Action:
     name: str
     instructions: str
-    execute: Callable[[str, dict], Awaitable[str | Preview]]
+    execute: Callable[[str, dict], Awaitable[str | AttachmentReceipt]]
     preview_only: bool = False
 
 
@@ -96,7 +99,10 @@ async def dispatch(actions, request_id, answer):
             return "组合操作不完整或包含重复项，未执行。"
         if len(batch) == 1:
             return await invoke(actions[batch[0]["name"]], request_id, batch[0]["args"])
-        return "\n".join([await invoke(actions[c["name"]], request_id, c["args"]) for c in batch])
+        results = [await invoke(actions[c["name"]], request_id, c["args"]) for c in batch]
+        image = next((r for r in results if isinstance(r, AttachmentReceipt)), None)
+        text = "\n".join(r.text if isinstance(r, AttachmentReceipt) else r for r in results)
+        return AttachmentReceipt(text, image.asset, image.target) if image else text
     if not isinstance(call, dict) or call.get("action") != "call":
         return
     name = call.get("name")
