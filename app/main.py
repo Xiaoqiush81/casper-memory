@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import qq
+from .services.conversation_history import is_channel_chat
 from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
 from .db import database, initialize
@@ -76,7 +77,7 @@ from .services.theme import save_theme, theme_payload
 async def lifespan(_: FastAPI):
     initialize()
     tasks = [asyncio.create_task(proactive.run(deliver))]
-    if qq.enabled():
+    if qq.enabled() and qq.bind_owner():
         tasks.append(asyncio.create_task(qq.listen()))
     try:
         yield
@@ -167,10 +168,15 @@ def create_conversation(payload: ConversationCreate) -> dict[str, object]:
     return create_conversation_record(payload.title, project_id=payload.project_id)
 
 
+def require_web_chat(chat):
+    if is_channel_chat(chat):
+        raise HTTPException(404, "对话不存在")
+
+
 @app.get("/api/conversations/{conversation_id}", dependencies=api_dependencies)
 def get_conversation(conversation_id: str):
     with database() as db:
-        row = db.execute("SELECT id,title,project_id,cross_recall FROM active_conversations WHERE id=?", (conversation_id,)).fetchone()
+        row = db.execute("SELECT id,title,project_id,cross_recall FROM web_conversations WHERE id=?", (conversation_id,)).fetchone()
     if not row:
         raise HTTPException(404, "对话不存在")
     return dict(row)
@@ -178,6 +184,7 @@ def get_conversation(conversation_id: str):
 
 @app.delete("/api/conversations/{conversation_id}", dependencies=api_dependencies)
 async def delete_conversation(conversation_id: str):
+    require_web_chat(conversation_id)
     try:
         with writing_chat(conversation_id):
             if not delete_conversation_record(conversation_id):
@@ -191,6 +198,7 @@ async def delete_conversation(conversation_id: str):
 def update_conversation(
     conversation_id: str, payload: ConversationUpdate
 ) -> dict[str, object]:
+    require_web_chat(conversation_id)
     try:
         return update_conversation_record(
             conversation_id,
@@ -207,16 +215,19 @@ def update_conversation(
 
 @app.get("/api/conversations/{conversation_id}/messages", dependencies=api_dependencies)
 def list_messages(conversation_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, object]]:
+    require_web_chat(conversation_id)
     return message_page(conversation_id, limit, before)
 
 
 @app.get("/api/conversations/{chat_id}/messages/{message_id}/sources", dependencies=api_dependencies)
 def get_reply_sources(chat_id: str, message_id: str):
+    require_web_chat(chat_id)
     return reply_sources(chat_id, message_id)
 
 
 @app.post("/api/chat/pending", dependencies=api_dependencies)
 async def queue_message(payload: ChatRequest):
+    require_web_chat(payload.conversation_id)
     try:
         with writing_chat(payload.conversation_id):
             drafts = pending_messages(payload.conversation_id)
@@ -237,6 +248,7 @@ async def queue_message(payload: ChatRequest):
 @app.patch("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
 @app.delete("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
 async def modify_message(chat_id: str, message_id: str, request: Request, payload: MessageEdit | None = None):
+    require_web_chat(chat_id)
     if request.method == "PATCH" and payload is None:
         raise HTTPException(422, "消息不能为空")
     try:
@@ -251,6 +263,7 @@ async def modify_message(chat_id: str, message_id: str, request: Request, payloa
 
 @app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
 async def generate_pending(conversation_id: str, stream: bool = False):
+    require_web_chat(conversation_id)
     if stream:
         return stream_reply(_chat_reply, conversation_id, None)
     return await _chat_reply(conversation_id, None)
@@ -258,6 +271,7 @@ async def generate_pending(conversation_id: str, stream: bool = False):
 
 @app.post("/api/chat", dependencies=api_dependencies)
 async def chat(payload: ChatRequest, stream: bool = False):
+    require_web_chat(payload.conversation_id)
     if stream:
         return stream_reply(_chat_reply, payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)
     return await _chat_reply(payload.conversation_id, payload.message, payload.channel, payload.attachment_ids)

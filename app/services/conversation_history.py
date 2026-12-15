@@ -11,12 +11,17 @@ from ..db import database
 from .memory_extraction import store_candidate
 
 
+def is_channel_chat(chat):
+    with database(None) as db:
+        return bool(db.execute("SELECT 1 FROM channel_sessions WHERE chat=?", (chat,)).fetchone())
+
+
 def runtime_counts(database_path: Path | None = None) -> dict[str, int]:
     with database(database_path) as connection:
         return {
-            "conversations": connection.execute("SELECT COUNT(*) FROM active_conversations").fetchone()[0],
+            "conversations": connection.execute("SELECT COUNT(*) FROM web_conversations").fetchone()[0],
             "messages": connection.execute(
-                "SELECT COUNT(*) FROM messages WHERE conversation_id IN (SELECT id FROM active_conversations)"
+                "SELECT COUNT(*) FROM messages WHERE conversation_id IN (SELECT id FROM web_conversations)"
             ).fetchone()[0],
             "memories": connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
         }
@@ -95,7 +100,7 @@ def update_conversation_record(
         if result.rowcount == 0:
             raise KeyError(conversation_id)
         row = connection.execute(
-            "SELECT * FROM active_conversations WHERE id = ?", (conversation_id,)
+            "SELECT * FROM web_conversations WHERE id = ?", (conversation_id,)
         ).fetchone()
     return dict(row)
 
@@ -125,14 +130,14 @@ def conversation_page(
         clauses.append("project_id = ?")
         parameters.append(project_id)
     if before:
-        clauses.append("(updated_at, id) < (SELECT updated_at, id FROM active_conversations WHERE id = ?)")
+        clauses.append("(updated_at, id) < (SELECT updated_at, id FROM web_conversations WHERE id = ?)")
         parameters.append(before)
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with database(database_path) as connection:
         rows = connection.execute(
             f"""SELECT c.*, (SELECT COUNT(*) FROM chat_messages m
                              WHERE m.conversation_id = c.id) AS message_count
-               FROM (SELECT * FROM active_conversations
+               FROM (SELECT * FROM web_conversations
                      {where_sql}
                      ORDER BY updated_at DESC, id DESC LIMIT ?) c
                ORDER BY c.updated_at DESC, c.id DESC""",

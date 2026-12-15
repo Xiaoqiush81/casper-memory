@@ -210,3 +210,30 @@ def test_unconfirmed_first_part_stays_out_of_recall(binding):
     asyncio.run(run())
     assert [m["role"] for m in recent_history(binding.chat)] == ["user"]
     assert message_page(binding.chat)[-1]["role"] == "assistant"
+
+
+def test_binding_hidden_only_in_web(binding, monkeypatch):
+    from fastapi import HTTPException
+    from app import main
+    from app.services.conversation_history import append_user_message, conversation_page
+    from app.plugins import proactive
+
+    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    web = create_conversation("web")
+    proactive.configure(binding.chat)
+    assert not qq.bind_owner()
+    proactive.configure(None)
+    assert qq.bind_owner() and qq.bind_owner()
+    append_user_message(binding.chat, "QQ only")
+    assert [r["id"] for r in conversation_page(limit=1)] == [web["id"]]
+    assert not conversation_page(search="QQ")
+    assert recent_history(binding.chat)[0]["content"] == "QQ only"
+    with pytest.raises(HTTPException):
+        main.list_messages(binding.chat)
+    with pytest.raises(HTTPException):
+        asyncio.run(main.generate_pending(binding.chat, stream=True))
+    with pytest.raises(HTTPException):
+        asyncio.run(main.delete_conversation(binding.chat))
+    with pytest.raises(ValueError):
+        proactive.configure(binding.chat)

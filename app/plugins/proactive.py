@@ -21,7 +21,7 @@ def target(db=None):
             return target(connection)
     row = db.execute("""
             SELECT c.id, c.updated_at FROM runtime_preferences r
-            JOIN active_conversations c ON c.id=r.value
+            JOIN web_conversations c ON c.id=r.value
             WHERE r.key='proactive_chat' AND c.source='local'
         """).fetchone()
     return tuple(row) if row else None
@@ -33,7 +33,7 @@ def configure(chat):
         if chat and "life" not in enabled_plugins(db):
             raise ValueError("请先启用近期生活与约定")
         if chat and not db.execute(
-            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'", (chat,)
+            "SELECT 1 FROM web_conversations WHERE id=? AND source='local'", (chat,)
         ).fetchone():
             raise ValueError("请选择小家本地对话")
         db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES ('proactive_chat', ?)", (chat or "",))

@@ -50,6 +50,30 @@ def enabled():
     return os.getenv("CASPER_QQ_ENABLED") == "1"
 
 
+def owner():
+    return Binding(*(os.getenv("CASPER_QQ_" + key, "").strip() for key in ("ACCOUNT", "PEER", "CHAT")))
+
+
+def bind_owner():
+    binding = owner()
+    if not all((binding.account, binding.peer, binding.chat)):
+        return False
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM active_conversations WHERE id=? AND source='local'",
+                          (binding.chat,)).fetchone():
+            return False
+        if pending_messages(binding.chat) or db.execute(
+            "SELECT 1 FROM runtime_preferences WHERE key='proactive_chat' AND value=?", (binding.chat,)
+        ).fetchone():
+            log.warning("QQ binding deferred: resolve web drafts or proactive target first")
+            return False
+        db.execute("""INSERT OR IGNORE INTO channel_sessions(account,scene,peer,chat,alias,enabled)
+                      VALUES (?,'friend',?,?,'主号',1)""", (binding.account, binding.peer, binding.chat))
+        return bool(db.execute("""SELECT 1 FROM channel_sessions WHERE account=? AND scene='friend'
+                                  AND peer=? AND chat=?""", (binding.account, binding.peer, binding.chat)).fetchone())
+
+
 def bubbles(message):
     # The PWA's break offsets count UTF-16 code units, including emoji pairs.
     body = message["content"].encode("utf-16-le")
