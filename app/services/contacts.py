@@ -18,7 +18,8 @@ from . import turn_metrics
 from .activity import Activity, recent_web_greeting
 from .chat_engine import active_chat_settings
 from .codex_runner import CodexRunner
-from .context_budget import bounded_history, estimate_tokens, reference_budget
+from .context_budget import estimate_tokens, reference_budget
+from .channel_context import guest_prompt
 from .reply_style import ReplyStyle, reply_style
 
 
@@ -280,6 +281,7 @@ _slots = asyncio.Semaphore(3)
 
 async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=False, quote=None):
     rules = policy(row)
+    turn_metrics.stamp("context")
     sid = row["id"]
     with database() as db:
         prior = history(db, sid, rules.days) if rules.remember and not isolated_file else []
@@ -319,7 +321,6 @@ async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=Fals
         raise ValueError("协作副本不可用")
     runner = CodexRunner(workdir=workdir or ".", timeout=900 if task else 180)
     model = rules.model or cfg.model
-    turn_metrics.stamp("model")
     if task:
         context = (
             "当前是外部协作者。省略称呼，直接报告。只处理当前协作副本内的最新开发请求，遵守仓库约定。只改本副本，验证结果并报告。"
@@ -328,19 +329,20 @@ async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=Fals
     with database() as db:
         if not task and not isolated_file:
             context = enrich(db, row, rules, mid, turns, context, quote)
-        reference_budget(turns, context)
-    turns, stats = bounded_history(turns, context, "")
+    prompt, stats = guest_prompt(context, turns)
     if trace := turn_metrics.current.get():
-        trace.data["estimated"] = stats["estimated_text_tokens"]
+        trace.data.update(stats, model=model, worker=bool(task))
+        trace.stamp("ready")
     lock = _locks.setdefault(workdir, asyncio.Lock()) if task else nullcontext()
     async with lock, _slots:
         with database() as db:
             latest = settings(db, row["account"], row["scene"], row["peer"])
             if not latest or not latest["enabled"] or policy(latest) != rules:
                 raise ValueError("权限已变更")
+        turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,
-            context + "\n" + json.dumps(turns, ensure_ascii=False),
+            prompt,
             sandbox="workspace-write" if task else "read-only",
             model=model,
             reasoning_effort=cfg.reasoning_effort,
@@ -350,7 +352,6 @@ async def guest_turn(row, mid, text, speaker, images=None, *, isolated_file=Fals
         )
     if trace := turn_metrics.current.get():
         trace.stamp("generated")
-        trace.data.update(model=model, worker=bool(task))
         if result.usage:
             trace.usage("worker" if task else "chat", result.usage)
     body, breaks, _ = style.parse(result.content)

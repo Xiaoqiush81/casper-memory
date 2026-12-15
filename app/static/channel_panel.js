@@ -36,9 +36,13 @@ function record(row) {
   for (const call of row.calls || []) {
     const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
-      " · 输出 " + (o ?? "—") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
+      " · 输出 " + (o ?? "—") + (i!=null && c!=null?" · 未缓存 "+Math.max(0,i-c):"") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
   }
-  if (row.estimated) lines.push("上下文估算 " + row.estimated + " tokens");
+  if (row.estimated) lines.push("本地文本估算 " + row.estimated + " tokens（不含模型自身开销）");
+  if (row.omitted!=null) lines.push("最近窗口内省略 "+row.omitted+" 条"+(row.excerpt?"，另有 1 条保留首尾":""));
+  const ms=row.ms || {};
+  if (ms.ready!=null && ms.model>=ms.ready) lines.push("等待执行 "+seconds(ms.model-ms.ready));
+  if (ms.generated!=null && ms.model!=null) lines.push("模型调用 "+seconds(ms.generated-ms.model));
   if (row.plugins) lines.push("已用插件 " + Object.entries(row.plugins).filter(([,v])=>v==="included")
     .map(([k])=>({summary:"摘要",time:"时间",life:"生活"}[k])).join("、"));
   const text = lines.filter(Boolean).join("\n");
@@ -80,7 +84,7 @@ function edit(person, kind) {
     fields[key].parentElement.hidden=owner;
     fields[key].disabled=owner;
   }
-  form.querySelector("details").open=owner;
+  fields.idle.closest("details").open=owner;
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
   $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;

@@ -134,7 +134,8 @@ def snapshot():
                 count(DISTINCT e.seq) FILTER (WHERE r.state='sent') sent,
                 count(DISTINCT e.seq) FILTER (WHERE r.state='failed') failed,
                 sum(json_extract(j.value,'$.input_tokens')) inputs,
-                sum(json_extract(j.value,'$.cached_input_tokens')) cached,
+                CASE WHEN count(json_extract(j.value,'$.cached_input_tokens'))=count(j.value)
+                     THEN sum(json_extract(j.value,'$.cached_input_tokens')) END cached,
                 sum(json_extract(j.value,'$.output_tokens')) outputs
             FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
             LEFT JOIN json_each(e.details,'$.calls') j
@@ -229,6 +230,8 @@ def events(
                         "plugins",
                         "worker",
                         "estimated",
+                        "omitted",
+                        "excerpt",
                         "error",
                     )
                     if k in data
