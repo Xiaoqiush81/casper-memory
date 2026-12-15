@@ -20,7 +20,7 @@ from .services import contacts, turn_metrics
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
-from .services.reply_style import bubbles
+from .services.reply_style import bubbles, qq_text
 from .services.runtime import run_turn
 from .services.social import group_interest
 
@@ -581,7 +581,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         key,
                     ).fetchone():
                         return
-            ack = await send_part(client, binding, part)
+            ack = await send_part(client, binding, qq_text(part))
             trace.data.setdefault("acks", []).append(ack)
             trace.stamp("first_ack")
             # SQLite substr counts code points, including one per emoji.

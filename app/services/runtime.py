@@ -129,7 +129,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if action_active:
         offered = actions.offers(
             content, images, action_active, attachments,
-            chat=conversation_id if channel == "home" else None,
+            chat=conversation_id if allow_media and not reference else None,
         )
     if images:
         images = [await asyncio.to_thread(vision_asset,key) for key in images]

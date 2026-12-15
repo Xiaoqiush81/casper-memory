@@ -13,7 +13,7 @@ from ..db import database
 from ..services.attachments import attachment_path
 from .actions import Action, AttachmentReceipt
 
-_CHANGE = r"(?:换|改|设置|更新|起)(?:一?个|一下|下|我的|你的|QQ|小号|自己的|新|个|\s){0,6}"
+_CHANGE = r"(?:换|改|设置|更新|起)(?:一?[个张套]|一下|下|我的|你的|QQ|小号|自己的|新(?:的)?|\s){0,6}"
 _SPACE = r"(?:看看?|读读?|查看|点赞|点个赞|取消赞|评论|回复)"
 _NEGATIVE = r"不要|不用|别换|别改|别发|不发|如果|比如|举例|假如|能不能|怎么|模拟操作|草稿|取消发送|先别|能做吗|[？?]"
 _HINT = r"头像|昵称|名字|签名|群名片|空间|说说|发给|转给|发送|发到|发消息|给.{1,40}发"

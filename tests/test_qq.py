@@ -1359,3 +1359,24 @@ def test_daily_opportunities_and_skip_anchor(binding, monkeypatch):
         assert not qq_space_activity.available(db,binding.account,now)
     qq_controls.save(qq_controls.Controls(progress=False))
     assert not qq_controls.current().progress
+
+
+def test_qq_plain_bubbles(binding, monkeypatch):
+    body = "🐷 **还没实际挂到账户上**。୯(*´ω｀*)୬\n[[BUBBLE]]\n[小家](https://example.org)\n```python\nn = 2 ** 8\n```"
+
+    async def reply(*args, **kwargs):
+        return SupervisedReply(ProviderReply(body, "demo", "test"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", reply)
+    sent = []
+
+    async def check():
+        async with local_client(sent) as client:
+            await qq.handle(binding, ("721", "在吗"), client)
+
+    asyncio.run(check())
+    assert sent == [
+        "🐷 还没实际挂到账户上。୯(*´ω｀*)୬",
+        "小家 https://example.org\nn = 2 ** 8",
+    ]
+    assert "**还没" in recent_history(binding.chat)[-1]["content"]

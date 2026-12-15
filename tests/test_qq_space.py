@@ -545,6 +545,8 @@ def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
 
     assert not available("如何换头像？")
     assert not available("不要改昵称")
+    assert not available("不要换个新的头像")
+    assert set(available("那粑粑给自己换个新的头像୯(*´ω｀*)୬粑粑自己设计和生成就好")) == {"profile.update"}
     change = available("想看粑粑自己换头像和名字")
     assert set(change) == {"profile.update"}
     assert "不完整" in run(change, "profile.update", {"nickname": "测试"})
@@ -687,3 +689,37 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(owner_chat, mo
         wire = base64.b64decode(payload["file"].split("://")[1])
         assert wire == attachment_path(turn.message["attachments"][0]["id"]).read_bytes()
     assert not actions.offers("直接换", [], lambda db: True, chat=chat)
+
+
+def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
+    import json
+    from app.services import runtime
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    binding, sent, _ = owner_chat
+    scoped[2]["send_private_msg"] = {"message_id": 42}
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
+
+    async def decide(settings, history, system, **kwargs):
+        name = "profile.preview" if "profile.preview" in system else "profile.update"
+        assert name in system and kwargs["worker_mode"] == "disabled"
+        value = "本轮图片" if "上一轮已绑定" in system else "海月"
+        return SupervisedReply(
+            ProviderReply(
+                json.dumps({"action": "call", "name": name, "args": {"avatar": value}}),
+                "demo",
+                "demo",
+            )
+        )
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+
+    async def run():
+        async with qq_account.connection() as client:
+            await qq.handle(binding, ("101", "先预览，给自己换一张新的头像"), client)
+            assert not any(action == "set_qq_avatar" for action, _ in sent)
+            await qq.handle(binding, ("102", "直接换"), client)
+            assert sum(action == "set_qq_avatar" for action, _ in sent) == 1
+
+    asyncio.run(run())
