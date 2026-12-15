@@ -1,3 +1,5 @@
+import { el, button } from "./channel_ui.js";
+import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=107";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
@@ -10,18 +12,6 @@ const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
 const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "暂无";
 const feedback = text => { $("#qqFeedback").textContent = text; };
 let timer, page, activeRead, snapshotRead;
-function el(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
-function button(text, fn) {
-  const node = el("button", text, "ghost");
-  node.type = "button";
-  node.onclick = fn;
-  return node;
-}
 async function copy(text) {
   if (!text) return feedback("先选择需要复制的记录");
   try { await navigator.clipboard.writeText(text); feedback("已复制诊断记录"); }
@@ -85,6 +75,10 @@ function edit(person, kind) {
     fields[key].disabled=owner;
   }
   fields.idle.closest("details").open=owner;
+  if(fields.space) {
+    fields.space.parentElement.hidden=$("#qqSpaceHint").hidden=kind==="group";
+    fields.space.value=person?.options.space || "off";
+  }
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
   $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
@@ -154,6 +148,7 @@ form.onsubmit = async event => {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
+  if (input.space) values.space=scene==="friend"?input.space.value:"off";
   values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
   values.workspace=scene==="friend" && !editing?.owner ? input.workspace.value : "";
@@ -294,6 +289,7 @@ async function refresh(full=false) {
   const request = snapshotRead = new AbortController();
   try {
     const data = await api(base,{signal:request.signal});
+    updateSpace(data.contacts);
     if (data.matched===false) {closeDirectory();clearSpace();}
     const health=$("#qqHealth");
     const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
@@ -389,84 +385,10 @@ $("#qqLookForm").onsubmit=async event=>{
     feedback("已保存方案");
   } catch(e) {feedback(e.message);}
 };
-const space = $("#qqSpace");
-let spaceRead;
-function clearSpace() {
-  spaceRead?.abort();
-  space?.replaceChildren();
-}
-function spacePager(parent, label, url, render) {
-  const buttonMore = button(label, () => load(offset));
-  const status = el("small");
-  status.role = "status";
-  let offset = 0;
-  parent.append(status,buttonMore);
-  const {signal} = spaceRead;
-  async function load(pos) {
-    if (buttonMore.disabled || signal.aborted) return;
-    buttonMore.disabled = true;
-    status.textContent = "正在读取…";
-    try {
-      const data = await api(url+pos,{signal,cache:"no-store"});
-      if (signal.aborted) return;
-      const page = render(data,pos);
-      status.before(...page);
-      offset = data.next;
-      buttonMore.hidden = offset == null || !page.length;
-      buttonMore.textContent = label;
-      status.textContent = page.length ? "" : pos ? "没有更多内容" : "暂无内容";
-    } catch(e) {
-      if (!signal.aborted) {
-        status.textContent = e.message;
-        buttonMore.textContent = "重试";
-      }
-    } finally { buttonMore.disabled = false; }
-  }
-  load(0);
-}
-function showSpace() {
-  clearSpace();
-  spaceRead = new AbortController();
-  const seen = new Set();
-  spacePager(space,"更早的说说",base+"/space?pos=",(data,pos)=>{
-    const page = [];
-    if (!pos) {
-      const profile = el("header",null,"qqCard");
-      profile.append(el("strong",data.name || "小号空间"),el("p",data.description || "还没有空间说明"));
-      space.prepend(profile);
-    }
-    for (const post of data.items) {
-      if (seen.has(post.key)) continue;
-      seen.add(post.key);
-      const card = el("article",null,"qqCard");
-      const body = el("p",post.content || (post.images ? "图片说说" : "无文字内容"));
-      const detail = el("details");
-      detail.append(el("summary","详情与评论 · "+post.comments));
-      detail.ontoggle = () => {
-        if (!detail.open) return;
-        detail.ontoggle = null;
-        const url = base+"/space/detail?post="+post.key+"&page="+pos+"&pos=";
-        spacePager(detail,"更多评论",url,(result,start)=>{
-          if (!start && result.content) body.textContent = result.content;
-          return result.comments.map(c=>{
-            const node = el("div");
-            node.append(el("small",(c.name || "访客")+" · "+when(c.time)),el("p",c.content));
-            for (const r of c.replies) node.append(el("blockquote",(r.name || "访客")+" · "+r.content));
-            return node;
-          });
-        });
-      };
-      card.append(el("small",when(post.time)+(post.private?" · 私密":"")+
-        (post.images?" · "+post.images+" 张图片":"")),body,detail);
-      page.push(card);
-    }
-    return page;
-  });
-}
 // An already-open PWA may still have the previous shell after a worker update.
 const tabs = ["联系人","控制台","账号"];
-if (space) {
-  $("#qqSpaceRefresh").onclick=showSpace;
+if ($("#qqSpace")) {
+  $("#qqSpaceRefresh").onclick=()=>showSpace();
   tabs.push("空间");
 }
 const select = panel(sheet,tabs,name=>{

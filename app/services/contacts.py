@@ -33,6 +33,7 @@ class Policy(BaseModel):
     remember: bool = True
     ambient: bool = False
     sync_card: bool = False
+    space: Literal["off", "read", "interact"] = "off"
     days: int = Field(default=30, ge=1, le=365)
     daily: int = Field(default=30, ge=0, le=500)
     workspace: str = Field(default="", max_length=48)

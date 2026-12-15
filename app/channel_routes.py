@@ -328,6 +328,7 @@ def owner_activity(payload: directory.Policy):
     options = directory.Policy(
         alias=row["alias"],
         enabled=True,
+        space=payload.space,
         proactive=payload.proactive,
         idle=payload.idle,
         start=payload.start,

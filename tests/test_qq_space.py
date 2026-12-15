@@ -120,3 +120,96 @@ def test_directory_filters_owner_duplicates_and_existing_contacts(protocol, tmp_
         assert asyncio.run(qq_account.directory(scene, response)) == [expected]
         assert response.headers["cache-control"] == "no-store"
     assert calls == ["get_login_info", "get_friend_list", "get_login_info", "get_group_list"]
+
+
+@pytest.fixture
+def scoped(tmp_path, monkeypatch, protocol):
+    from app.db import initialize
+    from app.services import contacts
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "p.json"))
+    initialize()
+    data, _ = protocol
+    sent = []
+
+    def request(req):
+        import json
+
+        action = req.url.path[1:]
+        payload = json.loads(req.content)
+        if action not in data:
+            sent.append((action, payload))
+            if action == "unlike_qzone":
+                raise httpx.ReadTimeout("unknown")
+        value = data.get(action, {"tid": "opaque", "time": 1})
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": value})
+
+    monkeypatch.setattr(
+        qq_account,
+        "connection",
+        lambda: httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)),
+    )
+    sid = contacts.upsert("10001", contacts.NewContact(scene="friend", peer="10003", alias="模拟"))
+    return sid, sent, data
+
+
+def test_space_private_post_readback_and_no_replay(scoped):
+    from uuid import uuid4
+
+    from app import qq_space_actions as actions
+
+    _, sent, data = scoped
+    rid = uuid4()
+    assert asyncio.run(actions.publish(rid, "test", None)) == {"state": "confirmed"}
+    with pytest.raises(HTTPException):
+        asyncio.run(actions.publish(rid, "test", None))
+    assert sent == [("send_qzone_msg", {"ugc_right": 64, "content": "test"})]
+    data["get_qzone_msg_list"]["msglist"][0]["is_private"] = False
+    assert asyncio.run(actions.publish(uuid4(), "test", None)) == {"state": "accepted"}
+
+
+def test_space_friend_scope_and_uncertain_write(scoped):
+    from uuid import uuid4
+
+    from app import qq_space_actions as actions
+    from app.services import contacts
+
+    sid, sent, data = scoped
+    with pytest.raises(HTTPException):
+        asyncio.run(space.posts(Response(), 0, sid))
+
+    def access(level):
+        contacts.upsert("10001", contacts.Policy(alias="模拟", space=level), sid)
+
+    access("read")
+    post = asyncio.run(space.posts(Response(), 0, sid))["items"][0]
+    item = actions.Interaction(sid=sid, request_id=uuid4(), action="like", post=post["key"], page=0)
+    with pytest.raises(HTTPException):
+        asyncio.run(actions.interact(item))
+    assert not sent
+    access("interact")
+    assert asyncio.run(actions.interact(item)) == {"state": "accepted"}
+    assert sent[0] == ("like_qzone", {"target_uin": 10003, "abstime": 1, "tid": "opaque"})
+    item.action = "unlike"
+    item.request_id = uuid4()
+    assert asyncio.run(actions.interact(item)) == {"state": "unknown"}
+    with pytest.raises(HTTPException):
+        asyncio.run(actions.interact(item))
+    assert len(sent) == 2
+    parent = data["get_qzone_msg_detail"]["comments"][0]
+    parent.update(comment_id="0", uin=10006)
+    item.action = "comment"
+    item.content = "回复"
+    item.request_id = uuid4()
+    item.reply = space.comment_key(parent)
+    asyncio.run(actions.interact(item))
+    assert sent[-1][1]["comment_id"] == "0" and sent[-1][1]["comment_uin"] == 10006
+    parent["content"] = "已经编辑"
+    item.request_id = uuid4()
+    with pytest.raises(HTTPException):
+        asyncio.run(actions.interact(item))
+    assert len(sent) == 3
+    access("off")
+    with pytest.raises(HTTPException):
+        asyncio.run(space.detail(Response(), post["key"], 0, 0, sid))

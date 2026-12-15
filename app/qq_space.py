@@ -1,29 +1,48 @@
-"""Read-only Qzone for the locally bound account. No feed cache or chat side effects."""
+"""Scoped Qzone reads. No feed cache or chat side effects."""
 
 from hashlib import sha256
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from . import qq, qq_account
+from .db import database
+from .services.contacts import policy
 
 router = APIRouter(prefix="/api/channels/qq/space")
 PAGE = 10
 
 
-async def read(action, **params):
-    data = await qq_account.read_account(
-        "get_qzone_" + action, {"target_uin": int(qq.owner().account), **params}
-    )
+def target(sid, *, write=False):
+    account = qq.owner().account
+    if sid == 0:
+        return account
+    with database() as db:
+        row = db.execute(
+            """SELECT s.*,p.options FROM channel_sessions s JOIN channel_policy p ON p.session=s.id
+               WHERE s.id=? AND s.account=? AND s.scene='friend'""",
+            (sid, account),
+        ).fetchone()
+    access = policy(row).space if row else "off"
+    if access == "off" or (write and access != "interact"):
+        raise HTTPException(403, "这位好友未开放该空间权限")
+    return row["peer"]
+
+
+async def read(action, sid=0, **params):
+    peer = target(sid)
+    data = await qq_account.read_account("get_qzone_" + action, {"target_uin": int(peer), **params})
+    if target(sid) != peer:
+        raise HTTPException(409, "空间授权已变化")
     if not isinstance(data, dict):
         raise HTTPException(502, "空间数据不完整，请稍后刷新")
     return data
 
 
-def key(item):
+def key(item, sid=0):
     tid = item.get("tid")
     if not isinstance(tid, str) or not tid:
         raise HTTPException(502, "说说缺少标识，请刷新")
-    return sha256(tid.encode()).hexdigest()
+    return sha256(f"{qq.owner().account}:{sid}:{tid}".encode()).hexdigest()
 
 
 def text(item, field):
@@ -49,18 +68,18 @@ def next_page(data, field, pos, items):
 
 
 @router.get("")
-async def posts(response: Response, pos: int = Query(0, ge=0, le=1000000)):
+async def posts(response: Response, pos: int = Query(0, ge=0, le=1000000), sid: int = 0):
     response.headers["Cache-Control"] = "no-store"
-    data = await read("msg_list", pos=pos, num=PAGE)
+    data = await read("msg_list", sid, pos=pos, num=PAGE)
     items = rows(data, "msglist")
-    profile = await read("profile") if pos == 0 else {}
+    profile = await read("profile", sid) if pos == 0 else {}
     return {
         "name": text(profile, "name"),
         "description": text(profile, "description"),
         "next": next_page(data, "total", pos, items),
         "items": [
             {
-                "key": key(item),
+                "key": key(item, sid),
                 "content": text(item, "content"),
                 "time": count(item, "time"),
                 "comments": count(item, "comment_num"),
@@ -80,27 +99,44 @@ def comment(item):
     }
 
 
+async def resolve(sid, post, page):
+    data = await read("msg_list", sid, pos=page, num=PAGE)
+    item = next((m for m in rows(data, "msglist") if key(m, sid) == post), None)
+    if not item:
+        raise HTTPException(409, "这页说说已变化，请刷新列表")
+    return item
+
+
+def comment_key(item):
+    comment_id = item.get("comment_id")
+    if not isinstance(comment_id, str) or not comment_id or not item.get("uin"):
+        return None
+    return sha256(f"{comment_id}:{item['uin']}:{text(item, 'content')}".encode()).hexdigest()
+
+
 @router.get("/detail")
 async def detail(
     response: Response,
     post: str = Query(pattern="^[0-9a-f]{64}$"),
     page: int = Query(ge=0, le=1000000),
     pos: int = Query(0, ge=0, le=1000000),
+    sid: int = 0,
 ):
     response.headers["Cache-Control"] = "no-store"
-    # Recheck membership in the account's own page. Never accept an arbitrary tid or author.
-    data = await read("msg_list", pos=page, num=PAGE)
-    item = next((m for m in rows(data, "msglist") if key(m) == post), None)
-    if not item:
-        raise HTTPException(409, "这页说说已变化，请刷新列表")
-    data = await read("msg_detail", tid=item["tid"], pos=pos, num=PAGE)
-    if key(data) != post:
+    item = await resolve(sid, post, page)
+    data = await read("msg_detail", sid, tid=item["tid"], pos=pos, num=PAGE)
+    if key(data, sid) != post:
         raise HTTPException(409, "无法核对这条说说，请刷新列表")
     items = rows(data, "comments")
     return {
         "content": text(data, "content"),
         "next": next_page(data, "comment_num", pos, items),
         "comments": [
-            {**comment(m), "replies": [comment(r) for r in rows(m, "replies")]} for m in items
+            {
+                **comment(m),
+                "key": comment_key(m),
+                "replies": [comment(r) for r in rows(m, "replies")],
+            }
+            for m in items
         ],
     }
