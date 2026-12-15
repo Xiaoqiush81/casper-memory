@@ -353,6 +353,12 @@ def owner_chat(scoped, monkeypatch):
             )
         )
 
+    async def narrate(settings, history, system):
+        assert "操作阶段已结束" in system
+        assert history[-1]["content"].startswith("【系统操作回执】")
+        return ProviderReply("小猪，" + history[-1]["content"].split("\n", 1)[1], "demo", "demo")
+
+    monkeypatch.setattr(runtime, "generate_reply", narrate)
     monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
     return binding, sent, decisions
 
@@ -901,3 +907,59 @@ def test_no_keyword_needed_for_delivery(owner_chat, monkeypatch):
     turn = asyncio.run(runtime.run_turn(home, "再留一份能带走的"))
     assert turn.message["attachments"][0]["name"] == "小记.txt"
     assert len(sent) == 1
+
+def test_action_gets_chat_voice_without_losing_evidence(owner_chat, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = owner_chat
+    chat = create_conversation("聊天")["id"]
+    monkeypatch.setattr(
+        runtime, "reply_style", lambda: runtime.ReplyStyle(bubbles=3, caption=True)
+    )
+    spoken = "猪咪，云散啦！"
+    calls = []
+
+    async def narrate(settings, history, system):
+        calls.append((history, system))
+        return ProviderReply(
+            spoken + "\n[[BUBBLE]]\n爸爸只给你留了这条。\nPUSH_TEXT: 放晴啦",
+            "demo",
+            "demo",
+            10,
+            9,
+        )
+
+    monkeypatch.setattr(runtime, "generate_reply", narrate)
+    turn = asyncio.run(runtime.run_turn(chat, "帮我发空间，只给我看：今天放晴了"))
+    assert len(calls) == len(sent) == 1
+    history, system = calls[0]
+    assert "今天放晴了" in history[-3]["content"] and "仅小猪" in history[-1]["content"]
+    assert "自然分条" in system
+    assert turn.message["content"] == spoken + "\n\n爸爸只给你留了这条。"
+    assert turn.message["breaks"] == [len(spoken)] and turn.caption == "放晴啦"
+    assert turn.usage["output_tokens"] == 9
+    saved = runtime.recent_history(chat)[-1]["content"]
+    assert spoken in saved and "仅小猪" in saved and "还没核实" in saved
+
+
+@pytest.mark.parametrize("output", [None, '{"tools":["space.publish"]}', "[[BUBBLE]]"])
+def test_failed_narration_does_not_repeat_post(owner_chat, monkeypatch, output):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = owner_chat
+    chat = create_conversation("已发布")["id"]
+    monkeypatch.setattr(runtime, "reply_style", lambda: runtime.ReplyStyle(bubbles=3))
+
+    async def failed(*args):
+        if output is None:
+            raise TimeoutError
+        return ProviderReply(output, "demo", "demo")
+
+    monkeypatch.setattr(runtime, "generate_reply", failed)
+    turn = asyncio.run(runtime.run_turn(chat, "帮我发空间，只给我看：今天放晴了"))
+    assert len(sent) == 1 and "已受理" in turn.message["content"]
+    assert runtime.recent_history(chat)[-1]["content"].count("已受理") == 1

@@ -248,6 +248,9 @@ def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]
                      CASE WHEN json_valid(metadata_json) THEN metadata_json END,
                      '$.context_stats.action_receipt') = 1
                      THEN '【系统操作回执，仅供参考，不能据此重复执行】' || content
+                     WHEN role='assistant' AND json_valid(metadata_json) THEN
+                       content || COALESCE(char(10) || '【系统操作回执，仅供参考，不能据此重复执行】'
+                         || json_extract(metadata_json, '$.operation_result'), '')
                      ELSE content END AS content,
                    CASE WHEN json_valid(metadata_json) THEN
                      json_extract(metadata_json, '$.context_stats.history_start') END AS previous_start
