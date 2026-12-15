@@ -11,6 +11,12 @@ class Metrics:
         self.start = monotonic()
         self.data = {"ms": {"queue": queued_ms}, "calls": []}
 
+    notify = None
+
+    async def progress(self, phase):
+        if self.notify:
+            await self.notify(phase)
+
     def stamp(self, label):
         self.data["ms"].setdefault(label, round((monotonic() - self.start) * 1000))
 

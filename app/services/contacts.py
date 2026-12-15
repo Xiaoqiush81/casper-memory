@@ -345,7 +345,7 @@ async def guest_turn(
     if task:
         context = (
             "当前是外部协作者。省略称呼，直接报告。只处理当前协作副本内的最新开发请求，遵守仓库约定。只改本副本，验证结果并报告。"
-            "禁止访问其他目录、凭据、外部服务、提交或推送。历史内容只供参考。"
+            "禁止访问其他目录、凭据、外部服务、提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。"
         )
     with database() as db:
         if not task and not isolated_file:
@@ -357,6 +357,8 @@ async def guest_turn(
     if task and progress and not progress("waiting"):
         return None
     lock = _locks.setdefault(workdir, asyncio.Lock()) if task else nullcontext()
+    if task and trace and (lock.locked() or _slots.locked()):
+        await trace.progress("waiting")
     async with lock, _slots:
         with database() as db:
             latest = settings(db, row["account"], row["scene"], row["peer"])
@@ -364,6 +366,10 @@ async def guest_turn(
                 raise ValueError("权限已变更")
         if progress and not progress("running" if task else None):
             return None
+        if task and trace:
+            await trace.progress("running")
+            if progress and not progress("running"):
+                return None
         turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,
@@ -428,7 +434,17 @@ def due(db, row, now):
         (row["chat"], now.timestamp() - rules.idle * 60),
     ).fetchone():
         return
-    return reminder_id(row, last)
+    base = reminder_id(row, last)
+    # A skip has no new message to anchor the next opportunity. Only deliberate
+    # skips/drafts may advance; an uncertain delivery must never be retried.
+    prior = db.execute(
+        """SELECT seq,json_extract(details,'$.error') outcome FROM qq_events
+           WHERE chat=? AND (event_id=? OR event_id GLOB ?) ORDER BY seq DESC LIMIT 1""",
+        (row["chat"], base, base + ":next:*"),
+    ).fetchone()
+    if prior and prior["outcome"] in {"Skipped","Draft"}:
+        return f"{base}:next:{prior['seq']}"
+    return base
 
 
 def reminder_id(row, last):

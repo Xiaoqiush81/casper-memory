@@ -5,7 +5,7 @@ import re
 
 from fastapi import HTTPException
 
-from .. import qq
+from .. import qq, qq_controls
 from ..db import database
 from ..qq_media import encoded_image
 from ..qq_space_actions import eligible_readers, publish_post
@@ -62,6 +62,8 @@ def offer(text, images, active):
         directive += "，" + suffix[1]
     binding = qq.owner()
     with database() as db:
+        if not qq_controls.read(binding.account, db).space:
+            return
         peers = recipients(db, binding, directive)
     attach = bool(re.search(r"图片|照片|配图|这张图|带图|附图|晒图", directive)) and not re.search(
         "不带图|不要图|纯文字|仅文字", directive
@@ -94,7 +96,10 @@ def offer(text, images, active):
 
         def authorized(db):
             return (
-                active(db) and qq.owner() == binding and recipients(db, binding, directive) == peers
+                active(db)
+                and qq_controls.read(binding.account, db).space
+                and qq.owner() == binding
+                and recipients(db, binding, directive) == peers
             )
 
         try:

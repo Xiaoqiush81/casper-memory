@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ..config import Settings
+from . import turn_metrics
 from .codex_worker import WorkerReport
 from .context_budget import followup_history
 from .providers import CodexChatProvider, ProviderReply, generate_reply
@@ -96,6 +97,9 @@ async def generate_supervised_reply(
             )
         )
 
+    trace = turn_metrics.current.get()
+    if explicit and trace:
+        await trace.progress("running")
     try:
         if decision.action == "search":
             report = await asyncio.to_thread(worker.search, decision.task)
@@ -114,11 +118,15 @@ async def generate_supervised_reply(
             "to claims using Markdown links. If search failed or evidence is missing, say so "
             "and never invent sources.\n" + worker_section
         )
+    if explicit and trace:
+        await trace.progress("review")
     review = (
         "Codex worker has finished. Review its report, correct uncertainty, and answer "
         "the original user directly in plain text in your normal voice (do not return "
         "JSON or expose orchestration markup).\n\n" + worker_section
     )
+    if explicit and trace:
+        review += "\n这是 QQ 委派。先简短说明做了什么、验证结果和剩下的问题。不要粘贴日志。"
     final_history = followup_history(history, system_context, review, previous=extra)
     final_reply = await generate(final_history, system_context)
     return SupervisedReply(final_reply, True, worker_thread_id, worker_usage)

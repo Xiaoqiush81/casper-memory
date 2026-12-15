@@ -1,11 +1,11 @@
-"""One independent Qzone decision per local day. No chat, draft or memory input."""
+"""Bounded Qzone decisions, independent of private conversations."""
 
 import json
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import qq
+from . import qq, qq_controls
 from .db import database
 from .qq_space_actions import eligible_readers, publish_post
 from .services import contacts
@@ -69,12 +69,41 @@ def today(db, account):
         return row[0].split("/", 1)[1]
 
 
+def usage(db, account, now):
+    day = str(now.date())
+    row = db.execute(
+        "SELECT value FROM runtime_preferences WHERE key=?", ("space.clock:" + account,)
+    ).fetchone()
+    clock = json.loads(row[0]) if row else {}
+    attempts = clock["attempts"] if clock.get("day") == day else int(bool(today(db, account)))
+    writes = db.execute(
+        """SELECT count(*) FROM qq_space_actions
+        WHERE account=? AND request_id GLOB ?""",
+        (account, "auto:" + day + "*"),
+    ).fetchone()[0]
+    return {"attempts": attempts, "writes": writes, "last": clock.get("last", 0)}
+
+
+def available(db, account, now):
+    rules = qq_controls.read(account, db)
+    state = today(db, account)
+    count = usage(db, account, now)
+    if (
+        state in {"pending", "unknown"}
+        or count["attempts"] >= rules.decisions
+        or count["writes"] >= rules.posts
+        or now.timestamp() - count["last"] < rules.gap * 60
+    ):
+        return 0
+    return count["attempts"] + 1
+
+
 async def consider(binding):
     now = datetime.now()
     day = now.date()
     key = "space:" + binding.account
     with database() as db:
-        if today(db, binding.account) or not audience(db, binding, day):
+        if not available(db, binding.account, now) or not audience(db, binding, day):
             return
     settings = active_chat_settings()
     if settings.provider == "demo":
@@ -82,8 +111,16 @@ async def consider(binding):
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         readers = audience(db, binding, day)
-        if not readers or today(db, binding.account):
+        attempt = available(db, binding.account, now)
+        if not readers or not attempt:
             return
+        db.execute(
+            "INSERT OR REPLACE INTO runtime_preferences VALUES (?,?)",
+            (
+                "space.clock:" + binding.account,
+                json.dumps({"day": str(day), "last": now.timestamp(), "attempts": attempt}),
+            ),
+        )
         db.execute(
             "INSERT OR REPLACE INTO runtime_preferences VALUES (?,?)", (key, f"{day}/pending")
         )
@@ -98,10 +135,15 @@ async def consider(binding):
             return
 
         def authorized(db):
-            return qq.owner() == binding and audience(db, binding, day) == readers
+            return (
+                qq.owner() == binding
+                and audience(db, binding, day) == readers
+                and usage(db, binding.account, now)["writes"]
+                < qq_controls.read(binding.account, db).posts
+            )
 
         result = await publish_post(
-            f"auto:{day}",
+            f"auto:{day}:{attempt}",
             binding.account,
             post.content,
             [readers[i][0] for i in post.readers],

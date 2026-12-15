@@ -338,7 +338,7 @@ def finish_reminder(binding, mid, expected, draft):
         last = contacts.last_activity(db, row, expected)
         if (
             not last
-            or mid != contacts.reminder_id(row, last)
+            or mid.partition(":next:")[0] != contacts.reminder_id(row, last)
             or (not binding.guest and recent_web_greeting(db, now))
             or db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
         ):
@@ -406,6 +406,27 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             trace.data["phase"] = phase
         return mark("generating")
 
+    async def notify(phase):
+        # Only observable transitions. No model reasoning, commands or file names.
+        from .qq_controls import read
+
+        if phase == "review" and time.time() - arrived < 15:
+            return
+        if not read(binding.account).progress or not progress(phase):
+            return
+        if binding.guest and contacts.policy(binding.contact()) != policy:
+            return
+        messages = {
+            "waiting": "收到，正在等前一个任务结束。",
+            "running": "开始处理这项委派了，做完告诉你结果。",
+            "review": "执行结束了，正在核对结果。",
+            "failed": "这次委派中断了，结果还没确认。请先核对再重试。",
+        }
+        try:
+            await send_part(client, binding, messages[phase])
+        except (ValueError, KeyError, TypeError, httpx.HTTPError):
+            log.warning("QQ progress update not confirmed")
+
     token = turn_metrics.current.set(trace)
     failure = "failed"
     try:
@@ -459,12 +480,19 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         not policy.proactive
                         or policy.quiet(datetime.now())
                         or not previous
-                        or mid != contacts.reminder_id(row, previous)
+                        or mid.partition(":next:")[0] != contacts.reminder_id(row, previous)
                     ):
                         mark("failed")
                         return
                     speaker = "定时提醒"
                 if binding.guest or isolated_file:
+                    if (
+                        not isolated_file
+                        and speaker == "好友"
+                        and policy.workspace
+                        and contacts.delegated(incoming[1])
+                    ):
+                        trace.notify = notify
                     turn = await contacts.guest_turn(
                         row,
                         mid,
@@ -491,11 +519,18 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     mark("failed")
                     return
             else:
+                if contacts.delegated(incoming[1]):
+                    trace.notify = notify
+
                 def active(db):
-                    return binding == owner() and db.execute(
-                        "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='generating'",
-                        key,
-                    ).fetchone() is not None
+                    return (
+                        binding == owner()
+                        and db.execute(
+                            "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='generating'",
+                            key,
+                        ).fetchone()
+                        is not None
+                    )
 
                 turn = await run_turn(
                     binding.chat, text, channel="qq", attachment_ids=files, action_active=active
@@ -545,6 +580,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         trace.stamp("sent")
         mark("sent", delivered=turn.message["id"])
     except (Exception, asyncio.CancelledError) as exc:
+        if failure == "failed" and not isinstance(exc, asyncio.CancelledError) and trace.notify:
+            await trace.progress("failed")
         trace.data["error"] = type(exc).__name__
         trace.stamp("error")
         mark(failure)
@@ -621,13 +658,15 @@ def recall_notice(event, account):
 
 async def run_reminders(account, schedule, client):
     from .qq_account import apply
+    from .qq_controls import read
     from .qq_space_activity import consider
 
     while True:
         await asyncio.sleep(300)
         if enabled() and status["connected"] and status["matched"]:
             try:
-                await apply(client)
+                if read(account).auto_look:
+                    await apply(client)
             except (OSError, KeyError, ValueError, httpx.HTTPError) as error:
                 log.warning("QQ profile update unconfirmed (%s)", type(error).__name__)
             for row, mid in contacts.reminders(account):

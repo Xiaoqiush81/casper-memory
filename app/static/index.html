@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=112" />
+    <link rel="stylesheet" href="/assets/styles.css?v=113" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=95" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v112" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v113" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -177,17 +177,49 @@
               <label><input name="proactive" type="checkbox">空闲后主动问候</label>
               <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
               <label hidden><input name="auto_space" type="checkbox">Casper 自主发空间</label>
-              <small id="qqAutoHint" hidden>每天在下方时段内独立决定一次，可以不发、仅自己看，或指定小猪和已勾选且启用的好友看。直接发布，无需审核，不依赖私聊问候。</small>
+              <small id="qqAutoHint" hidden>在下方时段内自己决定要不要发，可以不发、仅自己看，或指定小猪和已勾选且启用的好友看。直接发布，无需审核，不依赖私聊问候。</small>
               <label hidden><input name="propose_space" type="checkbox">允许用一次主动问候机会写空间草稿</label>
               <small id="qqDraftHint" hidden>需要开启主动联系。最多保留 1 条，7 天后过期，关闭会清除。只在空间页审核，不自动发布。</small>
               <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
+              <button type="button" class="ghost" id="qqAllDay">设为全天</button>
               <label>开始时<input name="start" type="number" min="0" max="23" required></label>
               <label>结束时<input name="end" type="number" min="0" max="24" required></label>
-              <small>按本机时间，0 到 24 表示全天。空闲分钟和等待回复只影响问候。</small>
+              <small>按电脑时间。0 到 24 是全天，22 到 7 是晚上 10 点到次日早上 7 点。空闲分钟和等待回复只影响问候。</small>
             </details>
             <div class="qqActions"><button type="button" class="ghost" id="qqCancel">取消</button><button class="primary">保存</button></div>
           </form>
           <div id="qqHistory" class="qqCard" hidden></div>
+        </section>
+        <section data-pane="偏好" hidden>
+          <form id="qqControls">
+            <fieldset disabled>
+              <div class="qqCard">
+                <strong>什么时候找我</strong>
+                <div id="qqRhythm"></div>
+                <button type="button" id="qqSchedule" class="ghost">调整问候和发空间的时间</button>
+              </div>
+              <details class="qqCard" open>
+                <summary>主动发空间</summary>
+                <small id="qqSpaceCount"></small>
+                <label>每天最多考虑几次<input type="number" name="decisions" min="1" max="12" required></label>
+                <label>每天最多发几条<input type="number" name="posts" min="1" max="12" required></label>
+                <label>两次考虑至少隔几分钟<input type="number" name="gap" min="30" max="1440" required></label>
+                <small>可以选择不发。拿不准是否已经发出时，当天暂停，避免重复。</small>
+              </details>
+              <details class="qqCard">
+                <summary>聊天和委派</summary>
+                <label><input name="progress" type="checkbox">委派时发简短进度</label>
+                <small>只报告排队、开始、核对结果等实际进展，不发工作日志。</small>
+                <label><input name="space" type="checkbox">允许我在小家或主号私聊里叫 Casper 发空间</label>
+              </details>
+              <details class="qqCard">
+                <summary>账号装扮</summary>
+                <label><input name="auto_look" type="checkbox">每天自动换一套装扮</label>
+                <small>只从「账号」里已勾选的方案中选。没有合适的方案就保持原样。</small>
+              </details>
+              <button class="primary">保存偏好</button>
+            </fieldset>
+          </form>
         </section>
         <section data-pane="控制台">
           <div id="qqJobs" hidden></div>
@@ -590,6 +622,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=112" type="module"></script>
+    <script src="/assets/app.js?v=113" type="module"></script>
   </body>
 </html>

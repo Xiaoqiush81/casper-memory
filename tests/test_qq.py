@@ -235,7 +235,7 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
     assert modes == (
         ["read-only", "workspace-write", "read-only"] if explicit else ["workspace-write"]
     )
-    assert sent == ["完成"]
+    assert sent == (["开始处理这项委派了，做完告诉你结果。","完成"] if explicit else ["完成"])
     assert recent_history(binding.chat)[-1]["content"] == "完成"
 
 
@@ -1326,3 +1326,32 @@ def test_owner_activity_drafts_are_never_sent(binding, monkeypatch, outcome):
         assert not qq_space.proposal(Response())
     else:
         assert not draft
+
+
+def test_daily_opportunities_and_skip_anchor(binding, monkeypatch):
+    from datetime import datetime
+    from app import qq_controls, qq_space_activity, channel_routes
+    from app.services import contacts
+    from app.services.conversation_history import save_reply
+
+    monkeypatch.setattr(qq,"owner",lambda:binding)
+    monkeypatch.setenv("CASPER_QQ_CHAT",binding.chat)
+    assert qq.bind_owner()
+    channel_routes.owner_activity(contacts.Policy(alias="主号",proactive=True,idle=15,start=0,end=24))
+    save_reply(binding.chat,"你好",{},[])
+    now=datetime.now()
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=created_at-3600")
+        row=contacts.settings(db,binding.account,binding.scene,binding.peer)
+        first=contacts.due(db,row,now)
+        assert first
+        db.execute("INSERT INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,?,'failed')",(binding.account,binding.peer,first))
+        db.execute("""INSERT INTO qq_events(account,peer,event_id,chat,arrived,details)
+                      VALUES(?,?,?,?,?,?)""",(binding.account,binding.peer,first,binding.chat,now.timestamp()-1800,json.dumps({"error":"Skipped"})))
+        assert contacts.due(db,row,now).startswith(first+":next:")
+        db.execute("INSERT INTO runtime_preferences VALUES (?,?)",("space:"+binding.account,str(now.date())+"/skipped"))
+        assert qq_space_activity.available(db,binding.account,now)==2
+        db.execute("INSERT INTO runtime_preferences VALUES (?,?)",("space.clock:"+binding.account,json.dumps({"day":str(now.date()),"last":now.timestamp(),"attempts":1})))
+        assert not qq_space_activity.available(db,binding.account,now)
+    qq_controls.save(qq_controls.Controls(progress=False))
+    assert not qq_controls.current().progress

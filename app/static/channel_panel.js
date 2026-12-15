@@ -354,6 +354,7 @@ async function refresh(full=false) {
   try {
     const data = await api(base,{signal:request.signal});
     updateSpace(data.contacts);
+    rhythm(data);
     const status=$("#qqSpaceStatus");
     if(status) {
       const owner=data.contacts.find(c=>c.owner);
@@ -460,12 +461,58 @@ $("#qqLookForm").onsubmit=async event=>{
   } catch(e) {feedback(e.message);}
 };
 // An already-open PWA may still have the previous shell after a worker update.
+const controls=$("#qqControls");
+let preferences, ownerContact;
+function rhythm(data) {
+  if(!controls) return;
+  ownerContact=data.contacts.find(c=>c.owner);
+  const o=ownerContact?.options;
+  $("#qqSchedule").disabled=!o;
+  const hours=o?.start===0 && o?.end===24?"全天":(o?.start??9)+" 点到 "+(o?.end??21)+" 点";
+  $("#qqRhythm").textContent=o ? hours+" · "+(o.proactive?"空闲 "+o.idle+" 分钟后可以问候"+(o.wait_reply?"，等我回复":"，不用等我回复"):"私聊问候已关")+" · 说说"+(o.auto_space?"已开":"已关"):"主号未绑定";
+  $("#qqSpaceCount").textContent="今天考虑了 "+(data.space_usage?.attempts||0)+" 次，提交了 "+(data.space_usage?.writes||0)+" 条";
+}
+async function loadPreferences() {
+  if(preferences) return;
+  try {
+    const opts=await api(base+"/controls");
+    if(!sheet.open || preferences) return;
+    preferences=opts;
+    for(const [key,value] of Object.entries(opts)) {
+      const field=controls.elements.namedItem(key);
+      if(field) field[field.type==="checkbox"?"checked":"value"]=value;
+    }
+    controls.querySelector("fieldset").disabled=false;
+  } catch(error) {feedback(error.message);}
+}
+if(controls) {
+  $("#qqSchedule").onclick=()=>{select("联系人");edit(ownerContact,"friend");};
+  $("#qqAllDay").onclick=()=>{form.elements.start.value=0;form.elements.end.value=24;};
+  controls.onsubmit=async event=>{
+    event.preventDefault();
+    if(!preferences) return;
+    const value={...preferences};
+    for(const node of controls.elements) {
+      if(node.name) value[node.name]=node.type==="checkbox"?node.checked:Number(node.value);
+    }
+    if(value.posts>value.decisions) return feedback("每天发布条数不能多于考虑次数。");
+    const fields=controls.querySelector("fieldset");
+    fields.disabled=true;
+    try {
+      preferences=await api(base+"/controls",{method:"PUT",body:JSON.stringify(value)});
+      feedback("偏好已保存");
+    } catch(error) {feedback(error.message);}
+    finally {fields.disabled=false;}
+  };
+}
 const tabs = ["联系人","控制台","账号"];
 if ($("#qqSpace")) {
   $("#qqSpaceRefresh").onclick=()=>showSpace();
   tabs.push("空间");
 }
+if(controls) tabs.push("偏好");
 const select = panel(sheet,tabs,name=>{
+  if(name==="偏好") loadPreferences();
   if (name!=="联系人") closeDirectory();
   if (name==="空间") showSpace();
   else clearSpace();
@@ -478,6 +525,8 @@ $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].ma
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
+  preferences=null;
+  if(controls) controls.querySelector("fieldset").disabled=true;
   closeDirectory();
   clearSpace();
   memoryRead?.abort();

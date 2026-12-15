@@ -107,11 +107,14 @@ async def set_connection(choice: ConnectionChoice):
 
 @router.get("")
 def snapshot():
-    from .qq_space_activity import today
+    from datetime import datetime
+
+    from .qq_space_activity import today, usage
 
     binding = qq.owner()
     with database() as db:
         space_today = today(db, binding.account)
+        space_usage = usage(db,binding.account,datetime.now())
         last = db.execute(
             "SELECT max(received_at) FROM qq_receipts WHERE account=? AND state='sent'",
             (binding.account,),
@@ -158,6 +161,7 @@ def snapshot():
         listening=qq.connection.active,
         mode=configured_worker_mode("qq"),
         space_today=space_today,
+        space_usage=space_usage,
         last=last,
         queued=queued,
         busy=busy,
