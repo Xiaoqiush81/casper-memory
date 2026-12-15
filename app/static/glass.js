@@ -1,6 +1,8 @@
 import { textureProgram, wallpaper } from "./texture.js?v=81";
-// Static glass snapshots for desktop controls.
-const targets = ".composer-box, .sheet-items > :is(button,label), .provider-card-config .choice-field, .memory-form .choice-field";
+// Fixed controls only on touch screens. Scrolling lists never own a lens per row.
+const fixed = ".composer-box, .topbar .plain, :is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label)";
+const desktop = fixed + ", .provider-card-config .choice-field, .memory-form .choice-field";
+const touch = matchMedia("(pointer: coarse)");
 const root = document.documentElement;
 const fragment = `
 precision highp float;
@@ -8,25 +10,44 @@ uniform sampler2D photo;
 uniform vec2 size;
 uniform vec3 scene;
 uniform float radius;
+uniform float density;
 void main() {
   vec2 xy = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
   vec2 p = xy - size*.5;
-  vec2 q = abs(p) - size*.5 + radius;
-  float depth = radius - length(max(q,0.)) - min(max(q.x,q.y),0.);
+  // Fourth-order corners meet straight sides with vanishing curvature.
+  // Keep genuinely round buttons circular.
+  float halfSide = .5*min(size.x,size.y);
+  bool roundButton = halfSide <= 1.005*radius;
+  float corner = min(halfSide, roundButton ? radius : radius*1.65);
+  vec2 q = abs(p) - size*.5 + corner;
+  vec2 a = max(q, 0.) / max(corner, 1.);
+  float arc = roundButton ? length(a) : sqrt(length(a*a));
+  float depth = (corner*(1.-arc) - min(max(q.x,q.y),0.)) / density;
   if (depth < 0.) { gl_FragColor = vec4(0.); return; }
+  vec2 normal = roundButton ? a : a*a*a;
+  if (max(q.x,q.y) <= 0.) normal = q.x > q.y ? vec2(1.,0.) : vec2(0.,1.);
+  vec2 n = sign(p)*normal/max(length(normal),.00001);
 
-  // Rounded bevel, shallow convex centre and a long wave across the pane.
-  vec2 n = sign(p)*normalize(max(q,0.)+.001);
-  float rim = exp(-depth*.19);
-  vec2 bend = n*rim*26. + p*.052 + sin(p.yx*.057 + p*.018)*1.65;
+  float width = clamp(.23*min(size.x,size.y)/density, 7., 18.);
+  float t = clamp(1.-depth/width,0.,1.);
+  float rim = t*t*t*t*(35.+t*(-84.+t*(70.-20.*t)));
+  vec2 bend = n * (width*1.42*rim) * density + p*.024;
   vec2 uv = (scene.xy + xy - bend)/scene.z;
-  vec3 color = texture2D(photo,uv).rgb;
-  float light = dot(n, vec2(-.6,-.8));
-  float shine = pow(abs(light),4.)*(.79+.21*light);
-  color *= 1. - .25*rim;
-  color = mix(color,vec3(1.),shine*(.36*rim+.64*exp(-depth*depth*.6)));
-  float fade = smoothstep(0.,.022,min(uv.x,1.-uv.x));
-  gl_FragColor = vec4(color, (.36+.61*rim)*fade);
+  vec2 split = n*rim*.72*density/scene.z;
+  vec3 rgb = vec3(texture2D(photo,uv+split).r, texture2D(photo,uv).g, texture2D(photo,uv-split).b);
+  // Soften the centre only. The text itself is drawn separately by the browser.
+  vec2 d = vec2(2.6,1.5)*density/scene.z;
+  vec3 frost = (texture2D(photo,uv+d).rgb + texture2D(photo,uv-d).rgb
+              + texture2D(photo,uv+vec2(d.y,-d.x)).rgb + texture2D(photo,uv-vec2(d.y,-d.x)).rgb)*.25;
+  rgb = mix(rgb,frost,.82*(1.-rim));
+  float light = dot(n,vec2(-.53,-.848));
+  float glint = .19 + .81*pow(max(light,0.),3.) + .61*pow(max(-light,0.),5.);
+  float edge = exp(-1.4*depth*depth);
+  rgb = mix(rgb,vec3(.92,.97,1.),.34*(1.-rim));
+  rgb *= 1.-(.065-.055*light)*rim-.055*rim*(1.-edge);
+  rgb = mix(rgb,vec3(.99,1.,1.),glint*(.94*edge+.28*rim));
+  float fade = smoothstep(0.,.018,min(uv.x,1.-uv.x));
+  gl_FragColor = vec4(rgb, (.70+.29*rim)*fade);
 }`;
 
 function createLens() {
@@ -38,22 +59,23 @@ function createLens() {
     lens = null;
     document.querySelectorAll(".lens").forEach(el => el.remove());
   });
-  const [size, scene, radius] = ["size","scene","radius"].map(k => gl.getUniformLocation(program,k));
+  const [size, scene, radius, density] = ["size","scene","radius","density"].map(k => gl.getUniformLocation(program,k));
   return {
     gl,
     upload(image) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
     },
-    draw(canvas, r, x, y, side) {
-      const {width:w,height:h} = canvas;
+    draw(ctx, r, x, y, side, scale) {
+      const {width:w,height:h} = ctx.canvas;
       if (gl.canvas.width < w) gl.canvas.width = w;
       if (gl.canvas.height < h) gl.canvas.height = h;
       gl.viewport(0,0,w,h);
       gl.uniform2f(size,w,h);
-      gl.uniform3f(scene,x,y,side);
-      gl.uniform1f(radius,Math.min(r,w/2,h/2));
+      gl.uniform3f(scene,x*scale,y*scale,side*scale);
+      gl.uniform1f(density,scale);
+      gl.uniform1f(radius,Math.min(r*scale,w/2,h/2));
       gl.drawArrays(gl.TRIANGLES,0,3);
-      canvas.getContext("2d").drawImage(gl.canvas,0,gl.canvas.height-h,w,h,0,0,w,h);
+      ctx.drawImage(gl.canvas,0,gl.canvas.height-h,w,h,0,0,w,h);
     }
   };
 }
@@ -66,6 +88,7 @@ function render() {
   frame = 0;
   if (document.hidden || !lens || !photo.naturalWidth || !root.hasAttribute("data-aero")) return;
   const dialog = document.querySelector("dialog[open]");
+  if (touch.matches && dialog && !dialog.matches("#settingsSheet,#chatSheet")) return;
   const chat = document.querySelector(".chat-panel");
   const box = (dialog ? root : chat).getBoundingClientRect();
   const wide = !dialog && matchMedia("(min-aspect-ratio: 3/2)").matches;
@@ -73,9 +96,13 @@ function render() {
   const left = box.left + (box.width - size) * (wide ? 1 : .56);
   const top = box.top + (box.height - size) / 2;
   // Read layout together before inserting/resizing any canvases.
-  const panes = [...(dialog || chat).querySelectorAll(targets)].map(pane => ({
-    pane, bounds: pane.getBoundingClientRect(), radius: parseFloat(getComputedStyle(pane).borderTopLeftRadius),
-  }));
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  const panes = [...(dialog || chat).querySelectorAll(touch.matches ? fixed : desktop)].map(pane => {
+    const bounds = pane.getBoundingClientRect();
+    const corner = getComputedStyle(pane).borderTopLeftRadius;
+    const radius = corner.endsWith("%") ? Math.min(bounds.width,bounds.height)*parseFloat(corner)/100 : parseFloat(corner);
+    return {pane,bounds,radius};
+  });
   for (const { pane, bounds, radius } of panes) {
     if (!bounds.height || !bounds.width || bounds.bottom < 0 || bounds.top > innerHeight) continue;
     let canvas = pane.querySelector(":scope > .lens");
@@ -85,14 +112,16 @@ function render() {
       canvas.ariaHidden = "true";
       pane.append(canvas);
     }
-    const width = Math.round(bounds.width), height = Math.round(bounds.height);
-    const signature = [width, height, radius, bounds.left - left, bounds.top - top, size, revision].join(",");
+    const width = Math.round(bounds.width*scale), height = Math.round(bounds.height*scale);
+    const signature = [width, height, radius, bounds.left - left, bounds.top - top, size, scale, revision].join(",");
     if (painted.get(canvas) === signature) continue;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
-    canvas.getContext("2d").clearRect(0, 0, width, height);
-    lens.draw(canvas, radius,
-      bounds.left - left, bounds.top - top, size);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { canvas.remove(); continue; }
+    ctx.clearRect(0, 0, width, height);
+    lens.draw(ctx, radius,
+      bounds.left - left, bounds.top - top, size, scale);
     painted.set(canvas, signature);
   }
 }
@@ -102,8 +131,6 @@ function schedule() {
 }
 
 export function initGlass() {
-  // Touch devices keep the CSS glass: no GPU-to-2D copies during panel scrolling.
-  if (matchMedia("(pointer: coarse)").matches) return;
   let style;
   function loadScene() {
     if (style === root.dataset.surfaceStyle) return;
@@ -126,16 +153,29 @@ export function initGlass() {
   const controller = new AbortController();
   const { signal } = controller;
   const sizes = new ResizeObserver(schedule);
+  sizes.observe(document.querySelector(".chat-panel"));
   const changes = new MutationObserver(schedule);
+  changes.observe(document.querySelector(".topbar"), { subtree:true, attributes:true, attributeFilter:["hidden"] });
+  touch.addEventListener("change", () => {
+    bindScroll();
+    document.querySelectorAll(".lens").forEach(el => el.remove());
+    schedule();
+  }, { signal });
   for (const pane of document.querySelectorAll("dialog,.composer-box")) {
     sizes.observe(pane);
     changes.observe(pane, { attributes: true, subtree: true, attributeFilter: ["open", "hidden"] });
   }
   window.addEventListener("resize", schedule, { signal });
   document.addEventListener("visibilitychange", schedule, { signal });
-  document.addEventListener("scroll", e => {
-    if (e.target.closest?.("dialog[open]")) schedule();
-  }, { capture: true, signal });
+  function scrollPane(event) {
+    if (event.target.closest?.("dialog[open]")) schedule();
+  }
+  function bindScroll() {
+    document.removeEventListener("scroll", scrollPane, true);
+    document.removeEventListener("scrollend", scrollPane, true);
+    document.addEventListener(touch.matches ? "scrollend" : "scroll", scrollPane, { capture:true, signal });
+  }
+  bindScroll();
   document.addEventListener("animationend", e => {
     if (e.animationName === "sheet-in" || e.animationName === "appear" && e.target.hasAttribute("data-pane")) schedule();
   }, { signal });

@@ -11,10 +11,10 @@
   --edge: #4a79a958;
   --glass: linear-gradient(145deg,#fffa,transparent 32%,#fff1 70%,#dcfaff55);
   --well: inset 0 2px 5px #24589930, inset 0 -1px 1px #fff9, 0 1px 0 white;
-  --ice: linear-gradient(160deg,#ffffff9c,#e6eeff38 48%,#a4dfff33 50%,#ffffff82);
+  --ice: linear-gradient(148deg,#ffffff9c,#e6eeff38 38%,#a4dfff24 64%,#ffffff78);
   --gel: linear-gradient(#ffffffbd,#fff3 45%,#2560a314 48%,transparent 70%,#fff7);
-  --rim: inset 1px 1px 1px #fffe,inset -1px -1px 1px #efffffaf,
-    inset 0 -3px 6px #3375ae21,0 4px 10px #19396326;
+  --rim: inset 1px 1px 1px #ffffffbd,inset -1px -1px 1px #e6faff80,
+    inset 0 -3px 6px #3375ae21,0 1px 2px #254e7130,0 5px 13px #1939631c;
   --readable: 0 1px 2px #fffe,0 0 6px white;
   --tint: color-mix(in srgb,var(--haze) 22%,transparent);
 }
@@ -346,15 +346,21 @@
 }
 
 /* Keep the photograph underneath native controls and their focus rings. */
-[data-aero] :is(.composer-box,:is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label),.choice-field):has(> .lens) {
+[data-aero] :is(.composer-box,.topbar .plain,:is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label),.choice-field):has(> .lens) {
   position: relative;
   isolation: isolate;
   border-color: transparent;
-  background: #ffffff47;
-  --rim: inset 1px 1px 1px #ffffffc9,inset -1px -1px 1px #efffff80,0 3px 8px #19396325;
+  background: linear-gradient(155deg,#ffffff78,#f3faff36 45%,#c5edff42 80%,#fff6);
+  --rim: inset .6px .8px .5px #ffffffaf, inset -.6px -.8px .5px #e5ffff73,
+    0 1px 2px #173e622e, 0 6px 16px #173e6224;
+  box-shadow: var(--rim);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+[data-aero] .composer-box:has(> .lens):focus-within {
+  box-shadow: var(--rim), 0 0 12px color-mix(in srgb,var(--accent-strong) 28%,transparent);
+}
+[data-aero] .composer-box:has(> .lens) textarea::placeholder { color: var(--text); opacity: .68; }
 [data-aero] .choice-field:has(> .lens) { border-radius: 16px; }
 [data-aero] .choice-field:has(> .lens) select { background: transparent; border-color: transparent; }
 .lens {
@@ -398,7 +404,7 @@
 
 @media (pointer: coarse) {
   [data-aero] { --readable: none; }
-  [data-aero] :is(.composer-box, .dialog-head, .theme-actions) {
+  [data-aero] :is(.dialog-head, .theme-actions) {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--glass), color-mix(in srgb, var(--haze) 82%, transparent);
