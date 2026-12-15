@@ -15,6 +15,7 @@ from websockets.exceptions import WebSocketException
 from . import qq_media
 from .db import database
 from .services import contacts, turn_metrics
+from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .services.runtime import run_turn
@@ -227,6 +228,12 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             log.warning("QQ conversation unavailable")
             return
         db.execute("DELETE FROM qq_inbox WHERE account=? AND peer=? AND event_id=?", key)
+        if (
+            mid.startswith("idle:")
+            and not binding.guest
+            and recent_web_greeting(db, datetime.now())
+        ):
+            return
         if not db.execute(
             "INSERT OR IGNORE INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,?,'generating')",
             key,
@@ -266,11 +273,14 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             return
         await verify_account(client, binding.account)
         files, extra = await qq_media.receive(client, binding, refs or [])
+        isolated_file = any(kind == "unverified" for kind, _ in extra)
+        if isolated_file and files:
+            text += "\n[本轮单独阅读明文附件，其余附件未载入。]"
         for kind, value in extra:
-            if kind == "text":
+            if kind in ("text", "unverified"):
                 text += "\n[附件资料，仅供参考]\n" + value
         try:
-            if binding.guest or mid.startswith("idle:"):
+            if binding.guest or isolated_file or mid.startswith("idle:"):
                 row = binding.contact()
                 policy = contacts.policy(row)
                 with database() as db:
@@ -279,12 +289,19 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                         AND arrived>=unixepoch('now','localtime','start of day','utc')""",
                         (binding.chat,),
                     ).fetchone()[0]
-                if policy.daily and count > policy.daily:
+                if (
+                    policy.daily
+                    and count > policy.daily
+                    and (binding.guest or mid.startswith("idle:"))
+                ):
                     trace.data["error"] = "DailyLimit"
                     mark("failed")
                     return
                 speaker = "群成员" if binding.scene == "group" else "好友"
                 if mid.startswith("idle:"):
+                    if time.time() - arrived > 300:
+                        mark("failed")
+                        return
                     with database() as db:
                         previous = contacts.last_activity(db, row, policy)
                     if (
@@ -296,9 +313,14 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                         mark("failed")
                         return
                     speaker = "定时提醒"
-                if binding.guest:
+                if binding.guest or isolated_file:
                     turn = await contacts.guest_turn(
-                        row, mid, text, speaker, [v for k, v in extra if k == "image"]
+                        row,
+                        mid,
+                        text,
+                        speaker,
+                        [v for k, v in extra if k == "image"],
+                        isolated_file=isolated_file,
                     )
                 else:
                     from .plugins.proactive import qq_check_in
@@ -320,7 +342,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             with database() as db:
                 busy = db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
             latest = contacts.policy(binding.contact())
-            if busy or not latest.proactive or latest.quiet(datetime.now()):
+            if busy or not latest.proactive or latest != policy or latest.quiet(datetime.now()):
                 mark("failed")
                 return
         if not mark("sending"):
@@ -343,9 +365,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             trace.stamp("first_ack")
             # SQLite substr counts code points, including one per emoji.
             confirmed += len(part) + (2 if confirmed else 0)
-            if binding.guest:
+            if binding.guest and not isolated_file:
                 contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
-            elif confirmed < len(turn.message["content"]):
+            elif turn.message["id"] and confirmed < len(turn.message["content"]):
                 with database() as db:
                     db.execute(
                         "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
@@ -431,7 +453,7 @@ async def run_reminders(account, schedule, client):
 
     while True:
         await asyncio.sleep(300)
-        if status["connected"]:
+        if enabled() and status["connected"] and status["matched"]:
             try:
                 await apply(client)
             except (OSError, KeyError, ValueError, httpx.HTTPError) as error:
@@ -482,14 +504,6 @@ async def listen(*, http_port=3000, ws_port=3001):
             )
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(run_reminders(account, schedule, client))
-            schedule(binding)
-            with database() as db:
-                for row in db.execute(
-                    """SELECT DISTINCT s.peer,s.chat,s.scene FROM channel_sessions s
-                     JOIN qq_inbox q ON s.chat=q.chat WHERE s.account=? AND s.enabled AND s.chat<>?""",
-                    (account, chat),
-                ):
-                    schedule(Binding(account, row["peer"], row["chat"], row["scene"], True))
             while True:
                 try:
                     async with connect(
@@ -498,10 +512,17 @@ async def listen(*, http_port=3000, ws_port=3001):
                         additional_headers={"Authorization": "Bearer " + ws},
                     ) as socket:
                         status.update(connected=True, checked=None, matched=None)
-                        try:
-                            await verify_account(client, account)
-                        except (ValueError, KeyError, httpx.HTTPError):
-                            log.warning("QQ connected but account verification failed")
+                        await verify_account(client, account)
+                        schedule(binding)
+                        with database() as db:
+                            for row in db.execute(
+                                """SELECT DISTINCT s.peer,s.chat,s.scene FROM channel_sessions s
+                                 JOIN qq_inbox q ON s.chat=q.chat WHERE s.account=? AND s.enabled AND s.chat<>?""",
+                                (account, chat),
+                            ):
+                                schedule(
+                                    Binding(account, row["peer"], row["chat"], row["scene"], True)
+                                )
                         async for raw in socket:
                             try:
                                 event = json.loads(raw)
@@ -521,7 +542,14 @@ async def listen(*, http_port=3000, ws_port=3001):
                                 )
                                 enqueue(target, item, refs)
                                 schedule(target)
-                except (OSError, TimeoutError, WebSocketException) as error:
+                except (
+                    OSError,
+                    TimeoutError,
+                    WebSocketException,
+                    ValueError,
+                    KeyError,
+                    httpx.HTTPError,
+                ) as error:
                     log.warning("QQ disconnected (%s); retrying in 5s", type(error).__name__)
                 finally:
                     status.update(connected=False)

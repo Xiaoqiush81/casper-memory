@@ -1,16 +1,74 @@
 """Authenticated channel controls. Never return raw protocol events."""
 
 import json
+import os
+import subprocess
 import time
 
 from fastapi import APIRouter, HTTPException, Query
 
 from . import qq
+from .config import ROOT
 from .db import database
 from .services import contacts as directory
 from .services.codex_worker import configured_worker_mode
 
 router = APIRouter(prefix="/api/channels/qq")
+
+
+def background_state():
+    if os.name != "nt" or not os.getenv("CASPER_QQ_CLIENT_DIR"):
+        return None
+    try:
+        state = (ROOT / "data/runtime/qq-start.txt").read_text(encoding="ascii")
+    except (OSError, UnicodeError):
+        return "ready"
+    return state if state in ("starting", "exited", "already running") else "check"
+
+
+@router.post("/background/start")
+def start_background():
+    # Only the local operator chooses the client. Do not pass service credentials to it.
+    if not qq.enabled() or not background_state() or qq.status["connected"]:
+        raise HTTPException(409, "当前无需启动或尚未配置后台")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper()
+        in {
+            "SYSTEMROOT",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "PATH",
+            "PATHEXT",
+            "COMSPEC",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "PROGRAMFILES",
+            "PROGRAMFILES(X86)",
+            "PROGRAMDATA",
+            "USERNAME",
+            "COMPUTERNAME",
+            "USERDOMAIN",
+            "SYSTEMDRIVE",
+            "PUBLIC",
+        }
+    }
+    subprocess.Popen(
+        [
+            ROOT / ".venv/Scripts/pythonw.exe",
+            ROOT / "tools/qq_background.py",
+            os.environ["CASPER_QQ_CLIENT_DIR"],
+        ],
+        cwd=ROOT,
+        env=env,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return {"ok": True}
 
 
 @router.get("")
@@ -50,6 +108,7 @@ def snapshot():
         }
     return dict(
         qq.status,
+        background=background_state(),
         workspaces=sorted(directory.workspaces()),
         enabled=qq.enabled(),
         mode=configured_worker_mode("qq"),
@@ -57,17 +116,17 @@ def snapshot():
         queued=queued,
         busy=busy,
         contacts=[
-            dict(
-                id=r["id"],
-                scene=r["scene"],
-                alias=r["alias"],
-                note=r["note"],
-                enabled=bool(r["enabled"]),
-                owner=r["chat"] == binding.chat,
-                usage={k: v for k, v in totals.get(r["chat"], {}).items() if k != "chat"},
-                suffix=r["peer"][-4:],
-                options=json.loads(r["options"]),
-            )
+            {
+                "id": r["id"],
+                "scene": r["scene"],
+                "alias": r["alias"],
+                "note": r["note"],
+                "enabled": bool(r["enabled"]),
+                "owner": r["chat"] == binding.chat,
+                "usage": {k: v for k, v in totals.get(r["chat"], {}).items() if k != "chat"},
+                "suffix": r["peer"][-4:],
+                "options": json.loads(r["options"]),
+            }
             for r in contacts
         ],
     )

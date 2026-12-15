@@ -83,7 +83,7 @@ function edit(person, kind) {
   fields.peer.parentElement.hidden = !!person;
   $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
   fields.workspace.disabled = kind==="group" || owner;
-  fields.ambient.parentElement.hidden = fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
+  fields.sync_card.parentElement.hidden = fields.ambient.parentElement.hidden = fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
   $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
     ...person,...person?.options,all:person?.options.trigger==="all"};
@@ -109,6 +109,7 @@ form.onsubmit = async event => {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
+  values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
   values.workspace=scene==="friend" && !editing?.owner ? input.workspace.value : "";
   if (values.workspace && values.workspace!==editing?.options.workspace &&
@@ -196,6 +197,21 @@ function contacts(data) {
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);
+      if(c.scene==="group" && c.enabled) {
+        const details=el("details"),name=el("input");
+        name.maxLength=24;
+        name.placeholder="仅修改小号在本群的名片";
+        details.append(el("summary","本群名片"+(c.options.sync_card?" · 跟随昵称":" · 手动")),name,
+          button("应用名片",async()=>{
+            const value=name.value.trim();
+            if(!value || !confirm("把小号在 "+c.alias+" 的群名片改为「"+value+"」？")) return;
+            try{
+              await api(base+"/contacts/"+c.id+"/card",{method:"POST",body:JSON.stringify({card:value})});
+              feedback("已从 QQ 核对群名片");
+            }catch(e){feedback(e.message);}
+          }));
+        card.append(details);
+      }
     }
     if (c.enabled && (c.owner || c.options.media || c.options.files)) {
       const upload=el("input");
@@ -229,6 +245,15 @@ async function refresh(full=false) {
     const state = !data.enabled ? "已停用" : !data.connected ? "未连接" : data.matched == null ?
       "已连接 · 等待核对" : data.matched ? "已连接 · 账号已核对" : "账号不匹配";
     $("#qqHealth").replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
+    if(data.background && data.enabled) {
+      const description=data.connected ? "后台已连接" : ({"starting":"正在启动，等待小号连接","already running":"协议端已运行，等待小号连接",exited:"后台已退出",check:"启动受阻，请在电脑核对账号或端口"})[data.background] || "后台待启动";
+      $("#qqHealth").append(el("small",description+" · 仅手动接入小号"));
+      if(!data.connected) $("#qqHealth").append(button("启动后台",async event=>{
+        event.currentTarget.disabled=true;
+        try{await api(base+"/background/start",{method:"POST"});feedback("已请求启动，连接状态会自动刷新");}
+        catch(e){feedback(e.message);}
+      }));
+    }
     if (full || !$("#qqPeers").childElementCount) contacts(data);
   } catch(e) { if (e.name !== "AbortError") $("#qqHealth").textContent = e.message; }
   finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
@@ -245,12 +270,14 @@ async function looks() {
     const data=await api(looksUrl);
     target.replaceChildren();
     if (data.last) target.append(el("small","上次修改 · "+when(data.last.happened)+" · "+
-      ({accepted:"已提交，资料待核对",confirmed:"昵称已核对",unknown:"结果待核对"}[data.last.result])+
+      ({accepted:"已提交，资料待核对",confirmed:"文字资料已核对",unknown:"结果待核对"}[data.last.result])+
       " · 原昵称 "+data.last.previous_name));
+    if(data.last?.previous_signature!=null) target.append(el("small","原签名 · "+(data.last.previous_signature||"空白")));
     for (const look of data.items) {
       const card=el("article",null,"qqCard");
       card.append(el("strong",look.nickname || "沿用昵称"),el("small",look.signature || "沿用签名"),
         el("small",look.enabled?"允许自动轮换":"仅手动"));
+      if (look.nickname && data.groups?.length) card.append(el("small","同步群名片 · "+data.groups.join("、")));
       if (look.avatar) {
         const image = el("img");
         image.alt="头像预览";

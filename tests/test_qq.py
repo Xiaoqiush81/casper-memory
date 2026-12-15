@@ -101,7 +101,14 @@ def test_onebot_loopback(binding, monkeypatch):
             await writer.drain()
             writer.close()
 
+        connections = 0
+
         async def events(socket):
+            nonlocal connections
+            connections += 1
+            if connections == 1:
+                await socket.send(json.dumps(EVENT))
+                return
             assert socket.request.headers["Authorization"] == "Bearer test-ws"
             for event in (
                 EVENT | {"message_type": "group", "message_id": 16},
@@ -126,7 +133,8 @@ def test_onebot_loopback(binding, monkeypatch):
                 )
             )
             try:
-                await asyncio.wait_for(done.wait(), 8)
+                await asyncio.wait_for(done.wait(), 16)
+                assert connections == 2
                 assert replies == ["你好🐷", "[CQ:at,qq=all]"] * 2
             finally:
                 task.cancel()
@@ -616,3 +624,210 @@ def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
     api.forget_contact(friend["id"])
     with database() as db:
         assert not db.execute("SELECT * FROM channel_notes").fetchone()
+
+
+def test_private_file_guard_and_isolated_read(binding, monkeypatch):
+    from app import qq_media
+    from app.services import contacts
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    assert qq.bind_owner()
+    url = "http://8.8.8.8:80/asn.com/demo.txt?openid=o&rkey=r&rkeycodec=c&fileType=f"
+    for bad in ("127.0.0.1", "10.1.1.1", "localhost", "user@8.8.8.8", "224.0.0.1"):
+        with pytest.raises(ValueError):
+            qq_media.validate_private_transfer(url.replace("8.8.8.8", bad), 3)
+    with pytest.raises(ValueError):
+        qq_media.validate_private_transfer(url, 0)
+    with pytest.raises(ValueError):
+        qq_media.validate_private_transfer(url.split("?")[0], 3)
+
+    async def read(address, expected):
+        assert address == url and expected == 3
+        return b"abc"
+
+    monkeypatch.setattr(qq_media, "read_bytes", read)
+
+    def model(self, prompt, **kw):
+        assert kw["isolated"] and not kw["collaboration"] and kw["sandbox"] == "read-only"
+        assert "abc" in prompt and "SECRET" not in prompt
+        return CodexResult("读到了")
+
+    monkeypatch.setattr(CodexRunner, "run", model)
+
+    def request(req):
+        if req.url.path == "/get_private_file_url":
+            assert json.loads(req.content) == dict(user_id=10002, file_id="f1", file_hash="hash")
+            data = {"url": url}
+        elif req.url.path == "/get_login_info":
+            data = {"user_id": 10001}
+        else:
+            assert req.url.path == "/send_private_msg"
+            assert json.loads(req.content)["message"][0]["data"]["text"] == "读到了"
+            data = {"message_id": 42}
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data})
+
+    refs = qq_media.references(
+        {
+            "message": [
+                {
+                    "type": "file",
+                    "data": {
+                        "name": "demo.txt",
+                        "file_id": "f1",
+                        "size": 3,
+                        "file_hash": "hash",
+                        "url": "http://localhost/",
+                    },
+                }
+            ]
+        },
+        False,
+        True,
+    )
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            await qq.handle(binding, ("1", "/委派 [文件]"), client, refs=refs)
+
+    contacts.remember(binding.contact()["id"], "0", "好友", "SECRET")
+    asyncio.run(run())
+    assert not recent_history(binding.chat)
+    with database() as db:
+        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "sent"
+        assert not db.execute("SELECT 1 FROM attachments").fetchone()
+
+
+def test_group_card_verified_and_rate_limited(binding, monkeypatch):
+    from app import qq_account
+    from app.services import contacts
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    sid = contacts.upsert(
+        binding.account,
+        contacts.NewContact(scene="group", peer="10004", alias="群", enabled=True, sync_card=True),
+    )
+    changes = []
+
+    def request(req):
+        payload = json.loads(req.content)
+        if req.url.path == "/get_login_info":
+            data = {"user_id": 10001}
+        else:
+            assert payload["group_id"] == 10004 and payload["user_id"] == 10001
+            if req.url.path == "/set_group_card":
+                changes.append(payload["card"])
+                data = None
+            else:
+                data = {**payload, "card": changes[-1] if changes else "原名片"}
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data})
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            assert await qq_account.change_card(client, binding.account, sid, "新名片", True)
+            assert not await qq_account.change_card(client, binding.account, sid, "另一张", True)
+
+    asyncio.run(run())
+    with database() as db:
+        assert tuple(db.execute("SELECT previous,confirmed FROM qq_card_changes").fetchone()) == (
+            "原名片",
+            1,
+        )
+    assert changes == ["新名片"]
+
+
+def test_cross_channel_idle_reservation(binding, monkeypatch):
+    from datetime import datetime
+    from app.services.activity import Activity, blocked
+
+    monkeypatch.setenv("CASPER_QQ_CHAT", binding.chat)
+    with database() as db:
+        db.execute("INSERT INTO activity_attempts(day,started) VALUES ('today',unixepoch())")
+
+    async def run():
+        async with local_client([]) as client:
+            await qq.handle(binding, ("idle:first", "test"), client)
+
+    asyncio.run(run())
+    with database() as db:
+        assert not db.execute("SELECT 1 FROM qq_events").fetchone()
+        db.execute(
+            "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES ('1','2','idle:2','generating')"
+        )
+        db.execute(
+            "INSERT INTO qq_events(account,peer,event_id,chat,arrived) VALUES ('1','2','idle:2',?,unixepoch())",
+            (binding.chat,),
+        )
+        assert blocked(db, Activity(all_day=True), datetime.now(), "other") == "QQ 刚刚主动联系"
+
+
+def test_group_recall_during_generation(binding, monkeypatch):
+    from app.services import contacts
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    event = EVENT | {"message_type": "group", "user_id": 10003, "group_id": 10004}
+    sid = contacts.upsert(
+        binding.account,
+        contacts.NewContact(scene="group", peer="10004", alias="群", trigger="all", enabled=True),
+    )
+    target, item = qq.route(binding, event)
+
+    def revoke(self, prompt, **kwargs):
+        qq.recall_notice(event | {"notice_type": "group_recall"}, binding.account)
+        return CodexResult("不应发送")
+
+    monkeypatch.setattr(CodexRunner, "run", revoke)
+    sent = []
+
+    async def run():
+        async with local_client(sent) as client:
+            await qq.handle(target, item, client)
+            await qq.handle(target, item, client)
+
+    asyncio.run(run())
+    assert sent == []
+    with database() as db:
+        assert not contacts.history(db, sid, 30)
+        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "failed"
+
+
+@pytest.mark.parametrize("readback", [True, False])
+def test_signature_readback(binding, monkeypatch, readback):
+    from app import qq_account
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    with database() as db:
+        db.execute(
+            "INSERT INTO qq_looks(account,nickname,signature,avatar,enabled) VALUES (?, '', '新签名', '',1)",
+            (binding.account,),
+        )
+    sent = []
+
+    def request(req):
+        if req.url.path == "/set_self_longnick":
+            sent.append(json.loads(req.content)["longNick"])
+            data = None
+        elif req.url.path == "/get_stranger_info":
+            data = {"user_id": 10001, "long_nick": sent[0] if sent and readback else "原签名"}
+        else:
+            data = {"user_id": 10001, "nickname": "演示"}
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data})
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            if readback:
+                assert await qq_account.apply(client)
+            else:
+                with pytest.raises(ValueError):
+                    await qq_account.apply(client)
+            assert not await qq_account.apply(client)
+
+    asyncio.run(run())
+    last = qq_account.looks()["last"]
+    assert last["previous_signature"] == "原签名" and sent == ["新签名"]
+    assert last["result"] == ("confirmed" if readback else "unknown")

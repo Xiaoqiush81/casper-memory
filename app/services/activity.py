@@ -1,4 +1,5 @@
 """Local time policy and durable attempt accounting. No model calls."""
+import os
 from datetime import datetime
 from typing import Literal
 
@@ -52,11 +53,22 @@ def counts(db, now):
     return attempts + int(legacy.fetchone() is not None), sent
 
 
+def recent_web_greeting(db, now):
+    return bool(db.execute("""SELECT 1 FROM activity_attempts
+        WHERE outcome IN ('pending','sent') AND started>? LIMIT 1""",
+        (now.timestamp()-900,)).fetchone())
+
+
 def blocked(db, rules, now, chat, *, publishing=False):
     if not chat:
         return "未指定对话"
     if rules.quiet(now):
         return "暂停中" if now.timestamp() < rules.paused_until else "安静时段"
+    if db.execute("""SELECT 1 FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
+            WHERE e.chat=? AND e.event_id LIKE 'idle:%' AND r.state!='failed'
+            AND e.arrived>? LIMIT 1""",
+            (os.getenv("CASPER_QQ_CHAT"), now.timestamp()-900)).fetchone():
+        return "QQ 刚刚主动联系"
     if not publishing:
         if counts(db, now)[0] >= rules.limit:
             return "今日尝试已达上限"

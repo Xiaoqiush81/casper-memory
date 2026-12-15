@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
 from . import qq
 from .db import database
@@ -35,7 +36,8 @@ async def upload(sid: int, file: UploadFile):
     owner = qq.owner()
     with database() as db:
         row = db.execute(
-            "SELECT * FROM channel_sessions WHERE id=? AND account=? AND enabled", (sid, owner.account)
+            "SELECT * FROM channel_sessions WHERE id=? AND account=? AND enabled",
+            (sid, owner.account),
         ).fetchone()
         if not row:
             raise HTTPException(404, "该联系人不可用")
@@ -51,7 +53,9 @@ async def upload(sid: int, file: UploadFile):
         path = attachment_path(item["id"]).resolve()
         if image:
             endpoint = "/send_" + scope + "_msg"
-            target["message"] = [{"type": "image", "data": {"file": encoded_image(path.read_bytes())}}]
+            target["message"] = [
+                {"type": "image", "data": {"file": encoded_image(path.read_bytes())}}
+            ]
         else:
             endpoint = "/upload_" + scope + "_file"
             target.update(file=path.as_uri(), name=Path(file.filename).name)
@@ -63,6 +67,80 @@ async def upload(sid: int, file: UploadFile):
     return {"ok": True}
 
 
+def synced_groups(account):
+    with database() as db:
+        return db.execute(
+            """SELECT s.id,s.alias FROM channel_sessions s JOIN channel_policy p ON p.session=s.id
+          WHERE s.account=? AND s.scene='group' AND s.enabled AND json_extract(p.options,'$.sync_card')""",
+            (account,),
+        ).fetchall()
+
+
+class Card(BaseModel):
+    card: str = Field(min_length=1, max_length=24)
+
+
+async def change_card(client, account, sid, name, automatic=False):
+    with database() as db:
+        row = db.execute(
+            """SELECT peer FROM channel_sessions WHERE id=? AND account=? AND enabled AND scene='group'""",
+            (sid, account),
+        ).fetchone()
+    if not row or not name.strip():
+        raise ValueError("群不可用")
+    target = {"user_id": int(account), "group_id": int(row["peer"])}
+
+    async def read():
+        info = qq.result(
+            await client.post("/get_group_member_info", json={**target, "no_cache": True})
+        )
+        if (
+            str(info["user_id"]) != account
+            or str(info["group_id"]) != row["peer"]
+            or not isinstance(info.get("card"), str)
+        ):
+            raise ValueError("无法核对群成员")
+        return info["card"]
+
+    await qq.verify_account(client, account)
+    previous = await read()
+    if previous == name:
+        return True
+    await qq.verify_account(client, account)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = settings(db, account, "group", row["peer"])
+        if not current or not current["enabled"] or (automatic and not policy(current).sync_card):
+            return False
+        last = db.execute("SELECT * FROM qq_card_changes WHERE session=?", (sid,)).fetchone()
+        if last and (
+            time.time() - last["happened"] < (86400 if automatic else 60)
+            or (automatic and not last["confirmed"])
+        ):
+            return False
+        db.execute(
+            "INSERT OR REPLACE INTO qq_card_changes(session,previous,happened) VALUES (?,?,?)",
+            (sid, previous, time.time()),
+        )
+    qq.result(await client.post("/set_group_card", json={**target, "card": name}))
+    if await read() != name:
+        raise ValueError("群名片待核对")
+    with database() as db:
+        db.execute("UPDATE qq_card_changes SET confirmed=1 WHERE session=?", (sid,))
+    return True
+
+
+@router.post("/contacts/{sid}/card")
+async def set_card(sid: int, payload: Card):
+    try:
+        async with changing, connection() as client:
+            if not await change_card(client, qq.owner().account, sid, payload.card.strip()):
+                raise HTTPException(409, "请检查群设置，两次手动修改至少间隔一分钟")
+    except (ValueError, KeyError, TypeError, httpx.HTTPError) as exc:
+        raise HTTPException(409, "未确认名片修改结果，请在 QQ 核对") from exc
+    return {"ok": True}
+
+
 @router.get("/looks")
 def looks():
     account = qq.owner().account
@@ -71,11 +149,13 @@ def looks():
             "SELECT * FROM qq_looks WHERE account=? ORDER BY id DESC", (account,)
         ).fetchall()
         last = db.execute(
-            """SELECT previous_name,happened,result FROM qq_changes WHERE account=?
+            """SELECT previous_name,happened,result,s.signature AS previous_signature
+                FROM qq_changes c LEFT JOIN qq_previous_signature s ON s.change_id=c.id WHERE c.account=?
                            ORDER BY id DESC LIMIT 1""",
             (account,),
         ).fetchone()
     return {
+        "groups": [r["alias"] for r in synced_groups(account)],
         "items": [{k: v for k, v in dict(r).items() if k != "account"} for r in rows],
         "last": dict(last) if last else None,
     }
@@ -117,6 +197,19 @@ def remove_look(lid: int):
     return {"ok": True}
 
 
+async def current_signature(client, account):
+    info = qq.result(
+        await client.post("/get_stranger_info", json={"user_id": int(account), "no_cache": True})
+    )
+    if (
+        not isinstance(info, dict)
+        or str(info.get("user_id")) != account
+        or not isinstance(info.get("long_nick"), str)
+    ):
+        raise ValueError("无法核对原签名")
+    return info["long_nick"]
+
+
 async def apply(client, lid=None):
     account = qq.owner().account
     async with changing:
@@ -136,6 +229,7 @@ async def apply(client, lid=None):
             if last and time.time() - last["happened"] < (60 if lid else 86400):
                 return False
         login = await qq.verify_account(client, account)
+        old_signature = await current_signature(client, account) if row["signature"] else None
         with database() as db:
             if not db.execute("SELECT 1 FROM qq_looks WHERE id=?", (row["id"],)).fetchone():
                 return False
@@ -144,6 +238,11 @@ async def apply(client, lid=None):
                 VALUES (?,?,?,?)""",
                 (account, row["id"], login.get("nickname", ""), time.time()),
             ).lastrowid
+            if old_signature is not None:
+                db.execute(
+                    "INSERT INTO qq_previous_signature(change_id,signature) VALUES (?,?)",
+                    (change, old_signature),
+                )
         actions = []
         if row["nickname"]:
             actions.append(("/set_qq_profile", {"nickname": row["nickname"]}))
@@ -151,18 +250,32 @@ async def apply(client, lid=None):
             actions.append(("/set_self_longnick", {"longNick": row["signature"]}))
         if row["avatar"]:
             actions.append(
-                ("/set_qq_avatar", {"file": encoded_image(attachment_path(row["avatar"]).read_bytes())})
+                (
+                    "/set_qq_avatar",
+                    {"file": encoded_image(attachment_path(row["avatar"]).read_bytes())},
+                )
             )
         for path, params in actions:
             await qq.verify_account(client, account)
             qq.result(await client.post(path, json=params))
         check = await qq.verify_account(client, account)
-        outcome = (
-            "confirmed" if row["nickname"] and check.get("nickname") == row["nickname"] else "accepted"
-        )
+        if row["nickname"] and check.get("nickname") != row["nickname"]:
+            raise ValueError("昵称未确认")
+        if row["signature"] and await current_signature(client, account) != row["signature"]:
+            raise ValueError("签名未确认")
+        outcome = "accepted" if row["avatar"] else "confirmed"
         with database() as db:
             db.execute("UPDATE qq_changes SET result=? WHERE id=?", (outcome, change))
             db.execute("UPDATE qq_looks SET used=? WHERE id=?", (time.time(), row["id"]))
+        if row["nickname"]:
+            for group in synced_groups(account):
+                try:
+                    if not await change_card(
+                        client, account, group["id"], row["nickname"], automatic=True
+                    ):
+                        raise ValueError("名片同步间隔内")
+                except (KeyError, TypeError, httpx.HTTPError, ValueError) as exc:
+                    raise ValueError("昵称已改，部分名片未确认") from exc
         return True
 
 
