@@ -246,9 +246,9 @@ async function refresh(full=false) {
       "已连接 · 等待核对" : data.matched ? "已连接 · 账号已核对" : "账号不匹配";
     $("#qqHealth").replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
     if(data.background && data.enabled) {
-      const description=data.connected ? "后台已连接" : ({"starting":"正在启动，等待小号连接","already running":"协议端已运行，等待小号连接",exited:"后台已退出",check:"启动受阻，请在电脑核对账号或端口"})[data.background] || "后台待启动";
+      const description=data.connected ? "后台已连接" : ({"starting":"正在启动，等待小号连接",running:"管理端口已就绪，等待小号接入",exited:"后台已退出",check:"启动受阻，请在电脑核对账号或端口"})[data.background] || "后台待启动";
       $("#qqHealth").append(el("small",description+" · 仅手动接入小号"));
-      if(!data.connected) $("#qqHealth").append(button("启动后台",async event=>{
+      if(!data.connected && !["running","starting"].includes(data.background)) $("#qqHealth").append(button("启动后台",async event=>{
         event.currentTarget.disabled=true;
         try{await api(base+"/background/start",{method:"POST"});feedback("已请求启动，连接状态会自动刷新");}
         catch(e){feedback(e.message);}

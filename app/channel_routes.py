@@ -2,8 +2,10 @@
 
 import json
 import os
+import socket
 import subprocess
 import time
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -19,17 +21,30 @@ router = APIRouter(prefix="/api/channels/qq")
 def background_state():
     if os.name != "nt" or not os.getenv("CASPER_QQ_CLIENT_DIR"):
         return None
+    # The launcher waits for the entire client lifetime. Its marker alone is not readiness.
+    if qq.status["connected"]:
+        return "running"
+    config = Path(os.environ["CASPER_QQ_CLIENT_DIR"]) / "config/runtime.json"
     try:
-        state = (ROOT / "data/runtime/qq-start.txt").read_text(encoding="ascii")
+        port = int(json.loads(config.read_text(encoding="utf-8-sig"))["webuiPort"])
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return "running"
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        pass
+    marker = ROOT / "data/runtime/qq-start.txt"
+    try:
+        state = marker.read_text(encoding="ascii")
+        if state == "starting":
+            return "starting" if time.time() - marker.stat().st_mtime < 45 else "check"
     except (OSError, UnicodeError):
         return "ready"
-    return state if state in ("starting", "exited", "already running") else "check"
+    return state if state == "exited" else "check"
 
 
 @router.post("/background/start")
 def start_background():
     # Only the local operator chooses the client. Do not pass service credentials to it.
-    if not qq.enabled() or not background_state() or qq.status["connected"]:
+    if not qq.enabled() or background_state() not in {"ready", "check", "exited"}:
         raise HTTPException(409, "当前无需启动或尚未配置后台")
     env = {
         k: v

@@ -831,3 +831,27 @@ def test_signature_readback(binding, monkeypatch, readback):
     last = qq_account.looks()["last"]
     assert last["previous_signature"] == "原签名" and sent == ["新签名"]
     assert last["result"] == ("confirmed" if readback else "unknown")
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows login launcher")
+def test_background_ready_without_qq(tmp_path, monkeypatch):
+    import socket
+
+    from app import channel_routes as api
+
+    monkeypatch.setenv("CASPER_QQ_CLIENT_DIR", str(tmp_path))
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    monkeypatch.setitem(qq.status, "connected", False)
+    (tmp_path / "config").mkdir()
+    marker = tmp_path / "data/runtime/qq-start.txt"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("starting")
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        (tmp_path / "config/runtime.json").write_text(json.dumps({"webuiPort": port}))
+        assert api.background_state() == "running"
+    assert api.background_state() == "starting"
+    marker.write_text("exited")
+    assert api.background_state() == "exited"
