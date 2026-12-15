@@ -590,3 +590,41 @@ def test_actions_combine_once():
     assert not calls
     assert run(["profile", "send"]) == "OK\nOK"
     assert len(calls) == 2
+
+
+def test_avatar_preview_and_same_chat_confirmation(owner_chat, monkeypatch):
+    from app.plugins import actions
+    from app.services import runtime
+    from app.services.attachments import attachment_path
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
+    chat = create_conversation("试试看")["id"]
+    other = create_conversation("另一个")["id"]
+
+    async def decide(settings, history, system, **kwargs):
+        preview = "profile.preview" in system
+        assert preview or "profile.update" in system
+        body = json.dumps(
+            {
+                "action": "call",
+                "name": "profile.preview" if preview else "profile.update",
+                "args": {"avatar": "夕照" if preview else "本轮图片"},
+            }
+        )
+        return SupervisedReply(ProviderReply(body, "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    turn = asyncio.run(runtime.run_turn(chat, "看看能不能给自己换个QQ头像！这个好普"))
+    assert not sent and "预览" in turn.message["content"]
+    asset = turn.message["attachments"][0]["id"]
+    assert attachment_path(asset).is_file()
+    assert not actions.offers("直接换", [], lambda db: True, chat=other)
+    assert not actions.offers("先别换", [], lambda db: True, chat=chat)
+    done = asyncio.run(runtime.run_turn(chat, "没看见照片耶。直接换就好的！"))
+    assert "新头像" in done.message["content"]
+    assert [p for p, _ in sent] == ["set_qq_avatar"]
+    assert not actions.offers("直接换", [], lambda db: True, chat=chat)

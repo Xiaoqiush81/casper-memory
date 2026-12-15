@@ -9,16 +9,24 @@ from importlib import import_module
 
 
 @dataclass(frozen=True)
+class Preview:
+    text: str
+    asset: str
+    target: str
+
+
+@dataclass(frozen=True)
 class Action:
     name: str
     instructions: str
-    execute: Callable[[str, dict], Awaitable[str]]
+    execute: Callable[[str, dict], Awaitable[str | Preview]]
+    preview_only: bool = False
 
 
 PLUGINS = {"space": ".space_post", "account": ".qq_actions"}
 
 
-def offers(text, images, active, files=()):
+def offers(text, images, active, files=(), *, chat=None):
     enabled = os.getenv("CASPER_ACTION_PLUGINS", ",".join(PLUGINS)).split(",")
     actions = {}
     for name in enabled:
@@ -26,12 +34,18 @@ def offers(text, images, active, files=()):
         if not path:
             continue
         try:
-            offered = import_module(path, __package__).offer(text, images, active, files)
+            plugin = import_module(path, __package__)
+            prepare = getattr(plugin, "prepare", None)
+            offered = prepare(chat, text, images, active) if chat and prepare else None
+            if not offered:
+                offered = plugin.offer(text, images, active, files)
         except Exception as error:  # noqa: BLE001 - optional adapters cannot break ordinary chat
             logging.getLogger(__name__).warning("Action unavailable: %s", type(error).__name__)
             continue
         if offered:
             for action in [offered] if isinstance(offered, Action) else offered:
+                if action.preview_only:
+                    return {action.name: action}
                 actions[action.name] = action
     return actions
 
@@ -39,6 +53,8 @@ def offers(text, images, active, files=()):
 def guidance(actions):
     if not actions:
         return ""
+    if len(actions) == 1 and (only := next(iter(actions.values()))).preview_only:
+        return only.instructions
     batch = ""
     if len(actions) > 1:
         batch = '同一轮明确要求多个独立操作时可输出 {"calls":[完整调用对象,...]}，每种最多一次，最多三个。'
@@ -78,6 +94,8 @@ async def dispatch(actions, request_id, answer):
             or len({c["name"] for c in batch}) != len(batch)
         ):
             return "组合操作不完整或包含重复项，未执行。"
+        if len(batch) == 1:
+            return await invoke(actions[batch[0]["name"]], request_id, batch[0]["args"])
         return "\n".join([await invoke(actions[c["name"]], request_id, c["args"]) for c in batch])
     if not isinstance(call, dict) or call.get("action") != "call":
         return

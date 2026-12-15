@@ -11,7 +11,7 @@ from fastapi import HTTPException, UploadFile
 from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
 from ..db import database
 from ..services.attachments import attachment_path
-from .actions import Action
+from .actions import Action, Preview
 
 _CHANGE = r"(?:换|改|设置|更新|起)(?:一?个|一下|下|我的|你的|QQ|小号|自己的|新|个|\s){0,6}"
 _SPACE = r"(?:看看?|读读?|查看|点赞|点个赞|取消赞|评论|回复)"
@@ -33,6 +33,69 @@ def contact(db, binding, name):
     if len(rows) == 1:
         r = rows[0]
         return (r["id"], r["scene"], r["peer"])
+
+
+def prepare(chat, text, images, active):
+    """Only a real, recent preview can supply the target of a short confirmation."""
+    if images:
+        return
+    confirm = re.fullmatch(
+        r"(?:(?:没|未)(?:看见|看到|收到|显示)(?:图|照片|图片|头像)[呀啊呢耶诶]?[。！!，, ]+)?(?:好[的呀啊]?[,，！! ]*)?(?:那就|就|直接|现在|帮我|给我)*"
+        r"(?:换(?:上|掉|成这张)?|用这张)(?:就好[的了]?|吧|啦|呀|惹|了)?[！!。~～ ]*",
+        text.strip(),
+    )
+    if confirm:
+        with database() as db:
+            previous = db.execute(
+                """SELECT role,metadata_json FROM visible_messages WHERE conversation_id=?
+                AND created_at>=unixepoch()-600 ORDER BY created_at DESC,id DESC LIMIT 1""",
+                (chat,),
+            ).fetchone()
+        if not previous or previous["role"] != "assistant":
+            return
+        meta = json.loads(previous["metadata_json"])
+        if meta.get("preview_target") != "qq.avatar:" + qq.owner().account:
+            return
+        asset = meta["attachments"][0]["id"]
+        selected = offer("换QQ头像", [asset], active)
+        if selected:
+            action = selected[0]
+            return Action(
+                action.name,
+                "此轮确认使用上一轮已绑定的预览图，参数写「本轮图片」。" + action.instructions,
+                action.execute,
+            )
+        return
+    if (
+        not re.search(r"(?:换|改|挑|做|选|画).{0,10}头像", text)
+        or not re.search(r"能不能|可不可以|预览|先看看|先给我看|换.{0,8}头像.{0,4}[？?]", text)
+        or re.search("别换|不要|不用|如果|假如|怎么|如何|比如|[图照]片|这张|昵称|名字|签名", text)
+    ):
+        return
+    binding = qq.owner()
+    if not binding.account or not qq_controls.read(binding.account).profile:
+        return
+
+    async def preview(request_id, args):
+        from ..services.portraits import PALETTES, portrait
+
+        theme = args.get("avatar")
+        if not isinstance(theme, str) or theme not in PALETTES:
+            return "没选出可预览的头像，小号没有改动。"
+        asset = await asyncio.to_thread(portrait, theme)
+        return Preview(
+            f"爸爸挑了「{theme}」。这是预览，QQ 还没改。喜欢的话，十分钟内回一句「直接换」就行。",
+            asset,
+            "qq.avatar:" + binding.account,
+        )
+
+    return Action(
+        "profile.preview",
+        "帮用户预览 QQ 头像，只选一个现成设计：海月、晴湾、夕照。只输出 JSON，格式为 "
+        '{"action":"call","name":"profile.preview","args":{"avatar":"晴湾"}}。不会修改账号。',
+        preview,
+        preview_only=True,
+    )
 
 
 def offer(text, images, active, files=()):
