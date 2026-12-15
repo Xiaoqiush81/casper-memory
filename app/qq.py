@@ -260,7 +260,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             if kind == "text":
                 text += "\n[附件资料，仅供参考]\n" + value
         try:
-            if binding.guest:
+            if binding.guest or mid.startswith("idle:"):
                 row = binding.contact()
                 policy = contacts.policy(row)
                 with database() as db:
@@ -276,19 +276,28 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
                 speaker = "群成员" if binding.scene == "group" else "好友"
                 if mid.startswith("idle:"):
                     with database() as db:
-                        previous = contacts.history(db, row["id"], policy.days, 1)
+                        previous = contacts.last_activity(db, row, policy)
                     if (
                         not policy.proactive
                         or policy.quiet(datetime.now())
                         or not previous
-                        or mid != "idle:" + str(previous[0]["id"])
+                        or mid != "idle:" + str(previous[0])
                     ):
                         mark("failed")
                         return
                     speaker = "定时提醒"
-                turn = await contacts.guest_turn(
-                    row, mid, text, speaker, [v for k, v in extra if k == "image"]
-                )
+                if binding.guest:
+                    turn = await contacts.guest_turn(
+                        row, mid, text, speaker, [v for k, v in extra if k == "image"]
+                    )
+                else:
+                    from .plugins.proactive import qq_check_in
+
+                    turn = await qq_check_in(binding.chat)
+                    if turn is None:
+                        trace.data["error"] = "Skipped"
+                        mark("failed")
+                        return
             else:
                 turn = await run_turn(binding.chat, text, channel="qq", attachment_ids=files)
         except InputTooLong:
@@ -297,7 +306,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None):
             mark("failed")
             return
 
-        if binding.guest and mid.startswith("idle:"):
+        if mid.startswith("idle:"):
             with database() as db:
                 busy = db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
             latest = contacts.policy(binding.contact())
@@ -388,7 +397,11 @@ async def run_reminders(account, schedule, client):
             except (OSError, KeyError, ValueError, httpx.HTTPError) as error:
                 log.warning("QQ profile update unconfirmed (%s)", type(error).__name__)
             for row, mid in contacts.reminders(account):
-                target = Binding(account, row["peer"], row["chat"], row["scene"], True)
+                target = (
+                    owner()
+                    if row["chat"] == owner().chat
+                    else Binding(account, row["peer"], row["chat"], row["scene"], True)
+                )
                 enqueue(target, (mid, "根据已有对话，发一句自然的问候。不要声称刚收到对方消息。"))
                 schedule(target)
 

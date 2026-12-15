@@ -72,12 +72,18 @@ function edit(person, kind) {
   history.hidden = true;
   form.reset();
   const fields = form.elements;
+  const owner=!!person?.owner;
+  for (const key of ["alias","note","enabled","media","files","remember","days","model"]) {
+    fields[key].parentElement.hidden=owner;
+    fields[key].disabled=owner;
+  }
+  form.querySelector("details").open=owner;
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
-  $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group";
-  fields.workspace.disabled = kind==="group";
+  $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
+  fields.workspace.disabled = kind==="group" || owner;
   fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
-  $("#qqEditTitle").textContent = (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
+  $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
     ...person,...person?.options,all:person?.options.trigger==="all"};
   for (const key of Object.keys(values)) {
@@ -102,14 +108,14 @@ form.onsubmit = async event => {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
-  values.workspace=scene==="friend" ? input.workspace.value : "";
+  values.workspace=scene==="friend" && !editing?.owner ? input.workspace.value : "";
   if (values.workspace && values.workspace!==editing?.options.workspace &&
       !confirm("允许这位可信好友通过 /委派 在 "+values.workspace+" 运行本机开发命令？")) return;
   if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
   const submit = form.querySelector(".primary");
   submit.disabled = true;
   try {
-    await api(base+"/contacts"+(editing?"/"+editing.id:""),{method:editing?"PUT":"POST",body:JSON.stringify(values)});
+    await api(editing?.owner ? base+"/owner/activity" : base+"/contacts"+(editing?"/"+editing.id:""),{method:editing?"PUT":"POST",body:JSON.stringify(values)});
     form.hidden = true;
     await refresh(true);
     feedback("已保存");
@@ -145,6 +151,7 @@ function contacts(data) {
       card.append(el("small","今日 "+rounds+" 轮 · 输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
+    if (c.owner) card.append(button(c.options.proactive?"主动联系 · 已开启":"主动联系 · 已关闭",()=>edit(c,c.scene)));
     if (!c.owner) {
       card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
       const tools=el("div",null,"qqActions");

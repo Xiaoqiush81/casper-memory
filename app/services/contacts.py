@@ -161,7 +161,7 @@ def remember(sid, mid, speaker, text):
 
 def history(db, sid, days, limit=24):
     return db.execute(
-        """SELECT id,speaker,body,created FROM channel_history
+        """SELECT id,speaker,body,created,event_id FROM channel_history
         WHERE session=? AND created>=unixepoch()-? ORDER BY id DESC LIMIT ?""",
         (sid, days * 86400, limit),
     ).fetchall()[::-1]
@@ -242,14 +242,30 @@ async def guest_turn(row, mid, text, speaker, images=None):
     return SimpleNamespace(message=dict(content=body, breaks=breaks, id=None))
 
 
+def last_activity(db, row, rules):
+    if row["chat"] == os.getenv("CASPER_QQ_CHAT"):
+        last = db.execute(
+            """SELECT id,created_at,role,json_extract(metadata_json,'$.proactive') AS proactive
+            FROM visible_messages WHERE conversation_id=? AND role IN ('assistant','user')
+            ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (row["chat"],),
+        ).fetchone()
+        if last and last["role"] == "assistant":
+            return last["id"], last["created_at"], bool(last["proactive"])
+    else:
+        last = history(db, row["id"], rules.days, 1)
+        if last:
+            return last[0]["id"], last[0]["created"], last[0]["event_id"].startswith("idle:")
+
+
 def due(db, row, now):
     rules = policy(row)
     if not rules.enabled or not rules.proactive or not rules.remember or rules.quiet(now):
         return
-    last = history(db, row["id"], rules.days, 1)
-    if not last or (rules.wait_reply and last[0]["speaker"] == "Casper"):
+    last = last_activity(db, row, rules)
+    if not last or (rules.wait_reply and last[2]):
         return
-    if now.timestamp() - last[0]["created"] < rules.idle * 60:
+    if now.timestamp() - last[1] < rules.idle * 60:
         return
     if db.execute("SELECT 1 FROM qq_inbox WHERE chat=? LIMIT 1", (row["chat"],)).fetchone():
         return
@@ -258,7 +274,7 @@ def due(db, row, now):
         (row["chat"], now.timestamp() - rules.idle * 60),
     ).fetchone():
         return
-    return "idle:" + str(last[0]["id"])
+    return "idle:" + str(last[0])
 
 
 def reminders(account):

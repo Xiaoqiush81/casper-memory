@@ -371,11 +371,26 @@ def test_reminders_respect_local_hours_and_wait(binding):
     with database() as db:
         db.execute("UPDATE channel_history SET created=unixepoch()-1800")
     assert len(contacts.reminders(binding.account)) == 1
-    contacts.remember(sid, "124", "Casper", "hi")
+    contacts.remember(sid, "idle:123:2", "Casper", "hi")
     with database() as db:
         db.execute("UPDATE channel_history SET created=unixepoch()-1800")
     assert not contacts.reminders(binding.account)
     assert contacts.Policy(alias="A", start=22, end=7).quiet(datetime(2026, 1, 1, 12))
+
+
+def test_qq_media_sources():
+    from app.qq_media import validate_source
+
+    validate_source("https://multimedia.nt.qq.com.cn/download")
+    validate_source("https://example.qpic.cn/image")
+    for url in (
+        "https://multimedia.nt.qq.com.cn.invalid/download",
+        "https://user@multimedia.nt.qq.com.cn/download",
+        "http://192.0.2.1/file",
+        "file:///private.txt",
+    ):
+        with pytest.raises(ValueError):
+            validate_source(url)
 
 
 def test_mixed_images_and_files(binding, monkeypatch):
@@ -477,3 +492,45 @@ def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
     asyncio.run(contacts.guest_turn(row, "2", "/委派 开工", "好友"))
     assert runs[0][1:] == ("read-only", False)
     assert runs[1] == (work.resolve(), "workspace-write", True)
+
+
+def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
+    from dataclasses import replace
+
+    from app import channel_routes as api
+    from app.plugins import proactive
+    from app.services import contacts
+    from app.services.conversation_history import append_user_message, save_reply
+
+    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
+    assert qq.bind_owner()
+    append_user_message(binding.chat, "早")
+    save_reply(binding.chat, "早上好", {}, [])
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=created_at-1800")
+    assert not contacts.reminders(binding.account)
+    api.owner_activity(contacts.Policy(alias="主号", start=0, end=24, idle=15, proactive=True, daily=0))
+    row, mid = contacts.reminders(binding.account)[0]
+    assert row["chat"] == binding.chat
+
+    async def fake(settings, history, system):
+        assert "主动问候" in system
+        return ProviderReply("今天过得怎么样", "codex-cli", "test")
+
+    cfg = replace(runtime.active_chat_settings(), provider="codex-cli")
+    monkeypatch.setattr(proactive, "active_chat_settings", lambda: cfg)
+    monkeypatch.setattr(proactive, "generate_reply", fake)
+    sent = []
+
+    async def run():
+        async with local_client(sent) as client:
+            await qq.handle(binding, (mid, "reminder"), client)
+
+    asyncio.run(run())
+    assert sent == ["今天过得怎么样"]
+    assert [m["role"] for m in recent_history(binding.chat)] == ["user", "assistant", "assistant"]
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=created_at-3600")
+        db.execute("UPDATE qq_events SET arrived=arrived-3600")
+    assert not contacts.reminders(binding.account)

@@ -168,7 +168,10 @@ def contact_history(sid: int):
     row = guest(sid)
     with database() as db:
         settings = directory.settings(db, row["account"], row["scene"], row["peer"])
-        return [dict(r) for r in directory.history(db, sid, directory.policy(settings).days, 50)]
+        return [
+            {k: r[k] for k in ("id", "speaker", "body", "created")}
+            for r in directory.history(db, sid, directory.policy(settings).days, 50)
+        ]
 
 
 @router.delete("/contacts/{sid}/history")
@@ -176,4 +179,25 @@ def forget_contact(sid: int):
     guest(sid)
     with database() as db:
         db.execute("DELETE FROM channel_history WHERE session=?", (sid,))
+    return {"ok": True}
+
+
+@router.put("/owner/activity")
+def owner_activity(payload: directory.Policy):
+    binding = qq.owner()
+    with database() as db:
+        row = directory.settings(db, binding.account, "friend", binding.peer)
+        if not row or row["chat"] != binding.chat:
+            raise HTTPException(409, "主号未绑定")
+    options = directory.Policy(
+        alias=row["alias"],
+        enabled=True,
+        proactive=payload.proactive,
+        idle=payload.idle,
+        start=payload.start,
+        end=payload.end,
+        wait_reply=payload.wait_reply,
+        daily=payload.daily,
+    )
+    directory.upsert(binding.account, options, row["id"])
     return {"ok": True}

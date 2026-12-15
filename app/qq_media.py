@@ -38,22 +38,32 @@ def image_name(content):
     raise ValueError("仅支持 PNG、JPEG、WebP")
 
 
-async def download(url):
+def validate_source(url):
     parsed = urlsplit(url)
     if (
         parsed.scheme != "https"
         or parsed.port not in (None, 443)
-        or not (parsed.hostname or "").endswith((".qq.com", ".qpic.cn", ".gtimg.cn"))
+        or parsed.username is not None
+        or not (
+            parsed.hostname == "multimedia.nt.qq.com.cn"
+            or (parsed.hostname or "").endswith((".qq.com", ".qpic.cn", ".gtimg.cn"))
+        )
     ):
         raise ValueError("不支持的附件来源")
+
+
+async def download(url):
+    validate_source(url)
     body = bytearray()
-    async with httpx.AsyncClient(trust_env=False, timeout=12) as client:
-        async with client.stream("GET", url) as stream:
-            stream.raise_for_status()
-            async for chunk in stream.aiter_bytes(65536):
-                if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
-                    raise ValueError("附件超过 16 MB")
-                body.extend(chunk)
+    async with (
+        httpx.AsyncClient(trust_env=False, timeout=12) as client,
+        client.stream("GET", url) as stream,
+    ):
+        stream.raise_for_status()
+        async for chunk in stream.aiter_bytes(65536):
+            if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
+                raise ValueError("附件超过 16 MB")
+            body.extend(chunk)
     return bytes(body)
 
 

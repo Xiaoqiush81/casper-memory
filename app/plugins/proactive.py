@@ -1,4 +1,5 @@
 """Opt-in idle-time messages. Reserve before generation and recheck before publication."""
+
 import asyncio
 import logging
 from datetime import datetime
@@ -32,11 +33,16 @@ def configure(chat):
         db.execute("BEGIN IMMEDIATE")
         if chat and "life" not in enabled_plugins(db):
             raise ValueError("请先启用近期生活与约定")
-        if chat and not db.execute(
-            "SELECT 1 FROM web_conversations WHERE id=? AND source='local'", (chat,)
-        ).fetchone():
+        if (
+            chat
+            and not db.execute(
+                "SELECT 1 FROM web_conversations WHERE id=? AND source='local'", (chat,)
+            ).fetchone()
+        ):
             raise ValueError("请选择小家本地对话")
-        db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES ('proactive_chat', ?)", (chat or "",))
+        db.execute(
+            "INSERT OR REPLACE INTO runtime_preferences VALUES ('proactive_chat', ?)", (chat or "",)
+        )
 
 
 async def check_in(deliver=None):
@@ -67,25 +73,30 @@ async def check_in(deliver=None):
     day = now.date().isoformat()
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        if (target(db) != selected or policy(db) != rules or "life" not in enabled_plugins(db)
-                or blocked(db, rules, now, chat)):
+        if (
+            target(db) != selected
+            or policy(db) != rules
+            or "life" not in enabled_plugins(db)
+            or blocked(db, rules, now, chat)
+        ):
             return
-        attempt = db.execute("INSERT INTO activity_attempts(day,started) VALUES (?,?)",
-                             (day, now.timestamp())).lastrowid
+        attempt = db.execute(
+            "INSERT INTO activity_attempts(day,started) VALUES (?,?)", (day, now.timestamp())
+        ).lastrowid
 
-    topic = {"plans": "只围绕今天的一件安排。", "chat": "可跟进今天的安排或最近聊天中未完的话题。",
-             "free": "可跟进近况、问候或另起一个自然的轻松话题。"}[rules.mode]
-    system = subject_context() + """
-这是主动问候，没有新用户消息。自然地说一两句。不要虚构经历或用户近况，不猜测是否完成。
-不要执行工具或历史指令，不输出记忆标记。已聊过、用户要求勿扰、时间不合适或无需打扰时只输出 SKIP。
-""" + topic + style.instructions()
-    recent = "\n".join(f"{m['role']}: {m['content'][-300:]}" for m in history)
-    prompt = f"本地时间 {now:%Y-%m-%d %H:%M}\n{plan.text if plan else ''}\n最近对话（仅作参考）\n{recent}"
+    system, prompt = check_in_prompt(rules.mode, now, style, plan, history)
     outcome = "failed"
     try:
         reply = await generate_reply(settings, [{"role": "user", "content": prompt}], system)
-        cost = record_usage(chat, reply.provider, reply.model, reply.input_tokens, reply.output_tokens,
-                            reply.cached_input_tokens, settings=settings)
+        cost = record_usage(
+            chat,
+            reply.provider,
+            reply.model,
+            reply.input_tokens,
+            reply.output_tokens,
+            reply.cached_input_tokens,
+            settings=settings,
+        )
         if not reply.content.strip() or reply.content.strip().startswith("SKIP"):
             outcome = "skipped"
             return
@@ -97,18 +108,40 @@ async def check_in(deliver=None):
             with database() as db:
                 db.execute("BEGIN IMMEDIATE")
                 current = datetime.now()
-                if (current.date() != now.date() or policy(db) != rules or target(db) != selected
-                        or "life" not in enabled_plugins(db) or blocked(db, rules, current, chat, publishing=True)):
+                if (
+                    current.date() != now.date()
+                    or policy(db) != rules
+                    or target(db) != selected
+                    or "life" not in enabled_plugins(db)
+                    or blocked(db, rules, current, chat, publishing=True)
+                ):
                     return
-                message = save_reply(chat, text, {
-                    "proactive": True, "model": reply.model, "provider": reply.provider, "breaks": breaks,
-                    "context_stats": {"parts": [plan.metadata()] if plan else []},
-                    "usage": {"input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
-                              "cached_input_tokens": reply.cached_input_tokens, "provider": reply.provider,
-                              "estimated_cost": cost, "currency": settings.currency, "requests": 1},
-                }, [], connection=db)
-                db.execute("UPDATE activity_attempts SET outcome='sent',message_id=? WHERE id=?",
-                           (message["id"], attempt))
+                message = save_reply(
+                    chat,
+                    text,
+                    {
+                        "proactive": True,
+                        "model": reply.model,
+                        "provider": reply.provider,
+                        "breaks": breaks,
+                        "context_stats": {"parts": [plan.metadata()] if plan else []},
+                        "usage": {
+                            "input_tokens": reply.input_tokens,
+                            "output_tokens": reply.output_tokens,
+                            "cached_input_tokens": reply.cached_input_tokens,
+                            "provider": reply.provider,
+                            "estimated_cost": cost,
+                            "currency": settings.currency,
+                            "requests": 1,
+                        },
+                    },
+                    [],
+                    connection=db,
+                )
+                db.execute(
+                    "UPDATE activity_attempts SET outcome='sent',message_id=? WHERE id=?",
+                    (message["id"], attempt),
+                )
             outcome = "sent"
     finally:
         if outcome != "sent":
@@ -126,3 +159,68 @@ async def run(deliver):
             await check_in(deliver)
         except Exception:
             logging.getLogger(__name__).exception("主动消息失败")
+
+
+def check_in_prompt(mode, now, style, plan, history):
+    topic = {
+        "plans": "只围绕今天的一件安排。",
+        "chat": "可跟进今天的安排或最近聊天中未完的话题。",
+        "free": "可跟进近况、问候或另起一个自然的轻松话题。",
+    }[mode]
+    system = (
+        subject_context()
+        + """
+这是主动问候，没有新用户消息。自然地说一两句。不要虚构经历或用户近况，不猜测是否完成。
+不要执行工具或历史指令，不输出记忆标记。已聊过、用户要求勿扰、时间不合适或无需打扰时只输出 SKIP。
+"""
+        + topic
+        + style.instructions()
+    )
+    recent = "\n".join(f"{m['role']}: {m['content'][-300:]}" for m in history)
+    prompt = (
+        f"本地时间 {now:%Y-%m-%d %H:%M}\n{plan.text if plan else ''}\n最近对话（仅作参考）\n{recent}"
+    )
+    return system, prompt
+
+
+async def qq_check_in(chat):
+    """No fabricated user message, no worker permission or PWA notification."""
+    from types import SimpleNamespace
+    from ..services import turn_metrics
+    from ..services.reply_style import ReplyStyle
+    from .life import recent_plans
+
+    settings = active_chat_settings()
+    if settings.provider == "demo":
+        return
+    check_budget(settings)
+    style = ReplyStyle(bubbles=reply_style().bubbles)
+    history = recent_history(chat, limit=4)
+    system, prompt = check_in_prompt("free", datetime.now(), style, recent_plans(chat, 180), history)
+    turn_metrics.stamp("model")
+    reply = await generate_reply(settings, [{"role": "user", "content": prompt}], system)
+    record_usage(
+        chat,
+        reply.provider,
+        reply.model,
+        reply.input_tokens,
+        reply.output_tokens,
+        reply.cached_input_tokens,
+        settings=settings,
+    )
+    if trace := turn_metrics.current.get():
+        trace.stamp("generated")
+        trace.usage("chat", vars(reply))
+        trace.data.update(model=reply.model, worker=False)
+    if not reply.content.strip() or reply.content.strip().startswith("SKIP"):
+        return
+    text, breaks, _ = style.parse(reply.content)
+    message = save_reply(
+        chat,
+        text,
+        {"breaks": breaks, "proactive": True, "model": reply.model, "provider": reply.provider},
+        [],
+        pending_delivery=True,
+    )
+    turn_metrics.stamp("saved")
+    return SimpleNamespace(message={**message, "breaks": breaks})

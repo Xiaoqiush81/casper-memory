@@ -70,7 +70,7 @@ The active chat engine is a runtime preference independent from saved API profil
 
 ### Clients and adapters
 
-The optional [QQ adapter](qq.md) receives OneBot v11 friend text on loopback and calls the same in-process `run_turn` as the PWA. The public chat API cannot select this channel. Home and the single bound QQ friend have independent worker modes. Other channels cannot delegate. The listener validates the sender before queueing and verifies the HTTP account before execution. A bounded FIFO has one consumer. The chat UI retains the generated text while visible_messages projects only confirmed reply prefixes for recall. QQ shares the bubble preference and delivers plain text directly without a push caption. Delivery acknowledgements belong to the adapter, separate from saved conversation history.
+The [QQ adapter](qq.md) consumes loopback OneBot events. The bound owner uses the shared home runtime with a separate worker mode. Web conversation routes exclude channel sessions. Guests have their own scoped history and cannot use the owner's memory pipeline. Only an explicitly authorized friend may request a task in a dedicated checkout. A SQLite inbox feeds one ordered consumer per conversation. Protocol receipts and confirmed prefixes separate generated text from delivery. The channel panel loads on demand and reads authenticated diagnostics.
 
 The PWA uses the authenticated HTTP surface. Codex uses a local stdio MCP adapter that calls the same service layer and the same SQLite source of truth, so it does not require the web server or tunnel to remain running. Client-specific presentation and transport rules stay outside the runtime. A future remote MCP transport should reuse the same tool functions rather than duplicate data access.
 
