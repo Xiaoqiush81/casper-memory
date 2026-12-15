@@ -11,13 +11,23 @@ from app.db import database, initialize
 from app.services import orchestration, runtime
 from app.services.codex_runner import CodexResult, CodexRunner
 from app.services.codex_worker import configured_worker_mode
-from app.services.conversation_history import create_conversation, message_page, recent_history
+from app.services.conversation_history import (
+    create_conversation,
+    message_page,
+    recent_history,
+)
 from app.services.orchestration import SupervisedReply
 from app.services.providers import ProviderReply
 
-EVENT = dict(post_type="message", message_type="private", sub_type="friend",
-             self_id=10001, user_id=10002, message_id=-17,
-             message=[{"type": "text", "data": {"text": "在吗"}}])
+EVENT = dict(
+    post_type="message",
+    message_type="private",
+    sub_type="friend",
+    self_id=10001,
+    user_id=10002,
+    message_id=-17,
+    message=[{"type": "text", "data": {"text": "在吗"}}],
+)
 
 
 @pytest.fixture
@@ -43,16 +53,29 @@ def binding(tmp_path, monkeypatch):
 
 def test_private_text_only():
     binding = qq.Binding("10001", "10002", "chat")
-    assert binding.incoming(EVENT) == ("-17", "在吗")
-    for change in (dict(post_type="message_sent"), dict(message_type="group"), dict(sub_type="other"),
-                   dict(user_id=10001), dict(user_id=10003), dict(self_id=10004), dict(message_id=None),
-                   dict(message="raw"), dict(message=EVENT["message"] + [{"type": "image"}])):
-        assert binding.incoming(EVENT | change) is None
+    assert qq.route(binding, EVENT)[1] == ("-17", "在吗")
+    for change in (
+        dict(post_type="message_sent"),
+        dict(message_type="group"),
+        dict(sub_type="other"),
+        dict(user_id=10001),
+        dict(user_id=10003),
+        dict(self_id=10004),
+        dict(message_id=None),
+        dict(message="raw"),
+        dict(message=[{"type": "image"}]),
+    ):
+        assert qq.route(binding, EVENT | change) is None
 
 
 def test_onebot_loopback(binding, monkeypatch):
-    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat,
-                           HTTP_TOKEN="test-http", WS_TOKEN="test-ws").items():
+    for key, value in dict(
+        ACCOUNT=binding.account,
+        PEER=binding.peer,
+        CHAT=binding.chat,
+        HTTP_TOKEN="test-http",
+        WS_TOKEN="test-ws",
+    ).items():
         monkeypatch.setenv("CASPER_QQ_" + key, value)
 
     async def run():
@@ -71,24 +94,36 @@ def test_onebot_loopback(binding, monkeypatch):
                 assert body["message"][0]["type"] == "text"
                 replies.append(body["message"][0]["data"]["text"])
                 data = {"message_id": len(replies)}
-            writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" +
-                         json.dumps(dict(status="ok", retcode=0, data=data)).encode())
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+                + json.dumps(dict(status="ok", retcode=0, data=data)).encode()
+            )
             await writer.drain()
             writer.close()
 
         async def events(socket):
             assert socket.request.headers["Authorization"] == "Bearer test-ws"
-            for event in (EVENT | {"message_type": "group", "message_id": 16},
-                          EVENT | {"user_id": 10003, "message_id": 17},
-                          EVENT, EVENT, EVENT | {"message_id": 18}):
+            for event in (
+                EVENT | {"message_type": "group", "message_id": 16},
+                EVENT | {"user_id": 10003, "message_id": 17},
+                EVENT,
+                EVENT,
+                EVENT | {"message_id": 18},
+            ):
                 await socket.send(json.dumps(event))
             while len(replies) < 4 and socket.close_code is None:
-                await asyncio.sleep(.01)
+                await asyncio.sleep(0.01)
             done.set()
 
-        async with await asyncio.start_server(api, "127.0.0.1", 0) as http, serve(events, "127.0.0.1", 0) as ws:
-            task = asyncio.create_task(qq.listen(http_port=http.sockets[0].getsockname()[1],
-                                                 ws_port=ws.sockets[0].getsockname()[1]))
+        async with (
+            await asyncio.start_server(api, "127.0.0.1", 0) as http,
+            serve(events, "127.0.0.1", 0) as ws,
+        ):
+            task = asyncio.create_task(
+                qq.listen(
+                    http_port=http.sockets[0].getsockname()[1], ws_port=ws.sockets[0].getsockname()[1]
+                )
+            )
             try:
                 await asyncio.wait_for(done.wait(), 8)
                 assert replies == ["你好🐷", "[CQ:at,qq=all]"] * 2
@@ -109,22 +144,28 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
 
     def request(req):
         if req.url.path == "/get_login_info":
-            return httpx.Response(200, json=dict(status="ok", retcode=0, data={"user_id": 10001 + wrong_account}))
+            return httpx.Response(
+                200, json=dict(status="ok", retcode=0, data={"user_id": 10001 + wrong_account})
+            )
         sent.append(req)
         if len(sent) == 1:
             return httpx.Response(200, json=dict(status="ok", retcode=0, data={"message_id": 11}))
         raise httpx.ReadTimeout("unknown")
 
     async def run():
-        async with httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)) as client:
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
             with pytest.raises(ValueError if wrong_account else httpx.ReadTimeout):
-                await qq.handle(binding, binding.incoming(EVENT), client)
-            await qq.handle(binding, binding.incoming(EVENT), client)
+                await qq.handle(binding, qq.route(binding, EVENT)[1], client)
+            await qq.handle(binding, qq.route(binding, EVENT)[1], client)
 
     asyncio.run(run())
     assert len(sent) == (0 if wrong_account else 2)
     with database() as db:
-        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == ("failed" if wrong_account else "unknown")
+        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == (
+            "failed" if wrong_account else "unknown"
+        )
 
     if not wrong_account:
         assert recent_history(binding.chat)[-1]["content"] == "你好🐷"
@@ -134,10 +175,11 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
 def local_client(sent):
     def request(req):
         data = {"user_id": 10001}
-        if req.url.path in ("/send_private_msg","/send_group_msg"):
+        if req.url.path in ("/send_private_msg", "/send_group_msg"):
             sent.append(json.loads(req.content)["message"][0]["data"]["text"])
             data = {"message_id": len(sent)}
         return httpx.Response(200, json=dict(status="ok", retcode=0, data=data))
+
     return httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request))
 
 
@@ -204,9 +246,11 @@ def test_unconfirmed_first_part_stays_out_of_recall(binding):
         return httpx.Response(200, json=dict(status="ok", retcode=0, data={"user_id": 10001}))
 
     async def run():
-        async with httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)) as client:
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
             with pytest.raises(httpx.ReadTimeout):
-                await qq.handle(binding, binding.incoming(EVENT), client)
+                await qq.handle(binding, qq.route(binding, EVENT)[1], client)
 
     asyncio.run(run())
     assert [m["role"] for m in recent_history(binding.chat)] == ["user"]
@@ -215,12 +259,13 @@ def test_unconfirmed_first_part_stays_out_of_recall(binding):
 
 def test_binding_hidden_only_in_web(binding, monkeypatch):
     from fastapi import HTTPException
-    from app import main
-    from app.services.conversation_history import append_user_message, conversation_page
-    from app.plugins import proactive
 
-    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
-        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    from app import main
+    from app.plugins import proactive
+    from app.services.conversation_history import append_user_message, conversation_page
+
+    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
     web = create_conversation("web")
     proactive.configure(binding.chat)
     assert not qq.bind_owner()
@@ -243,81 +288,192 @@ def test_binding_hidden_only_in_web(binding, monkeypatch):
 def test_persistent_inbox_and_redacted_trace(binding, monkeypatch):
     from app import channel_routes
 
-    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
-        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
     assert qq.bind_owner()
     item = ("one", "NEVER_LOG_BODY")
-    qq.enqueue(binding,item)
-    qq.enqueue(binding,item)
+    qq.enqueue(binding, item)
+    qq.enqueue(binding, item)
     assert channel_routes.snapshot()["queued"] == 1
 
     async def run():
         async with local_client([]) as client:
-            await qq.handle(binding,item,client)
-            qq.enqueue(binding,item)
+            await qq.handle(binding, item, client)
+            qq.enqueue(binding, item)
 
     asyncio.run(run())
     assert channel_routes.snapshot()["queued"] == 0
     rows = channel_routes.events(q="主号")["items"]
-    assert len(rows)==1 and rows[0]["parts"]==2 and rows[0]["ms"]["sent"]>=0
+    assert len(rows) == 1 and rows[0]["parts"] == 2 and rows[0]["ms"]["sent"] >= 0
     assert "NEVER_LOG_BODY" not in json.dumps(rows)
-    assert not channel_routes.events(q="",state="unknown")["items"]
+    assert not channel_routes.events(q="", state="unknown")["items"]
 
 
 def test_contact_scope_and_group_trigger(binding, monkeypatch):
-    from app.services import contacts
     from app import channel_routes as api
+    from app.services import contacts
     from app.services.conversation_history import conversation_page
 
-    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
-        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
     assert qq.bind_owner()
-    friend = api.add_contact(contacts.NewContact(scene="friend",peer="10003",alias="主号",enabled=True))["id"]
-    group = api.add_contact(contacts.NewContact(scene="group",peer="10004",alias="群",enabled=True))["id"]
-    contacts.remember(friend,"1","好友","PRIVATE_FRIEND")
-    contacts.remember(group,"1","群成员","PUBLIC_GROUP")
+    friend = api.add_contact(
+        contacts.NewContact(scene="friend", peer="10003", alias="主号", enabled=True)
+    )["id"]
+    group = api.add_contact(contacts.NewContact(scene="group", peer="10004", alias="群", enabled=True))[
+        "id"
+    ]
+    contacts.remember(friend, "1", "好友", "PRIVATE_FRIEND")
+    contacts.remember(group, "1", "群成员", "PUBLIC_GROUP")
     assert not conversation_page()
     f_event = EVENT | dict(user_id=10003)
-    g_event = f_event | dict(message_type="group",group_id=10004)
-    assert not qq.route(binding,g_event)
-    g_event["message"] = [dict(type="at",data=dict(qq="10001"))] + EVENT["message"]
-    traces=[]
-    def run(self,prompt,**kwargs):
-        assert kwargs["sandbox"]=="read-only" and kwargs["isolated"]
+    g_event = f_event | dict(message_type="group", group_id=10004)
+    assert not qq.route(binding, g_event)
+    g_event["message"] = [dict(type="at", data=dict(qq="10001"))] + EVENT["message"]
+    traces = []
+
+    def run(self, prompt, **kwargs):
+        assert kwargs["sandbox"] == "read-only" and kwargs["isolated"]
         traces.append(prompt)
         return CodexResult("收到")
-    monkeypatch.setattr(CodexRunner,"run",run)
-    monkeypatch.setattr(runtime,"generate_supervised_reply",lambda *a,**kw:pytest.fail("owner path"))
-    sent=[]
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    monkeypatch.setattr(runtime, "generate_supervised_reply", lambda *a, **kw: pytest.fail("owner path"))
+    sent = []
+
     async def execute():
         async with local_client(sent) as client:
-            for event in [f_event,g_event]:
-                target,item=qq.route(binding,event)
+            for event in [f_event, g_event]:
+                target, item = qq.route(binding, event)
                 assert target.guest
-                await qq.handle(target,item,client)
+                await qq.handle(target, item, client)
+
     asyncio.run(execute())
-    assert sent==["收到","收到"]
+    assert sent == ["收到", "收到"]
     assert "PUBLIC_GROUP" not in traces[0] and "PRIVATE_FRIEND" in traces[0]
     assert "PRIVATE_FRIEND" not in traces[1] and "PUBLIC_GROUP" in traces[1]
-    qq.recall_notice(g_event | dict(notice_type="group_recall"),binding.account)
+    qq.recall_notice(g_event | dict(notice_type="group_recall"), binding.account)
     assert not any("在吗" in m["body"] for m in api.contact_history(group))
-    api.edit_contact(friend,contacts.Policy(alias="停用",enabled=False))
-    assert not qq.route(binding,f_event)
+    api.edit_contact(friend, contacts.Policy(alias="停用", enabled=False))
+    assert not qq.route(binding, f_event)
 
 
 def test_reminders_respect_local_hours_and_wait(binding):
-    from app.services import contacts
     from datetime import datetime
 
-    policy = contacts.NewContact(peer="12345",scene="friend",alias="A",enabled=True,
-                                 start=0,end=24,proactive=True,idle=15)
-    sid=contacts.upsert(binding.account,policy)
-    contacts.remember(sid,"123","好友","hello")
+    from app.services import contacts
+
+    policy = contacts.NewContact(
+        peer="12345", scene="friend", alias="A", enabled=True, start=0, end=24, proactive=True, idle=15
+    )
+    sid = contacts.upsert(binding.account, policy)
+    contacts.remember(sid, "123", "好友", "hello")
     with database() as db:
         db.execute("UPDATE channel_history SET created=unixepoch()-1800")
-    assert len(contacts.reminders(binding.account))==1
-    contacts.remember(sid,"124","Casper","hi")
+    assert len(contacts.reminders(binding.account)) == 1
+    contacts.remember(sid, "124", "Casper", "hi")
     with database() as db:
         db.execute("UPDATE channel_history SET created=unixepoch()-1800")
     assert not contacts.reminders(binding.account)
-    assert contacts.Policy(alias="A",start=22,end=7).quiet(datetime(2026,1,1,12))
+    assert contacts.Policy(alias="A", start=22, end=7).quiet(datetime(2026, 1, 1, 12))
+
+
+def test_mixed_images_and_files(binding, monkeypatch):
+    from app import qq_media
+    from app.services.attachments import get_attachment
+
+    mixed = EVENT | dict(
+        message=[
+            {"type": "image", "data": {"file": "test.png"}},
+            {"type": "face", "data": {"id": 14}},
+            *EVENT["message"],
+            {"type": "file", "data": {"file_id": "abc", "name": "hello.txt"}},
+        ]
+    )
+    target, incoming = qq.route(binding, mixed)
+    assert target == binding and incoming[1] == "[图片][QQ表情 14]在吗[文件]"
+    assert not qq_media.references(mixed, False, False)
+    refs = qq_media.references(mixed, True, True)
+    calls = []
+
+    async def download(url):
+        return b"hello" if url == "text" else b"\x89PNG\r\n\x1a\nmock"
+
+    monkeypatch.setattr(qq_media, "download", download)
+
+    def request(req):
+        calls.append(req.url.path)
+        url = "image" if req.url.path == "/get_image" else "text"
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data={"url": url}))
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            ids, extra = await qq_media.receive(client, binding, refs)
+            assert not extra and len(ids) == 2
+            assert get_attachment(ids[0])["media_type"] == "image/png"
+            assert get_attachment(ids[1])["name"] == "hello.txt"
+
+    asyncio.run(run())
+    assert calls == ["/get_image", "/get_private_file_url"]
+
+
+def test_look_requires_match_and_respects_frequency(binding, monkeypatch):
+    from app import qq_account
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    with database() as db:
+        db.execute(
+            "INSERT INTO qq_looks(account,nickname,signature,avatar,enabled) VALUES (?, 'Demo', '', '',1)",
+            (binding.account,),
+        )
+    changed = []
+
+    def request(req):
+        if req.url.path == "/set_qq_profile":
+            changed.append(json.loads(req.content))
+            data = None
+        else:
+            data = dict(user_id=10001, nickname="Demo" if changed else "Before")
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data=data))
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            assert await qq_account.apply(client)
+            assert not await qq_account.apply(client)
+
+    asyncio.run(run())
+    assert changed == [{"nickname": "Demo"}]
+    assert qq_account.looks()["last"]["result"] == "confirmed"
+
+
+def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
+    from app.services import contacts
+
+    root = tmp_path / "checkouts"
+    work = root / "demo"
+    (work / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "other"))
+    person = contacts.NewContact(
+        alias="测试", peer="10009", scene="friend", enabled=True, workspace="demo"
+    )
+    with pytest.raises(ValueError):
+        contacts.upsert(binding.account, person.model_copy(update={"scene": "group"}))
+    contacts.upsert(binding.account, person)
+    with database() as db:
+        row = contacts.settings(db, binding.account, "friend", "10009")
+    runs = []
+
+    def run(self, prompt, **options):
+        runs.append((self.workdir, options["sandbox"], options["collaboration"]))
+        return CodexResult("完成")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    asyncio.run(contacts.guest_turn(row, "1", "改一下", "好友"))
+    asyncio.run(contacts.guest_turn(row, "2", "/委派 开工", "好友"))
+    assert runs[0][1:] == ("read-only", False)
+    assert runs[1] == (work.resolve(), "workspace-write", True)

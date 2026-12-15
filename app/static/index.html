@@ -151,7 +151,11 @@
             <small id="qqTriggerHint">默认仅在群内被 @ 时响应。群成员不能继承私聊权限。</small>
             <label>模型<input name="model" maxlength="60" placeholder="沿用本机 Codex"></label>
             <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
-            <small>0 表示不限轮数。好友和群聊无电脑操作权限。</small>
+            <small>0 表示不限轮数。普通对话无电脑操作权限。</small>
+            <label id="qqWorkspace">协作副本<select name="workspace" aria-label="协作副本"><option value="">禁止派工</option></select></label>
+            <small id="qqWorkspaceHint">仅可信好友可授权。用 /委派 发起任务，可运行本机命令。工作区限制写入范围，不隔离全部文件读取。群聊不能派工。</small>
+            <label><input name="media" type="checkbox">允许收发图片</label>
+            <label><input name="files" type="checkbox">允许收发文本文件</label>
             <label><input name="remember" type="checkbox">保留独立聊天记录</label>
             <label>保留天数<input name="days" type="number" min="1" max="365" required></label>
             <details><summary>主动联系与安静时段</summary>
@@ -179,7 +183,20 @@
           <div id="qqEvents"></div>
           <div class="qqActions"><button class="ghost" id="qqCopy">复制选中</button><button class="ghost" id="qqMore" hidden>更早记录</button></div>
         </section>
-        <section data-pane="账号"><div id="qqAccount"></div></section>
+        <section data-pane="账号">
+          <div id="qqAccount"></div>
+          <div id="qqLooks"></div>
+          <form id="qqLookForm" class="qqCard">
+            <strong>小号装扮</strong>
+            <small>留空的项目维持原样。保存后可预览，不会立即修改。</small>
+            <input aria-label="昵称" name="nickname" maxlength="24" placeholder="昵称">
+            <input aria-label="签名" name="signature" maxlength="100" placeholder="个性签名">
+            <label>头像<input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"></label>
+            <label><input type="checkbox" name="automatic" value="true">允许自动轮换这套装扮</label>
+            <small>仅从勾选的方案中轮换，每天最多自动切换一次。移除方案即退出轮换。</small>
+            <button class="primary">保存方案</button>
+          </form>
+        </section>
         <small role="status" id="qqFeedback"></small>
       </div>
     </dialog>

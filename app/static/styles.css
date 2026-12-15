@@ -830,3 +830,13 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqEdit :is(input:not([type=checkbox]),textarea) { width:70%; min-height:44px; border-radius:14px; padding:8px 12px; }
 #qqEdit details > label { margin-block:10px; }
 #qqHistory p { margin:0; white-space:pre-wrap; }
+
+#qqLookForm input:not([type=checkbox]) { max-width:100%; min-height:44px; padding:8px 12px; border-radius:14px; }
+#qqLooks { display:grid; gap:10px; }
+#qqLooks img { object-fit:cover; border-radius:50%; }
+#channelSheet #qqFeedback:not(:empty) { position:sticky; bottom:0; padding:12px; background:var(--panel,Canvas); border-radius:16px; }
+
+#qqLookForm input[type=file] { width:75%; }
+#qqAccount { padding:12px 14px; background:color-mix(in srgb,var(--panel,Canvas) 72%,transparent); border-radius:18px; }
+#qqAccount p { margin:0; }
+#qqWorkspace .choice-field { width:65%; }

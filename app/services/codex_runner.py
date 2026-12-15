@@ -40,6 +40,8 @@ class CodexRunner:
         reasoning_effort: str = "",
         search: Literal["auto", "required"] | None = None,
         isolated: bool = False,
+        collaboration: bool = False,
+        images: list[bytes] | None = None,
     ) -> CodexResult:
         executable = shutil.which(self.executable)
         if executable is None:
@@ -64,29 +66,71 @@ class CodexRunner:
             ]
             env = None
             if isolated:
-                if sandbox != "read-only" or search:
+                if (not collaboration and sandbox != "read-only") or search:
                     raise ValueError("Guest runs must be chat only")
-                command.extend(["--ignore-user-config", "--disable", "shell_tool",
-                                "-c", "project_doc_max_bytes=0", "-c", "memories.use_memories=false",
-                                "-c", 'web_search="disabled"'])
-                env = {k:v for k,v in os.environ.items() if k.upper() in {
-                    "PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","USERPROFILE","HOME",
-                    "APPDATA","LOCALAPPDATA","CODEX_HOME","TEMP","TMP","SYSTEMDRIVE","PROGRAMFILES"}}
+                if not collaboration:
+                    command.extend(["--disable", "shell_tool"])
+                elif os.name == "nt":
+                    # Match the local Windows sandbox implementation while retaining workspace-write.
+                    command.extend(["-c", 'windows.sandbox="elevated"'])
+                command.extend(
+                    [
+                        "--ignore-user-config",
+                        "-c",
+                        "project_doc_max_bytes=0",
+                        "-c",
+                        "memories.use_memories=false",
+                        "-c",
+                        'web_search="disabled"',
+                    ]
+                )
+                env = {
+                    k: v
+                    for k, v in os.environ.items()
+                    if k.upper()
+                    in {
+                        "PATH",
+                        "PATHEXT",
+                        "SYSTEMROOT",
+                        "WINDIR",
+                        "COMSPEC",
+                        "USERPROFILE",
+                        "HOME",
+                        "APPDATA",
+                        "LOCALAPPDATA",
+                        "CODEX_HOME",
+                        "TEMP",
+                        "TMP",
+                        "SYSTEMDRIVE",
+                        "PROGRAMFILES",
+                    }
+                }
             if search or isolated:
                 command.append("--ephemeral")
             if model:
                 command.extend(["--model", model])
             if reasoning_effort:
-                command.extend([
-                    "--config",
-                    f'model_reasoning_effort="{reasoning_effort}"',
-                ])
+                command.extend(
+                    [
+                        "--config",
+                        f'model_reasoning_effort="{reasoning_effort}"',
+                    ]
+                )
+            if images:
+                from ..qq_media import image_name
+
+                for n, content in enumerate(images):
+                    file = Path(temp_dir) / (str(n) + image_name(content))
+                    file.write_bytes(content)
+                    command.extend(["--image", str(file)])
             command.append("-")
             try:
                 result = subprocess.run(
                     command,
                     input=prompt,
-                    cwd=temp_dir if isolated or search == "required" else self.workdir,
+                    cwd=temp_dir
+                    if (isolated and not collaboration) or search == "required"
+                    else self.workdir,
                     env=env,
                     capture_output=True,
                     text=True,
@@ -113,7 +157,9 @@ class CodexRunner:
             content = output_path.read_text(encoding="utf-8").strip()
             if not content:
                 raise RuntimeError("Codex 返回了空结果")
-            usage = next((e.get("usage") for e in reversed(events) if e.get("type") == "turn.completed"), None)
+            usage = next(
+                (e.get("usage") for e in reversed(events) if e.get("type") == "turn.completed"), None
+            )
             return CodexResult(content, _thread_id(events), usage)
 
 

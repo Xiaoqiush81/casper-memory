@@ -159,7 +159,10 @@ class CodexChatProvider:
                 turn_metrics.stamp("first")
             emit = on_delta
         if emit:
-            result = await asyncio.to_thread(stream_codex, prompt, self.runner, self.settings, self.mode, emit)
+            from .attachments import attachment_path
+            images = [str(attachment_path(key).resolve()) for item in history for key in item.get("images", [])]
+            result = await asyncio.to_thread(stream_codex, prompt, self.runner, self.settings, self.mode, emit,
+                                             **({"images":images} if images else {}))
         else:
             result = await asyncio.to_thread(
                 self.runner.run,

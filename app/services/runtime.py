@@ -85,7 +85,8 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     if len(attachments) > 4:
         raise ValueError("一轮最多 4 个附件，请先移除多余消息")
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
-    if images and settings.provider not in {'openai-compatible', 'openai-responses'}:
+    if images and settings.provider not in {'openai-compatible', 'openai-responses'} and not (
+            channel=="qq" and settings.provider=="codex-cli"):
         raise ValueError('本轮图片输入需要选择支持视觉的 API 模型；本机 Codex 图片适配尚未接入')
     saved_content = content
     if attachments:

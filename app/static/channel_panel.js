@@ -74,6 +74,8 @@ function edit(person, kind) {
   const fields = form.elements;
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
+  $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group";
+  fields.workspace.disabled = kind==="group";
   fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
   $("#qqEditTitle").textContent = (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
@@ -84,6 +86,7 @@ function edit(person, kind) {
     if (input.type==="checkbox") input.checked = !!values[key];
     else input.value = values[key];
   }
+  fields.workspace.dispatchEvent(new Event("change"));
   form.hidden = false;
   form.scrollIntoView({block:"start"});
 }
@@ -95,10 +98,13 @@ form.onsubmit = async event => {
   const input = form.elements;
   if (editing?.options.remember && !input.remember.checked && !confirm("关闭记忆会清除这个会话的本地记录，继续吗？")) return;
   const values = {...editing?.options,trigger:input.all.checked?"all":"mention"};
-  for (const key of ["alias","note","model","daily","days","idle","start","end","enabled","remember","proactive","wait_reply"]) {
+  for (const key of ["alias","note","model","daily","days","idle","start","end","enabled","remember","proactive","wait_reply","files","media"]) {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
+  values.workspace=scene==="friend" ? input.workspace.value : "";
+  if (values.workspace && values.workspace!==editing?.options.workspace &&
+      !confirm("允许这位可信好友通过 /委派 在 "+values.workspace+" 运行本机开发命令？")) return;
   if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
   const submit = form.querySelector(".primary");
   submit.disabled = true;
@@ -128,16 +134,38 @@ async function showHistory(c) {
 function contacts(data) {
   const peers = $("#qqPeers"), select = filters.elements.contact;
   peers.replaceChildren();
+  form.elements.workspace.replaceChildren(new Option("禁止派工",""),...data.workspaces.map(k=>new Option(k,k)));
   select.replaceChildren(new Option("全部联系人","0"));
   for (const c of data.contacts) {
     select.add(new Option(c.alias,c.id));
     const card = el("article",null,"qqCard");
     card.append(el("strong",c.alias + " · 尾号 " + c.suffix),el("small",c.owner ? "主号私聊" : c.note));
+    if (c.usage.rounds) {
+      const {rounds,inputs,cached,outputs}=c.usage;
+      card.append(el("small","今日 "+rounds+" 轮 · 输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
+        (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
+    }
     if (!c.owner) {
       card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);
+    }
+    if (c.enabled && (c.owner || c.options.media || c.options.files)) {
+      const upload=el("input");
+      upload.type="file";
+      upload.hidden=true;
+      upload.accept=[...(c.owner||c.options.media?[".png",".jpg",".jpeg",".webp"]:[]),
+        ...(c.owner||c.options.files?[".md",".txt",".csv",".json"]:[])].join(",");
+      upload.onchange=async()=>{
+        const file=upload.files[0];
+        if (!file || !confirm("将 "+file.name+" 发送给 "+c.alias+"（尾号 "+c.suffix+"）？")) return;
+        const formData=new FormData();
+        formData.append("file",file);
+        try { await api(base+"/contacts/"+c.id+"/upload",{method:"POST",body:formData});feedback("协议端已接收"); }
+        catch(e) {feedback(e.message);} finally {upload.value="";}
+      };
+      card.append(upload,button("发送附件",()=>upload.click()));
     }
     peers.append(card);
   }
@@ -155,7 +183,7 @@ async function refresh(full=false) {
     const state = !data.enabled ? "已停用" : !data.connected ? "未连接" : data.matched == null ?
       "已连接 · 等待核对" : data.matched ? "已连接 · 账号已核对" : "账号不匹配";
     $("#qqHealth").replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
-    if (full) contacts(data);
+    if (full || !$("#qqPeers").childElementCount) contacts(data);
   } catch(e) { if (e.name !== "AbortError") $("#qqHealth").textContent = e.message; }
   finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
 }
@@ -164,7 +192,59 @@ function stop() {
   snapshotRead?.abort();
   activeRead?.abort();
 }
-const select = panel(sheet,["联系人","控制台","账号"],name=>{ if (name==="控制台") events(); });
+const looksUrl = base+"/looks";
+async function looks() {
+  const target=$("#qqLooks");
+  try {
+    const data=await api(looksUrl);
+    target.replaceChildren();
+    if (data.last) target.append(el("small","上次修改 · "+when(data.last.happened)+" · "+
+      ({accepted:"已提交，资料待核对",confirmed:"昵称已核对",unknown:"结果待核对"}[data.last.result])+
+      " · 原昵称 "+data.last.previous_name));
+    for (const look of data.items) {
+      const card=el("article",null,"qqCard");
+      card.append(el("strong",look.nickname || "沿用昵称"),el("small",look.signature || "沿用签名"),
+        el("small",look.enabled?"允许自动轮换":"仅手动"));
+      if (look.avatar) {
+        const image = el("img");
+        image.alt="头像预览";
+        image.width=image.height=68;
+        card.append(image);
+        api("/api/attachments/"+look.avatar,{responseType:"blob"}).then(blob=>{
+          const src=URL.createObjectURL(blob);
+          image.onload=image.onerror=()=>URL.revokeObjectURL(src);
+          image.src=src;
+        }).catch(()=>{ image.alt="头像暂不可用"; });
+      }
+      async function change(remove) {
+        if (!confirm(remove?"移除这套方案？":"确认将这套资料应用到当前 QQ 小号？")) return;
+        try {
+          await api(looksUrl+"/"+look.id+(remove?"":"/apply"),{method:remove?"DELETE":"POST"});
+          await looks();
+        } catch(e) {feedback(e.message);}
+      }
+      const actions=el("div",null,"qqActions");
+      actions.append(button("移除",()=>change(true)),button("应用",()=>change(false)));
+      card.append(actions);
+      target.append(card);
+    }
+  } catch(e) {feedback(e.message);}
+}
+$("#qqLookForm").onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.currentTarget, data=new FormData(form);
+  if (!data.get("avatar")?.name) data.delete("avatar");
+  try {
+    await api(looksUrl,{method:"POST",body:data});
+    form.reset();
+    await looks();
+    feedback("已保存方案");
+  } catch(e) {feedback(e.message);}
+};
+const select = panel(sheet,["联系人","控制台","账号"],name=>{
+  if (name==="控制台") events();
+  if (name==="账号") looks();
+});
 filters.onsubmit = event => {event.preventDefault(); events();};
 $("#qqMore").onclick = () => events(page);
 $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].map(input=>input.closest("article").querySelector("pre").textContent).join("\n\n"));
