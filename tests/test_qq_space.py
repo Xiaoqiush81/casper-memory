@@ -323,14 +323,31 @@ def owner_chat(scoped, monkeypatch):
     decisions = []
 
     async def decide(settings, history, system, **kwargs):
-        if "space.publish" not in system:
+        current = history[-1]["content"]
+        if "space.publish" not in system or current.endswith(
+            ("别发空间", "是什么意思？", "会写什么", "发空间」", "参考]\n帮我发空间")
+        ):
             return SupervisedReply(ProviderReply("普通聊天", "demo", "demo"))
+        if '"tools"' in system:
+            return SupervisedReply(
+                ProviderReply('{"tools":["space.publish"]}', "demo", "demo")
+            )
         assert kwargs["worker_mode"] == "disabled" and kwargs["lookup"] is None
         assert "MEMORY_CANDIDATE" not in system
         decisions.append(history)
         return SupervisedReply(
             ProviderReply(
-                '{"action":"call","name":"space.publish","args":{"content":"今天放晴了"}}',
+                json.dumps(
+                    {
+                        "action": "call",
+                        "name": "space.publish",
+                        "args": {
+                            "content": "今天放晴了",
+                            "readers": ["我"] if "只给我看" in current else [],
+                            "image": bool(history[-1].get("images")),
+                        },
+                    }
+                ),
                 "demo",
                 "demo",
             )
@@ -346,12 +363,17 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
 
     binding, sent, decisions = owner_chat
     home = create_conversation("网页")["id"]
-    turn = asyncio.run(runtime.run_turn(home, "爸爸，帮我发条QQ空间，只给我看：今天放晴了"))
+    turn = asyncio.run(
+        runtime.run_turn(home, "爸爸，帮我发条QQ空间，只给我看：今天放晴了")
+    )
     assert "已受理" in turn.message["content"] and not turn.worker_used
     assert "系统操作回执" not in turn.message["content"]
     assert "系统操作回执" in runtime.recent_history(home)[-1]["content"]
     assert sent == [
-        ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 16, "target_uins": [10002]})
+        (
+            "send_qzone_msg",
+            {"content": "今天放晴了", "ugc_right": 16, "target_uins": [10002]},
+        )
     ]
     replies = []
 
@@ -378,7 +400,9 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
     assert "仅自己可见" in replies[0]
     assert qq.owner_quote(binding, "123") == "把刚刚那个笑话发空间"
     assert qq.owner_quote(binding, "42") == replies[0]
-    assert qq.owner_quote(qq.Binding(binding.account, "99999", binding.chat), "42") is None
+    assert (
+        qq.owner_quote(qq.Binding(binding.account, "99999", binding.chat), "42") is None
+    )
     assert sent[-1] == ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 64})
 
 
@@ -406,10 +430,15 @@ def test_home_image_and_channel_isolation(owner_chat, monkeypatch):
     cfg = replace(runtime.active_chat_settings(), provider="codex-cli")
     monkeypatch.setattr(runtime, "active_chat_settings", lambda: cfg)
     file = save_attachment(io.BytesIO(b"\x89PNG\r\n\x1a\nfake"), "a.png")
-    asyncio.run(runtime.run_turn(home, "把这张图片发到空间", attachment_ids=[file["id"]]))
+    asyncio.run(
+        runtime.run_turn(home, "把这张图片发到空间", attachment_ids=[file["id"]])
+    )
     assert len(sent) == 1 and sent[0][1]["images"][0].startswith("base64://")
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "")
-    assert asyncio.run(runtime.run_turn(home, "帮我发空间")).message["content"] == "普通聊天"
+    assert (
+        asyncio.run(runtime.run_turn(home, "帮我发空间")).message["content"]
+        == "普通聊天"
+    )
     assert len(sent) == 1
 
 
@@ -423,7 +452,11 @@ def test_chat_space_scope_and_replay(owner_chat):
     sid = contacts.upsert(
         binding.account,
         contacts.NewContact(
-            alias="模拟好友", scene="friend", peer="10008", enabled=True, space_reader=True
+            alias="模拟好友",
+            scene="friend",
+            peer="10008",
+            enabled=True,
+            space_reader=True,
         ),
     )
 
@@ -431,18 +464,24 @@ def test_chat_space_scope_and_replay(owner_chat):
         return actions.offers("发空间，" + text, [], lambda db: active)
 
     def run(selected, **kwargs):
-        payload = {"action": "call", "name": "space.publish", "args": {"content": "晚安", **kwargs}}
+        payload = {
+            "action": "call",
+            "name": "space.publish",
+            "args": {"content": "晚安", "readers": ["我"], **kwargs},
+        }
         return asyncio.run(actions.dispatch(selected, "same", json.dumps(payload)))
 
-    assert not offer("只模拟不执行")
-    assert "未发布" in run(offer("所有人可见"))
-    assert "未发布" in run(offer("只给陌生人看"))
+    assert set(offer("只模拟不执行")) == {"space.publish"}
+    assert "未发布" in run(offer("所有人可见"), readers=["所有人"])
+    assert "未发布" in run(offer("只给陌生人看"), readers=["陌生人"])
     assert "没发" in run(offer("只给我看"), ugc_right=1)
-    assert "没有发布" in run(offer("带图"))
+    assert "没有发布" in run(offer("带图"), image=True)
     assert "变化" in run(offer("只给我看", False))
     selected = offer("只给模拟好友看")
-    contacts.upsert(binding.account, contacts.Policy(alias="模拟好友", enabled=True), sid)
-    assert "变化" in run(selected)
+    contacts.upsert(
+        binding.account, contacts.Policy(alias="模拟好友", enabled=True), sid
+    )
+    assert "变化" in run(selected, readers=["模拟好友"])
     assert not sent
     assert "已受理" in run(offer("只给我看"))
     assert sent[0][1]["target_uins"] == [10002]
@@ -475,7 +514,9 @@ def test_owner_recall_during_composition(owner_chat, monkeypatch):
 
     def request(req):
         assert req.url.path == "/get_login_info"
-        return httpx.Response(200, json={"retcode": 0, "status": "ok", "data": {"user_id": 10001}})
+        return httpx.Response(
+            200, json={"retcode": 0, "status": "ok", "data": {"user_id": 10001}}
+        )
 
     async def incoming():
         async with httpx.AsyncClient(
@@ -508,7 +549,9 @@ def test_profile_uses_live_info_not_login_cache(owner_chat, monkeypatch, fresh):
     monkeypatch.setattr(
         qq_account,
         "connection",
-        lambda: httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)),
+        lambda: httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ),
     )
     menu = actions.offers("想看粑粑自己换头像和名字！", [], lambda db: True)
     call = menu["profile.update"].execute
@@ -540,36 +583,50 @@ def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):
 
     def run(menu, key, args, req="turn"):
         return asyncio.run(
-            actions.dispatch(menu, req, json.dumps({"action": "call", "name": key, "args": args}))
+            actions.dispatch(
+                menu, req, json.dumps({"action": "call", "name": key, "args": args})
+            )
         )
 
-    assert not available("如何换头像？")
-    assert not available("不要改昵称")
-    assert not available("不要换个新的头像")
-    assert set(available("那粑粑给自己换个新的头像୯(*´ω｀*)୬粑粑自己设计和生成就好")) == {"profile.update"}
     change = available("想看粑粑自己换头像和名字")
-    assert set(change) == {"profile.update"}
-    assert "不完整" in run(change, "profile.update", {"nickname": "测试"})
-    assert "头像" in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look").text
+    for text in (
+        "如何换头像？",
+        "不要改昵称",
+        "不要换个新的头像",
+        "换个新的头像",
+        "完全不同的表述",
+    ):
+        assert set(available(text)) == set(change)
+    assert "不完整" in run(change, "profile.update", {"account": "123"})
+    assert (
+        "头像"
+        in run(available("请换头像"), "profile.update", {"avatar": "海月"}, "look").text
+    )
     assert sent[-1][0] == "set_qq_avatar"
-    assert "最近" in run(available("看看你的空间"), "space.read", {})
-    assert "已受理" in run(available("点赞你的空间最新一条说说"), "space.interact", {})
+    assert "最近" in run(available("看看你的空间"), "space.read", {"target": "小号"})
+    assert "已受理" in run(
+        available("点赞你的空间最新一条说说"),
+        "space.interact",
+        {"target": "小号", "post": "最新", "verb": "点赞"},
+    )
     assert sent[-1][0] == "like_qzone"
-    assert "唯一" in run(available("给小蓝发消息：早"), "message.send", {"text": "早"})
+    assert "唯一" in run(
+        available("给小蓝发消息：早"), "message.send", {"target": "小蓝", "text": "早"}
+    )
     contacts.upsert(
         binding.account,
         contacts.NewContact(alias="小蓝", scene="friend", peer="10005", enabled=True),
     )
     send = available("给小蓝发消息：早")
-    run(send, "message.send", {"text": "早"})
+    run(send, "message.send", {"target": "小蓝", "text": "早"})
     assert sent[-1] == (
         "send_private_msg",
         {"user_id": 10005, "message": [{"type": "text", "data": {"text": "早"}}]},
     )
-    assert "已处理" in run(send, "message.send", {"text": "早"})
+    assert "已处理" in run(send, "message.send", {"target": "小蓝", "text": "早"})
     qq_controls.save(qq_controls.Controls(messaging=False))
-    assert "权限" in run(send, "message.send", {"text": "早"}, "new")
-    assert not available("给小蓝发消息：早")
+    assert "权限" in run(send, "message.send", {"target": "小蓝", "text": "早"}, "new")
+    assert "message.send" not in available("给小蓝发消息：早")
 
 
 def test_actions_combine_once():
@@ -586,7 +643,9 @@ def test_actions_combine_once():
     menu = {key: actions.Action(key, "", record) for key in ("profile", "send")}
 
     def run(names):
-        raw = json.dumps({"calls": [{"action": "call", "name": n, "args": {}} for n in names]})
+        raw = json.dumps(
+            {"calls": [{"action": "call", "name": n, "args": {}} for n in names]}
+        )
         return asyncio.run(actions.dispatch(menu, "turn", raw))
 
     assert "未执行" in run(["profile", "profile"])
@@ -610,13 +669,22 @@ def test_avatar_preview_and_same_chat_confirmation(owner_chat, monkeypatch):
     other = create_conversation("另一个")["id"]
 
     async def decide(settings, history, system, **kwargs):
+        if '"tools"' in system:
+            name = (
+                "profile.preview"
+                if "好普" in history[-1]["content"]
+                else "profile.update"
+            )
+            return SupervisedReply(
+                ProviderReply(json.dumps({"tools": [name]}), "demo", "demo")
+            )
         preview = "profile.preview" in system
         assert preview or "profile.update" in system
         body = json.dumps(
             {
                 "action": "call",
                 "name": "profile.preview" if preview else "profile.update",
-                "args": {"avatar": "夕照" if preview else "本轮图片"},
+                "args": {"avatar": "夕照" if preview else "上次预览"},
             }
         )
         return SupervisedReply(ProviderReply(body, "demo", "demo"))
@@ -626,15 +694,32 @@ def test_avatar_preview_and_same_chat_confirmation(owner_chat, monkeypatch):
     assert not sent and "预览" in turn.message["content"]
     asset = turn.message["attachments"][0]["id"]
     assert attachment_path(asset).is_file()
-    assert not actions.offers("直接换", [], lambda db: True, chat=other)
-    assert not actions.offers("先别换", [], lambda db: True, chat=chat)
+    assert (
+        "上次预览"
+        not in actions.offers("直接换", [], lambda db: True, chat=other)[
+            "profile.update"
+        ].instructions
+    )
+    assert (
+        "上次预览"
+        in actions.offers("先别换", [], lambda db: True, chat=chat)[
+            "profile.update"
+        ].instructions
+    )
     done = asyncio.run(runtime.run_turn(chat, "没看见照片耶。直接换就好的！"))
     assert "新头像" in done.message["content"]
     assert [p for p, _ in sent] == ["set_qq_avatar"]
-    assert not actions.offers("直接换", [], lambda db: True, chat=chat)
+    assert (
+        "上次预览"
+        not in actions.offers("直接换", [], lambda db: True, chat=chat)[
+            "profile.update"
+        ].instructions
+    )
 
 
-def test_avatar_replacement_returns_actual_bytes_and_keeps_target(owner_chat, monkeypatch):
+def test_avatar_replacement_returns_actual_bytes_and_keeps_target(
+    owner_chat, monkeypatch
+):
     import base64
 
     from app.db import database
@@ -658,9 +743,21 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(owner_chat, mo
 
     async def decide(settings, history, system, **kwargs):
         assert "profile.update" in system
+        if '"tools"' in system:
+            return SupervisedReply(
+                ProviderReply('{"tools":["profile.update"]}', "demo", "demo")
+            )
         return SupervisedReply(
             ProviderReply(
-                '{"action":"call","name":"profile.update","args":{"avatar":"海月"}}', "demo", "demo"
+                json.dumps(
+                    {
+                        "action": "call",
+                        "name": "profile.update",
+                        "args": {"avatar": "夜巡猪幽灵·晴湾" if sent else "晴湾"},
+                    }
+                ),
+                "demo",
+                "demo",
             )
         )
 
@@ -671,24 +768,36 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(owner_chat, mo
     assert "profile.preview" in actions.offers(
         "先预览，给 QQ 换个夜巡猪幽灵头像", [], lambda db: True, chat=chat
     )
-    assert not actions.offers("先预览，给 QQ 换个头像", [old], lambda db: True, chat=chat)
+    assert (
+        "本轮图片"
+        in actions.offers("先预览，给 QQ 换个头像", [old], lambda db: True, chat=chat)[
+            "profile.update"
+        ].instructions
+    )
     waiting = asyncio.run(runtime.run_turn(chat, "换个夜巡猪幽灵头像"))
     assert "一分钟" in waiting.message["content"] and len(sent) == 1
     assert waiting.message["attachments"] and actions.offers(
         "直接换", [], lambda db: True, chat=chat
     )
-    assert not actions.offers("别换，重新设计一个然后换上？", [], lambda db: True, chat=chat)
-    assert not actions.offers("再换一个模型", [], lambda db: True, chat=chat)
     with database() as db:
         db.execute("UPDATE qq_changes SET happened=happened-61")
-    second = asyncio.run(runtime.run_turn(chat, "没看到哦 粑粑自己重新设计一个然后换上吧"))
+    second = asyncio.run(
+        runtime.run_turn(chat, "没看到哦 粑粑自己重新设计一个然后换上吧")
+    )
     assert "夜巡猪幽灵" in second.message["content"]
     assert len(sent) == 2
     for (route, payload), turn in zip(sent, [first, second], strict=True):
         assert route == "set_qq_avatar"
         wire = base64.b64decode(payload["file"].split("://")[1])
-        assert wire == attachment_path(turn.message["attachments"][0]["id"]).read_bytes()
-    assert not actions.offers("直接换", [], lambda db: True, chat=chat)
+        assert (
+            wire == attachment_path(turn.message["attachments"][0]["id"]).read_bytes()
+        )
+    assert (
+        "上次预览"
+        not in actions.offers("直接换", [], lambda db: True, chat=chat)[
+            "profile.update"
+        ].instructions
+    )
 
 
 def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
@@ -702,9 +811,18 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
 
     async def decide(settings, history, system, **kwargs):
+        if '"tools"' in system:
+            name = (
+                "profile.preview"
+                if "预览" in history[-1]["content"]
+                else "profile.update"
+            )
+            return SupervisedReply(
+                ProviderReply(json.dumps({"tools": [name]}), "demo", "demo")
+            )
         name = "profile.preview" if "profile.preview" in system else "profile.update"
         assert name in system and kwargs["worker_mode"] == "disabled"
-        value = "本轮图片" if "上一轮已绑定" in system else "海月"
+        value = "上次预览" if "上次预览" in system else "海月"
         return SupervisedReply(
             ProviderReply(
                 json.dumps({"action": "call", "name": name, "args": {"avatar": value}}),
@@ -723,3 +841,63 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
             assert sum(action == "set_qq_avatar" for action, _ in sent) == 1
 
     asyncio.run(run())
+
+
+def test_tool_selection_is_not_permission(owner_chat, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = owner_chat
+    home = create_conversation("隔离")["id"]
+    requests = []
+    choices = iter(
+        [
+            '{"tools":["space.publish"]}',
+            '{"action":"skip"}',
+            '{"tools":["unknown"]}',
+            '{"tools":["space.publish","space.publish"]}',
+            '{"action":"call","name":"space.publish","args":{"content":"不能直接发","readers":[]}}',
+            '{"tools":["space.publish"]}',
+            '{"action":"call","name":"profile.update","args":{"avatar":"海月"}}',
+        ]
+    )
+
+    async def decide(settings, history, system, **kwargs):
+        requests.append(system)
+        return SupervisedReply(ProviderReply(next(choices), "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    for _ in range(5):
+        result = asyncio.run(runtime.run_turn(home, "只是在引用「发空间」"))
+        assert "{" not in result.message["content"] and not sent
+    assert len(requests) == 7
+    assert '"tools"' in requests[0] and '"tools"' not in requests[1]
+
+
+def test_no_keyword_needed_for_delivery(owner_chat, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = owner_chat
+    home = create_conversation("工具选择")["id"]
+    responses = iter(
+        [
+            '{"tools":["space.publish"]}',
+            '{"action":"call","name":"space.publish","args":{"content":"云散啦","readers":[]}}',
+            "整理好了。\nFILE: 小记.txt\n云散啦\nEND_FILE",
+        ]
+    )
+
+    async def decide(settings, history, system, **kwargs):
+        return SupervisedReply(ProviderReply(next(responses), "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    asyncio.run(runtime.run_turn(home, "在我的小天地记一笔，云散啦"))
+    assert sent == [("send_qzone_msg", {"content": "云散啦", "ugc_right": 64})]
+    turn = asyncio.run(runtime.run_turn(home, "再留一份能带走的"))
+    assert turn.message["attachments"][0]["name"] == "小记.txt"
+    assert len(sent) == 1

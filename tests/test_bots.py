@@ -171,11 +171,11 @@ def test_outbound_only_bound_owner(bot, monkeypatch):
         menu = actions.offers("发到我的TG：晚安", [], lambda db: True)
         assert list(menu) == ["telegram.send"]
         call = menu["telegram.send"].execute
-        await call("one", {})
-        await call("one", {})
+        await call("one", {"text":"晚安"})
+        await call("one", {"text":"晚安"})
         assert bot.adapter.sent[1:] == [("12345", "晚安", False)]
         await routes.unlink("telegram")
-        assert "变化" in await call("two", {})
+        assert "变化" in await call("two", {"text":"晚安"})
         assert len(bot.adapter.sent) == 2
 
     asyncio.run(check())

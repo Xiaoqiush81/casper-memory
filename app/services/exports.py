@@ -9,10 +9,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from .attachments import save_attachment
 
-REQUEST = re.compile(
-    r"附件|文件|下载|导出|打包|卡片|图片|文档|表格|pdf|docx|zip|csv|txt|png|markdown|json|\.md\b",
-    re.IGNORECASE,
-)
 GUIDE = """
 当本轮明确要求交付文件时，先简短说明，再在回复末尾用以下独立行交付，每份一组，最多四份。不加代码围栏。
 FILE: 清单.md
