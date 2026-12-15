@@ -117,7 +117,7 @@ class CodexRunner:
                     ]
                 )
             if images:
-                from ..qq_media import image_name
+                from .attachments import image_name
 
                 for n, content in enumerate(images):
                     file = Path(temp_dir) / (str(n) + image_name(content))

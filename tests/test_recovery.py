@@ -97,11 +97,78 @@ def test_failed_migration_rolls_back_and_can_be_retried(tmp_path, monkeypatch):
     with pytest.raises(sqlite3.OperationalError, match="missing_table"):
         db.initialize(path)
     with closing(db.connect(path)) as conn:
-        assert not conn.execute("SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'").fetchone()
-        assert not conn.execute("SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)).fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'"
+        ).fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)
+        ).fetchone()
     file.write_text(sql, encoding="utf8")
     db.initialize(path)
     db.initialize(path)
     with closing(db.connect(path)) as conn:
-        assert conn.execute("SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'").fetchone()
-        assert conn.execute("SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)).fetchone()
+        assert conn.execute(
+            "SELECT 1 FROM pragma_table_info('conversations') WHERE name='probe'"
+        ).fetchone()
+        assert conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name=?", (file.name,)
+        ).fetchone()
+
+
+def test_home_and_bots_load_without_qq(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app"
+    shutil.copytree(
+        source,
+        tmp_path / "app",
+        ignore=shutil.ignore_patterns(
+            "qq*.py", "channel_routes.py", "space_post.py", "__pycache__", "static"
+        ),
+    )
+    (tmp_path / "app/static").mkdir()
+    (tmp_path / "config").mkdir()
+    shutil.copy(source.parent / "config/personality.default.json", tmp_path / "config")
+    env = dict(
+        os.environ,
+        CASPER_DATA_DIR=str(tmp_path / "data"),
+        CASPER_PERSONALITY_PATH=str(tmp_path / "test.json"),
+        CASPER_BOTS_ENABLED="0",
+        CASPER_QQ_ENABLED="0",
+        CASPER_CODEX_MODE="disabled",
+        CASPER_SEMANTIC="0",
+        CASPER_ACTION_PLUGINS="images,bots,space,account",
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import asyncio
+from app import main, db
+from app.bots import link
+from app.plugins import actions
+from app.services import runtime
+from app.services.conversation_history import create_conversation
+from app.services.orchestration import SupervisedReply
+from app.services.providers import ProviderReply
+db.initialize()
+import sys
+assert not any(name.startswith("app.qq") for name in sys.modules)
+assert not {"account", "space"} & actions.PLUGINS.keys()
+async def reply(*args,**kw):
+    return SupervisedReply(ProviderReply("OK","demo","demo"))
+runtime.generate_supervised_reply=reply
+turn=asyncio.run(runtime.run_turn(create_conversation("test")["id"],"hello"))
+assert turn.message["content"]=="OK"
+""",
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=30,
+    )

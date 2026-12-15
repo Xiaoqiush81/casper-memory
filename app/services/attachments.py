@@ -16,6 +16,18 @@ TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 
 
+def image_name(content):
+    if content.startswith((b"GIF87a", b"GIF89a")):
+        return "image.gif"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image.png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image.jpg"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image.webp"
+    raise ValueError("仅支持 PNG、JPEG、WebP")
+
+
 def attachment_path(identifier: str) -> Path:
     if not re.fullmatch(r'[a-f0-9]{64}', identifier):
         raise ValueError('无效附件 ID')

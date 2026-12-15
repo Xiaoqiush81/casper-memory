@@ -15,19 +15,16 @@ from websockets.exceptions import WebSocketException
 
 from . import qq_media
 from .db import database
-from .qq_events import group_key
-from .services import contacts, turn_metrics
+from .services.channel_events import group_key
+from .services import contacts, guest_chat, turn_metrics
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
-from .services.conversation_history import confirm_text, pending_messages
-from .services.reply_style import bubbles, qq_text
+from .services.conversation_history import pending_messages
+from .qq_delivery import deliver, result as result, send_part, status, verify_account
 from .services.runtime import run_turn
 from .services.social import group_interest
 
 log = logging.getLogger(__name__)
-status = {"connected": False, "checked": None, "matched": None}
-
-
 @dataclass(frozen=True)
 class Binding:
     account: str
@@ -243,40 +240,6 @@ def bind_owner():
                 (binding.account, binding.peer, binding.chat),
             ).fetchone()
         )
-
-
-def result(response):
-    data = response.raise_for_status().json()
-    if data["status"] != "ok" or data["retcode"] != 0:
-        raise ValueError("OneBot request failed")
-    return data["data"]
-
-
-async def verify_account(client, account):
-    login = result(await client.post("/get_login_info", json={}))
-    status.update(checked=time.time(), matched=str(login["user_id"]) == account)
-    if not status["matched"]:
-        raise ValueError("Wrong OneBot account")
-    return login
-
-
-async def send_part(client, binding, text):
-    await verify_account(client, binding.account)
-    if binding.guest:
-        binding.contact()
-    kind = "group" if binding.scene == "group" else "private"
-    receipt = result(
-        await client.post(
-            f"/send_{kind}_msg",
-            json={
-                ("group_id" if kind == "group" else "user_id"): int(binding.peer),
-                "message": [{"type": "text", "data": {"text": text}}],
-            },
-        )
-    )
-    if receipt.get("message_id") is None:
-        raise ValueError("No delivery receipt")
-    return receipt["message_id"]
 
 
 def reply_id(event):
@@ -502,7 +465,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         and contacts.delegated(incoming[1])
                     ):
                         trace.notify = notify
-                    turn = await contacts.guest_turn(
+                    turn = await guest_chat.guest_turn(
                         row,
                         mid,
                         text,
@@ -567,51 +530,16 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             return
         trace.data.pop("phase", None)
         failure = "unknown"
-        confirmed = 0
-        sticker = getattr(turn, "sticker", None)
-        only_sticker = sticker and turn.message["content"] == "[表情]"
-        for part in () if only_sticker else bubbles(turn.message):
-            if binding.guest:
-                if contacts.policy(binding.contact()) != policy:
-                    mark("failed")
-                    return
-                with database() as db:
-                    if not db.execute(
-                        "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
-                        key,
-                    ).fetchone():
-                        return
-            ack = await send_part(client, binding, qq_text(part))
-            trace.data.setdefault("acks", []).append(ack)
-            trace.stamp("first_ack")
-            # SQLite substr counts code points, including one per emoji.
-            confirmed += len(part) + (2 if confirmed else 0)
-            if binding.guest and not isolated_file:
-                contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
-            elif turn.message["id"]:
-                confirm_text(turn.message["id"], confirmed)
-        if not sticker and not binding.guest and turn.message.get("attachments"):
-            from fastapi import UploadFile
+        def still_sending(db):
+            return binding == owner() and db.execute(
+                "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
+                key,
+            ).fetchone()
 
-            from .qq_account import upload_to
-            from .services.attachments import attachment_path
-
-            def still_sending(db):
-                return binding == owner() and db.execute(
-                    "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
-                    key,
-                ).fetchone()
-
-            for item in turn.message["attachments"]:
-                with attachment_path(item["id"]).open("rb") as body:
-                    await upload_to(binding.contact()["id"], UploadFile(body, filename=item["name"]),
-                                    authorize=still_sending)
-                trace.stamp("first_ack")
-        if sticker and mark("sending"):
-            from .qq_stickers import send
-
-            trace.data.setdefault("acks", []).append(await send(client, binding, sticker))
-            trace.stamp("first_ack")
+        if not await deliver(client, binding, turn, key, trace, still_sending,
+                             policy=policy if binding.guest else None, isolated_file=isolated_file):
+            mark("failed")
+            return
         trace.stamp("sent")
         mark("sent", delivered=turn.message["id"])
     except (Exception, asyncio.CancelledError) as exc:

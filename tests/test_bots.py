@@ -8,7 +8,7 @@ from app.bots import routes
 from app.bots.link import Link, parts
 from app.bots.transport import Incoming, telegram_message
 from app.db import database, initialize
-from app.services import contacts, runtime, turn_metrics
+from app.services import contacts, guest_chat, runtime, turn_metrics
 
 
 class Fake:
@@ -92,7 +92,7 @@ def test_room_uses_guest_only(bot, monkeypatch):
         contacts.remember(row["id"], mid, speaker, text)
         return SimpleNamespace(message={"content": "公开回复", "breaks": []})
 
-    monkeypatch.setattr(contacts, "guest_turn", guest)
+    monkeypatch.setattr(guest_chat, "guest_turn", guest)
 
     async def check():
         await pair(bot)

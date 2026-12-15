@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import qq
+from . import HAS_QQ
 from .bots import routes
 from .db import database
 from .services import checkouts, contacts
@@ -31,8 +31,12 @@ class Person(BaseModel):
 
 
 def endpoints(db):
-    owner = qq.owner()
-    result = {"qq": (owner.account, owner.peer)} if owner.account and owner.peer else {}
+    result = {}
+    if HAS_QQ:
+        from .qq import owner
+        binding = owner()
+        if binding.account and binding.peer:
+            result["qq"] = (binding.account, binding.peer)
     for kind, link in routes.links.items():
         row = db.execute(
             "SELECT peer FROM bot_links JOIN channel_sessions ON owner_session=id WHERE bot_links.account=?",

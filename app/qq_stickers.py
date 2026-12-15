@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from . import qq, qq_account, qq_media
+from . import qq, qq_account, qq_controls, qq_media
 from .db import database
 from .services.animation import vision_asset
 from .services.attachments import (
@@ -19,9 +19,27 @@ from .services.attachments import (
 from .services.billing import record_usage
 from .services.chat_engine import active_chat_settings
 from .services.providers import generate_reply
-from .services.stickers import choices
+
 
 router = APIRouter(prefix="/api/channels/qq/stickers")
+
+
+def choices(account=None):
+    account = account or qq.owner().account
+    if not account:
+        return {}
+    with database() as db:
+        rules = qq_controls.read(account, db)
+        if not rules.stickers or not rules.playful:
+            return {}
+        return {
+            row["id"]: dict(row)
+            for row in db.execute(
+                """SELECT id,label,asset FROM qq_stickers WHERE account=? AND enabled AND label!=''
+            ORDER BY id LIMIT 32""",
+                (account,),
+            )
+        }
 
 
 class Tag(BaseModel):

@@ -268,7 +268,7 @@ async def save_look(
             body = await avatar.read(MAX_UPLOAD_BYTES + 1)
             encoded_image(body)
             await avatar.seek(0)
-            from .qq_media import image_name
+            from .services.attachments import image_name
 
             key = (await asyncio.to_thread(save_attachment, avatar.file, image_name(body)))["id"]
         except ValueError as exc:

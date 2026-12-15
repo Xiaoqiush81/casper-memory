@@ -16,17 +16,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import qq
+from . import HAS_QQ
 from .services import contacts
 from .services.conversation_history import is_channel_chat
-from .qq_account import router as account_router
-from .qq_jobs import router as jobs_router
 from .people import router as people_router
-from .qq_space import router as space_router
-from .qq_space_actions import router as space_actions
-from .channel_routes import router as channel_router
-from .qq_controls import router as controls_router
-from .qq_stickers import router as stickers_router
 from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
 from .db import database, initialize
@@ -87,7 +80,8 @@ from .services.theme import save_theme, theme_payload
 async def lifespan(_: FastAPI):
     initialize()
     tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain, bots.schedule))]
-    qq.connection.restore()
+    if HAS_QQ:
+        qq.connection.restore()
     bots.restore()
     try:
         yield
@@ -98,7 +92,8 @@ async def lifespan(_: FastAPI):
             with suppress(asyncio.CancelledError):
                 await task
         await bots.stop()
-        await qq.connection.stop()
+        if HAS_QQ:
+            await qq.connection.stop()
         await drain_turns()
 
 
@@ -118,15 +113,16 @@ app.include_router(memory_router, dependencies=api_dependencies)
 app.include_router(provider_router, dependencies=api_dependencies)
 app.include_router(push_router, dependencies=api_dependencies)
 app.include_router(plugin_router, dependencies=api_dependencies)
-app.include_router(channel_router, dependencies=api_dependencies)
 app.include_router(bots.router, dependencies=api_dependencies)
 app.include_router(people_router, dependencies=api_dependencies)
-app.include_router(controls_router, dependencies=api_dependencies)
-app.include_router(stickers_router, dependencies=api_dependencies)
-app.include_router(account_router, dependencies=api_dependencies)
-app.include_router(jobs_router, dependencies=api_dependencies)
-app.include_router(space_router, dependencies=api_dependencies)
-app.include_router(space_actions, dependencies=api_dependencies)
+
+
+if HAS_QQ:
+    from . import qq
+    from .channel_routes import qq_routers
+
+    for router in qq_routers():
+        app.include_router(router, dependencies=api_dependencies)
 
 
 @app.get("/api/health", dependencies=api_dependencies)

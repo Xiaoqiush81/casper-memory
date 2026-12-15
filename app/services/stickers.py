@@ -1,28 +1,15 @@
 """Bounded reply palette. The transport alone resolves native QQ identifiers."""
 
-import os
 import re
 
-from .. import qq_controls
-from ..db import database
+from .. import HAS_QQ
 
 
 def choices(account=None):
-    account = account or os.getenv("CASPER_QQ_ACCOUNT", "").strip()
-    if not account:
+    if not HAS_QQ:
         return {}
-    with database() as db:
-        rules = qq_controls.read(account, db)
-        if not rules.stickers or not rules.playful:
-            return {}
-        return {
-            row["id"]: dict(row)
-            for row in db.execute(
-                """SELECT id,label,asset FROM qq_stickers WHERE account=? AND enabled AND label!=''
-            ORDER BY id LIMIT 32""",
-                (account,),
-            )
-        }
+    from ..qq_stickers import choices as palette
+    return palette(account)
 
 
 def prompt(menu):

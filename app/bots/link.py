@@ -11,7 +11,7 @@ from datetime import datetime
 import aiohttp
 
 from ..db import database
-from ..services import contacts, runtime, turn_metrics
+from ..services import contacts, guest_chat, runtime, turn_metrics
 from ..services.conversation_history import confirm_text
 from ..services.reply_style import bubbles
 from .transport import Incoming, store_media
@@ -421,7 +421,7 @@ class Link:
                     turn.message = save_check_in(row["chat"], turn)
             elif group:
                 key = f"group:{peer}:{event.sender}:{remote}"
-                turn = await contacts.guest_turn(
+                turn = await guest_chat.guest_turn(
                     row, key, text, "群成员 " + event.sender
                 )
             elif guest:
@@ -442,7 +442,7 @@ class Link:
                             ).rowcount
                         )
 
-                turn = await contacts.guest_turn(
+                turn = await guest_chat.guest_turn(
                     row, "dm:" + remote, text, "好友", progress=phase
                 )
                 if turn is None:

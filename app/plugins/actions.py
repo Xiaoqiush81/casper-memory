@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from importlib import import_module
 
+from .. import HAS_QQ
+
 
 @dataclass(frozen=True)
 class Attachment:
@@ -35,12 +37,9 @@ class Action:
     description: str = ""
 
 
-PLUGINS = {
-    "images": ".image",
-    "bots": ".bot_message",
-    "space": ".space_post",
-    "account": ".qq_actions",
-}
+PLUGINS = {"images": ".image", "bots": ".bot_message"}
+if HAS_QQ:
+    PLUGINS.update(space=".space_post", account=".qq_actions")
 
 
 def offers(text, images, active, files=(), *, chat=None):

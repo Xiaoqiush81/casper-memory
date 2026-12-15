@@ -357,3 +357,14 @@ def owner_activity(payload: directory.Policy):
     )
     directory.upsert(binding.account, options, row["id"])
     return {"ok": True}
+
+
+def qq_routers():
+    from .qq_account import router as account_router
+    from .qq_jobs import router as jobs_router
+    from .qq_space import router as space_router
+    from .qq_space_actions import router as space_actions
+    from .qq_controls import router as controls_router
+    from .qq_stickers import router as stickers_router
+
+    return (router, account_router, jobs_router, space_router, space_actions, controls_router, stickers_router)

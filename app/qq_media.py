@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from .services.attachments import MAX_UPLOAD_BYTES, TYPES, save_attachment
+from .services.attachments import MAX_UPLOAD_BYTES, TYPES, image_name, save_attachment
 
 
 def references(event, enabled_images, enabled_files):
@@ -33,18 +33,6 @@ def references(event, enabled_images, enabled_files):
                 }
             )
     return refs[:4]
-
-
-def image_name(content):
-    if content.startswith((b"GIF87a", b"GIF89a")):
-        return "QQ.gif"
-    if content.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "QQ.png"
-    if content.startswith(b"\xff\xd8\xff"):
-        return "QQ.jpg"
-    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
-        return "QQ.webp"
-    raise ValueError("仅支持 PNG、JPEG、WebP")
 
 
 def validate_source(url):

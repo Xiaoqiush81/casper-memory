@@ -8,7 +8,7 @@ from websockets.asyncio.server import serve
 
 from app import qq
 from app.db import database, initialize
-from app.services import orchestration, runtime
+from app.services import guest_chat, orchestration, runtime
 from app.services.codex_runner import CodexResult, CodexRunner
 from app.services.codex_worker import configured_worker_mode
 from app.services.conversation_history import (
@@ -515,8 +515,8 @@ def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
         return CodexResult("完成")
 
     monkeypatch.setattr(CodexRunner, "run", run)
-    asyncio.run(contacts.guest_turn(row, "1", "改一下", "好友"))
-    asyncio.run(contacts.guest_turn(row, "2", "/委派 开工", "好友"))
+    asyncio.run(guest_chat.guest_turn(row, "1", "改一下", "好友"))
+    asyncio.run(guest_chat.guest_turn(row, "2", "/委派 开工", "好友"))
     assert runs[0][1:] == ("read-only", False)
     assert runs[1] == (work.resolve(), "workspace-write", True)
 
@@ -1255,7 +1255,7 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
 
     async def exercise():
         lock = asyncio.Lock()
-        monkeypatch.setitem(c.checkouts._locks, work.resolve(), lock)
+        monkeypatch.setitem(guest_chat.checkouts._locks, work.resolve(), lock)
         async with local_client([]) as client:
             for n in (2, 3):
                 async with lock:

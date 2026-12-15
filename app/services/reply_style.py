@@ -84,34 +84,6 @@ def reply_style():
     return ReplyStyle(int(row[0]) if row else 1, bool(caption))
 
 
-# QQ displays literal text. Keep code, URLs and emoticons intact.
-_QQ_MARKUP = re.compile(
-    r"^(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>[\s\S]*?)^(?P=fence)[ \t]*$"
-    r"|`(?P<inline>[^`\n]+)`"
-    r"|\[(?P<title>[^\]\n]+)\]\((?P<url>https?://[^\s)]+)\)"
-    r"|https?://[^\s]+"
-    r"|(?<!\w)__(?P<emphasis>[^\s_\n]+(?: [^_\n]+)?)__(?!\w)"
-    r"|\*\*(?=\S)(?P<strong>[^*\n]+?)(?<!\s)\*\*"
-    r"|^(?P<heading>#{1,6})[ \t]+(?=\S)",
-    re.MULTILINE,
-)
-
-
-def qq_text(text):
-    def plain(m):
-        if m["fence"]:
-            return m["body"].removesuffix("\n")
-        if m["url"]:
-            return m["title"] + " " + m["url"]
-        if m["heading"]:
-            return ""
-        if m["emphasis"] and m["emphasis"].isascii() and m["emphasis"].isidentifier():
-            return m[0]
-        return m["inline"] or m["strong"] or m["emphasis"] or m[0]
-
-    return _QQ_MARKUP.sub(plain, text) or text
-
-
 def bubbles(message):
     # The PWA's break offsets count UTF-16 code units, including emoji pairs.
     body = message["content"].encode("utf-16-le")
