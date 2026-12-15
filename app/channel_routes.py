@@ -15,6 +15,7 @@ from .config import ROOT
 from .db import database
 from .services import contacts as directory
 from .services.codex_worker import configured_worker_mode
+from .services.social import suggestion
 
 router = APIRouter(prefix="/api/channels/qq")
 
@@ -121,8 +122,9 @@ def snapshot():
             (binding.account,),
         ).fetchone()[0]
         contacts = db.execute(
-            """SELECT s.*,coalesce(p.options,'{}') options FROM channel_sessions s
-                                 LEFT JOIN channel_policy p ON p.session=s.id WHERE account=? ORDER BY s.id""",
+            """SELECT s.*,coalesce(p.options,'{}') options,g.seen,g.interested FROM channel_sessions s
+                                 LEFT JOIN channel_policy p ON p.session=s.id
+                                 LEFT JOIN group_observation g ON g.session=s.id WHERE account=? ORDER BY s.id""",
             (binding.account,),
         ).fetchall()
         totals = {
@@ -132,7 +134,8 @@ def snapshot():
             SELECT chat,count(DISTINCT e.seq) rounds,
                 count(DISTINCT e.seq) FILTER (WHERE e.event_id LIKE 'idle:%') greetings,
                 count(DISTINCT e.seq) FILTER (WHERE r.state='sent') sent,
-                count(DISTINCT e.seq) FILTER (WHERE r.state='failed') failed,
+                count(DISTINCT e.seq) FILTER (WHERE r.state='failed' AND
+                    coalesce(json_extract(e.details,'$.error'),'')!='Skipped') failed,
                 sum(json_extract(j.value,'$.input_tokens')) inputs,
                 CASE WHEN count(json_extract(j.value,'$.cached_input_tokens'))=count(j.value)
                      THEN sum(json_extract(j.value,'$.cached_input_tokens')) END cached,
@@ -162,6 +165,7 @@ def snapshot():
                 "note": r["note"],
                 "enabled": bool(r["enabled"]),
                 "owner": r["chat"] == binding.chat,
+                "observation": {"seen": r["seen"] or 0, "interested": r["interested"] or 0},
                 "usage": {k: v for k, v in totals.get(r["chat"], {}).items() if k != "chat"},
                 "suffix": r["peer"][-4:],
                 "options": json.loads(r["options"]),
@@ -184,7 +188,8 @@ def events(
     sql = """SELECT e.seq,e.arrived,e.details,r.state,s.alias
              FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
              JOIN channel_sessions s ON s.chat=e.chat
-             WHERE e.account=? AND (?=0 OR e.seq<?) AND (?='' OR r.state=?)
+             WHERE e.account=? AND (?=0 OR e.seq<?) AND (?='' OR CASE WHEN json_extract(e.details,'$.error')='Skipped'
+             THEN 'skipped' ELSE r.state END=?)
              AND (?=0 OR s.id=?) AND e.arrived>=?
              AND (?=0 OR json_extract(e.details,'$.worker')=1)
              AND (?=0 OR json_extract(e.details,'$.ms.sent')>=?)
@@ -219,7 +224,7 @@ def events(
                 seq=row["seq"],
                 arrived=row["arrived"],
                 alias=row["alias"],
-                state=row["state"],
+                state="skipped" if data.get("error") == "Skipped" else row["state"],
                 parts=len(data.get("acks", [])),
                 **{
                     k: data[k]
@@ -282,7 +287,10 @@ def contact_history(sid: int):
     with database() as db:
         settings = directory.settings(db, row["account"], row["scene"], row["peer"])
         return [
-            {k: r[k] for k in ("id", "speaker", "body", "created", "revision")}
+            {
+                **{k: r[k] for k in ("id", "speaker", "body", "created", "revision")},
+                "suggestion": suggestion(r["speaker"], r["body"]),
+            }
             for r in directory.history(db, sid, directory.policy(settings).days, 50)
         ]
 
@@ -315,6 +323,7 @@ def forget_contact(sid: int):
     guest(sid)
     with database() as db:
         db.execute("DELETE FROM channel_history WHERE session=?", (sid,))
+        db.execute("DELETE FROM group_observation WHERE session=?", (sid,))
     return {"ok": True}
 
 

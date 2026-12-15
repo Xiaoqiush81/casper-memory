@@ -5,7 +5,7 @@ import { panel } from "./panels.js?v=79";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
-const labels = { generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
+const labels = { skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
 const stages = { queue:"排队", context:"开始组装", model:"调用模型", ready:"模型就绪", first:"首字",
   completed:"模型结束", generated:"返回小家", saved:"回复入库", first_ack:"首段确认", sent:"全部确认", error:"异常" };
 const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
@@ -22,7 +22,7 @@ function record(row) {
   const details = el("details");
   const heading = [row.alias,labels[row.state],seconds(row.ms?.sent ?? row.ms?.error)].join(" · ");
   const lines = [when(row.arrived), labels[row.state] + " · 已确认 " + row.parts + " 段",
-    row.model, row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
+    row.model, row.state==="skipped" ? "" : row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
   for (const call of row.calls || []) {
     const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
@@ -76,14 +76,17 @@ function edit(person, kind) {
   }
   fields.idle.closest("details").open=owner;
   if(fields.space) {
-    fields.space.parentElement.hidden=$("#qqSpaceHint").hidden=kind==="group";
+    fields.space.closest("label").hidden=$("#qqSpaceHint").hidden=kind==="group";
     fields.space.value=person?.options.space || "off";
   }
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
   $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
   fields.workspace.disabled = kind==="group" || owner;
-  fields.sync_card.parentElement.hidden = fields.ambient.parentElement.hidden = fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
+  for (const field of [fields.sync_card,fields.ambient,fields.trigger || fields.all]) {
+    if(field) field.closest("label").hidden=kind!=="group";
+  }
+  $("#qqTriggerHint").hidden=kind!=="group";
   $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
     ...person,...person?.options,all:person?.options.trigger==="all"};
@@ -93,10 +96,16 @@ function edit(person, kind) {
     if (input.type==="checkbox") input.checked = !!values[key];
     else input.value = values[key];
   }
-  fields.workspace.dispatchEvent(new Event("change"));
+  for(const field of [fields.workspace,fields.trigger,fields.space]) field?.dispatchEvent(new Event("change"));
   form.hidden = false;
   form.scrollIntoView({block:"start"});
 }
+form.elements.trigger?.addEventListener("change",()=>{
+  const fields=form.elements;
+  const observe=scene==="group" && fields.trigger.value==="observe";
+  fields.proactive.disabled=observe;
+  if(observe) fields.proactive.checked=false;
+});
 $("#qqAdd").onclick = () => edit(null,"friend");
 $("#qqGroup").onclick = () => edit(null,"group");
 const directory = $("#qqDirectory");
@@ -143,11 +152,13 @@ form.onsubmit = async event => {
   event.preventDefault();
   const input = form.elements;
   if (editing?.options.remember && !input.remember.checked && !confirm("关闭记忆会清除这个会话的本地记录，继续吗？")) return;
-  const values = {...editing?.options,trigger:input.all.checked?"all":"mention"};
+  const trigger=input.trigger?.value || (input.all?.checked?"all":"mention");
+  const values = {...editing?.options,trigger:scene==="group"?trigger:"mention"};
   for (const key of ["alias","note","model","daily","days","idle","start","end","enabled","remember","proactive","wait_reply","files","media"]) {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
+  if(values.trigger==="observe") values.proactive=false;
   if (input.space) values.space=scene==="friend"?input.space.value:"off";
   values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
@@ -181,14 +192,15 @@ async function showHistory(c) {
     function entry(r) {
       const box=el("details"), n=saved.get(r.id);
       const who=group ? (n?.member ? "群成员 "+n.member : "本群") : "好友";
-      box.append(el("summary",n ? who+" · "+n.note : r.speaker+" · "+r.body.slice(0,60)),
+      box.append(el("summary",n ? who+" · "+n.note : (r.suggestion?"候选 · ":"")+r.speaker+" · "+r.body.slice(0,60)),
         el("small",when(r.created)),el("p",r.body));
       if (r.speaker==="Casper") return box;
       const text=el("textarea"), shared=el("input");
       text.maxLength=320;
       text.rows=3;
       text.placeholder="写下已确认的事实或偏好";
-      text.value=n?.note || "";
+      text.value=n?.note || r.suggestion || "";
+      if(!n && r.suggestion) box.append(el("small","本地提取的原话，确认后才会记住。请核对说话人和语境。"));
       shared.type="checkbox";
       shared.checked=n?.member==="";
       box.append(text);
@@ -241,6 +253,8 @@ function contacts(data) {
     if (c.owner) card.append(button(c.options.proactive?"主动联系 · 已开启":"主动联系 · 已关闭",()=>edit(c,c.scene)));
     if (!c.owner) {
       card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
+      if(c.options.trigger==="observe" && c.observation) card.append(el("small",
+        "观察累计 "+c.observation.seen+" 条 · 符合参与条件 "+c.observation.interested+" 条"));
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);

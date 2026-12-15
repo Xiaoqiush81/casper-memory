@@ -17,6 +17,7 @@ from . import qq_media
 from .qq_events import group_key
 from .db import database
 from .services import contacts, turn_metrics
+from .services.social import group_interest
 from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
@@ -101,10 +102,28 @@ def route(binding, event):
         return
     if group:
         mid = group_key(peer, sender, mid)
+        respond = mentioned or rules.trigger == "all"
+        if rules.trigger in {"observe", "selective"}:
+            reason = group_interest(
+                text,
+                mentioned,
+                addressed_elsewhere=any(p.get("type") in {"at", "reply"} for p in parts),
+            )
+            if rules.trigger == "observe":
+                with database() as db:
+                    db.execute(
+                        """INSERT INTO group_observation VALUES (?,1,?)
+                        ON CONFLICT(session) DO UPDATE SET seen=seen+1,
+                        interested=interested+excluded.interested""",
+                        (row["id"], int(bool(reason))),
+                    )
+                respond = False
+            else:
+                respond = bool(reason)
         info = event.get("sender")
         card = (info.get("card") or info.get("nickname") or "") if isinstance(info, dict) else ""
         text = "群成员 " + str(card)[:32].replace("\n", " ") + "（" + sender + "） · " + text
-        if rules.trigger == "mention" and not mentioned:
+        if not respond:
             if rules.ambient and rules.remember:
                 contacts.remember(row["id"], mid, "群成员", text)
             return
@@ -371,6 +390,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             if binding.guest or isolated_file or mid.startswith("idle:"):
                 row = binding.contact()
                 policy = contacts.policy(row)
+                if binding.scene == "group" and policy.trigger == "observe":
+                    mark("failed")
+                    return
                 with database() as db:
                     count = db.execute(
                         """SELECT count(*) FROM qq_events WHERE chat=?
@@ -416,10 +438,10 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     from .plugins.proactive import qq_check_in
 
                     turn = await qq_check_in(binding.chat)
-                    if turn is None:
-                        trace.data["error"] = "Skipped"
-                        mark("failed")
-                        return
+                if turn is None:
+                    trace.data["error"] = "Skipped"
+                    mark("failed")
+                    return
             else:
                 turn = await run_turn(binding.chat, text, channel="qq", attachment_ids=files)
         except InputTooLong:

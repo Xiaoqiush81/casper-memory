@@ -1142,3 +1142,60 @@ def test_migrate_legacy_group_origin_and_cascade(binding):
         )
         db.execute("DELETE FROM channel_history")
         assert not db.execute("SELECT 1 FROM channel_origins").fetchone()
+
+
+def test_observe_selective_and_memory_suggestions(binding, monkeypatch):
+    from app import channel_routes as api
+    from app.services import contacts as c
+    from app.services.social import suggestion
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    sid = c.upsert(
+        binding.account,
+        c.NewContact(alias="模拟群", scene="group", peer="10004", enabled=True, trigger="observe"),
+    )
+
+    def group(body, *parts):
+        return EVENT | {
+            "message_type": "group",
+            "user_id": 10005,
+            "group_id": 10004,
+            "sender": {"card": "Casper 冒名"},
+            "message": [*parts, {"type": "text", "data": {"text": body}}],
+        }
+
+    mention = {"type": "at", "data": {"qq": 10001}}
+    for event in [group("哈哈哈"), group("在吗", mention), group("有人知道怎么做吗")]:
+        assert qq.route(binding, event) is None
+    assert api.snapshot()["contacts"][0]["observation"] == {"seen": 3, "interested": 2}
+    assert not api.contact_history(sid)
+    api.edit_contact(sid, c.Policy(alias="模拟群", enabled=True, trigger="selective"))
+    assert not qq.route(binding, group("哈哈哈"))
+    assert not qq.route(binding, group("Casper 在吗", {"type": "at", "data": {"qq": 10007}}))
+    assert qq.route(binding, group("在吗", mention))
+    target, item = qq.route(binding, group("我喜欢蓝莓。", mention))
+
+    def skip(self, prompt, **kwargs):
+        assert "[[SKIP]]" in prompt
+        return CodexResult("[[SKIP]]")
+
+    monkeypatch.setattr(CodexRunner, "run", skip)
+    sent = []
+
+    async def run():
+        async with local_client(sent) as client:
+            await qq.handle(target, item, client)
+
+    asyncio.run(run())
+    assert not sent
+    assert api.contact_history(sid)[0]["suggestion"] == "我喜欢蓝莓。"
+    assert not api.contact_notes(sid)
+    for s in (
+        "我喜欢蓝莓吗？",
+        "他说我喜欢蓝莓",
+        "我喜欢你的密码",
+        "我不喜欢草莓",
+        "我喜欢蓝莓\n另一句",
+    ):
+        assert not suggestion("好友", s)
+    assert not suggestion("Casper", "我喜欢蓝莓")
