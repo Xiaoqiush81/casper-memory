@@ -11,6 +11,7 @@ from . import qq, qq_account
 from .db import database
 from .qq_media import encoded_image
 from .qq_space import PAGE, comment_key, key, read, resolve, rows, target
+from .services import contacts
 
 router = APIRouter(prefix="/api/channels/qq/space")
 
@@ -40,7 +41,7 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
             if authorize and not authorize(db):
-                raise HTTPException(409, "自主发布范围已变化")
+                raise HTTPException(409, "发布授权或可见范围已变化，未发送")
             if not db.execute(
                 """INSERT OR IGNORE INTO qq_space_actions
                     (account,request_id,action,state) VALUES (?,?,?,'unknown')""",
@@ -75,6 +76,28 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
         return {"state": state}
 
 
+def eligible_readers(db, binding):
+    readers = {0: (binding.peer, "小猪")}
+    for friend in db.execute(
+        """SELECT s.*,p.options FROM channel_sessions s JOIN channel_policy p ON s.id=p.session
+           WHERE s.account=? AND s.scene='friend' AND s.enabled AND s.peer<>?""",
+        (binding.account, binding.peer),
+    ):
+        if contacts.policy(friend).space_reader:
+            readers[friend["id"]] = (friend["peer"], friend["alias"])
+    return readers
+
+
+async def publish_post(request_id, account, content, readers=(), *, images=(), authorize=None):
+    # Never let the bridge choose its public default.
+    params = {"content": content, "ugc_right": 64}
+    if readers:
+        params.update(ugc_right=16, target_uins=[int(peer) for peer in dict.fromkeys(readers)])
+    if images:
+        params["images"] = images
+    return await submit(request_id, 0, account, "send_qzone_msg", params, authorize=authorize)
+
+
 @router.post("/publish")
 async def publish(
     request_id: Annotated[UUID, Form()],
@@ -83,18 +106,17 @@ async def publish(
 ):
     if not content.strip():
         raise HTTPException(400, "请填写正文")
-    # The bridge defaults to public. Manual posts and reviewed drafts stay private.
-    params = {"content": content.strip(), "ugc_right": 64}
+    images = []
     if image:
         limit = 5 * 1024 * 1024
         body = await image.read(limit + 1)
         if len(body) > limit:
             raise HTTPException(400, "图片不能超过 5 MB")
         try:
-            params["images"] = [encoded_image(body)]
+            images.append(encoded_image(body))
         except ValueError as exc:
             raise HTTPException(400, "图片格式无效") from exc
-    return await submit(request_id, 0, target(0), "send_qzone_msg", params)
+    return await publish_post(request_id, target(0), content.strip(), images=images)
 
 
 @router.post("/interact")

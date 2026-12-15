@@ -38,7 +38,18 @@ class TurnContext:
     system: str
     memories: list[dict]
     stats: dict
-    lookup: Callable[[str], str]
+    lookup: Callable[[str], str] | None
+
+
+def action_context(history, images, instructions):
+    """Outbound composition sees this chat only, without private recall or worker tools."""
+    current, stats = bounded_history(history[-7:], instructions)
+    for item in current:
+        item.pop("id", None)
+    if images:
+        current[-1]["images"] = images
+    stats.update(images_sent=len(images), parts=[], plugins={})
+    return TurnContext(current, instructions, [], stats, None)
 
 
 def build_system_context(core_memories: list[dict], project_instructions: str) -> str:

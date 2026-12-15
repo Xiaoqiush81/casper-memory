@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import qq
 from .db import database
-from .qq_space_actions import submit
+from .qq_space_actions import eligible_readers, publish_post
 from .services import contacts
 from .services.billing import record_usage
 from .services.chat_engine import active_chat_settings
@@ -28,15 +28,7 @@ def audience(db, binding, day):
     policy = contacts.policy(row)
     if not policy.auto_space or policy.quiet(now):
         return
-    readers = {0: (binding.peer, "小猪")}
-    for friend in db.execute(
-        """SELECT s.*,p.options FROM channel_sessions s JOIN channel_policy p ON s.id=p.session
-           WHERE s.account=? AND s.scene='friend' AND s.enabled AND s.peer<>?""",
-        (binding.account, binding.peer),
-    ):
-        if contacts.policy(friend).space_reader:
-            readers[friend["id"]] = (friend["peer"], friend["alias"])
-    return readers
+    return eligible_readers(db, binding)
 
 
 async def compose(settings, readers, now):
@@ -104,17 +96,16 @@ async def consider(binding):
             return
         if not set(post.readers) <= readers.keys():
             return
-        params = {"content": post.content, "ugc_right": 64}
-        if post.readers:
-            params.update(
-                ugc_right=16, target_uins=[int(readers[i][0]) for i in dict.fromkeys(post.readers)]
-            )
 
         def authorized(db):
             return qq.owner() == binding and audience(db, binding, day) == readers
 
-        result = await submit(
-            f"auto:{day}", 0, binding.account, "send_qzone_msg", params, authorize=authorized
+        result = await publish_post(
+            f"auto:{day}",
+            binding.account,
+            post.content,
+            [readers[i][0] for i in post.readers],
+            authorize=authorized,
         )
         state = result["state"]
     finally:

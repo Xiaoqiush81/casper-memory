@@ -491,7 +491,15 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     mark("failed")
                     return
             else:
-                turn = await run_turn(binding.chat, text, channel="qq", attachment_ids=files)
+                def active(db):
+                    return binding == owner() and db.execute(
+                        "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='generating'",
+                        key,
+                    ).fetchone() is not None
+
+                turn = await run_turn(
+                    binding.chat, text, channel="qq", attachment_ids=files, action_active=active
+                )
         except InputTooLong:
             trace.data["error"] = "InputTooLong"
             await send_part(client, binding, "这条消息太长了，还没执行。请拆成几条再发。")
@@ -592,7 +600,7 @@ def recall_notice(event, account):
         mid = group_key(peer, sender, mid)
     with database() as db:
         row = contacts.settings(db, account, "group" if group else "friend", peer)
-        if not row or row["chat"] == owner().chat:
+        if not row:
             return
         db.execute("DELETE FROM qq_inbox WHERE chat=? AND event_id=?", (row["chat"], mid))
         db.execute(

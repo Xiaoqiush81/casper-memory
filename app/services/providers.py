@@ -158,6 +158,8 @@ class CodexChatProvider:
             def on_delta(_delta):
                 turn_metrics.stamp("first")
             emit = on_delta
+        if not emit and any(item.get("images") for item in history):
+            emit = lambda _delta: None
         if emit:
             from .attachments import attachment_path
             images = [str(attachment_path(key).resolve()) for item in history for key in item.get("images", [])]

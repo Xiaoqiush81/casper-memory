@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from ..plugins import actions
 from . import turn_metrics
 from .attachments import get_attachment
 from .billing import check_budget, record_usage
@@ -19,7 +20,7 @@ from .conversation_history import (
 from .memory_extraction import split_candidate
 from .orchestration import capability_prompt, generate_supervised_reply
 from .reply_style import ReplyStyle, reply_style
-from .turn_context import prepare_context
+from .turn_context import action_context, prepare_context
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,11 @@ async def run_turn(
     content: str | None,
     channel: str = "home",
     attachment_ids: list[str] | None = None,
+    *,
+    action_active=None,
 ) -> RuntimeResult:
     with writing_chat(conversation_id):
-        return await _generate(conversation_id, content, channel, attachment_ids)
+        return await _generate(conversation_id, content, channel, attachment_ids, action_active)
 
 
 @contextmanager
@@ -94,7 +97,7 @@ def _stage(name):
         raise
 
 
-async def _generate(conversation_id, content, channel, attachment_ids) -> RuntimeResult:
+async def _generate(conversation_id, content, channel, attachment_ids, action_active) -> RuntimeResult:
     if channel not in DELIVERY:
         raise ValueError("未知的对话渠道")
     delivery = DELIVERY[channel]
@@ -112,8 +115,12 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     if len(attachments) > 4:
         raise ValueError("一轮最多 4 个附件，请先移除多余消息")
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
+    # Only authenticated home turns and verified owner transports supply authority.
+    if channel == "home":
+        action_active = lambda db: True
+    offered = actions.offers(content, images, action_active) if action_active else {}
     if images and settings.provider not in {'openai-compatible', 'openai-responses'} and not (
-            delivery.local_images and settings.provider=="codex-cli"):
+            (delivery.local_images or offered) and settings.provider=="codex-cli"):
         raise ValueError('本轮图片输入需要选择支持视觉的 API 模型；本机 Codex 图片适配尚未接入')
     saved_content = content
     if attachments:
@@ -126,9 +133,9 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
     style = delivery.style()
-    mode = configured_worker_mode(channel)
+    mode = "disabled" if offered else configured_worker_mode(channel)
     explicit = content.lstrip().startswith("/委派")
-    capabilities = capability_prompt(settings.provider, mode, explicit)
+    capabilities = actions.guidance(offered) if offered else capability_prompt(settings.provider, mode, explicit)
     if channel == "qq" and mode != "disabled":
         capabilities += (
             "\n这是绑定主号私聊。仅按本轮用户本人的请求执行电脑任务。"
@@ -137,10 +144,13 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
         )
     turn_metrics.stamp("context")
     with _stage("组装上下文"):
-        context = await asyncio.to_thread(
-            prepare_context, conversation_id, content, history, attachments, images, settings,
-            capabilities + style.instructions(),
-        )
+        if offered:
+            context = action_context(history, images, capabilities)
+        else:
+            context = await asyncio.to_thread(
+                prepare_context, conversation_id, content, history, attachments, images, settings,
+                capabilities + style.instructions(),
+            )
     if trace := turn_metrics.current.get():
         trace.data.update(user_id=user_id, estimated=context.stats.get("estimated_text_tokens"),
                           plugins=context.stats.get("plugins"))
@@ -176,6 +186,9 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
             lookup=context.lookup,
         )
     reply = supervised.reply
+    if offered:
+        receipt = await actions.dispatch(offered, user_id, reply.content)
+        reply.content = receipt or "这次没有执行。请说明要直接完成的操作。"
     if trace:
         trace.stamp("generated")
         trace.data.update(model=reply.model, worker=supervised.worker_used)

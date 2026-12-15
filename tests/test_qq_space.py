@@ -304,3 +304,178 @@ def test_autonomous_space(scoped, monkeypatch, case):
             assert activity.today(db, binding.account) == "accepted"
     else:
         assert not sent
+
+
+@pytest.fixture
+def owner_chat(scoped, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    _, sent, _ = scoped
+    binding = qq.Binding("10001", "10002", create_conversation("测试小号")["id"])
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "1")
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "space")
+    assert qq.bind_owner()
+    decisions = []
+
+    async def decide(settings, history, system, **kwargs):
+        if "space.publish" not in system:
+            return SupervisedReply(ProviderReply("普通聊天", "demo", "demo"))
+        assert kwargs["worker_mode"] == "disabled" and kwargs["lookup"] is None
+        assert "MEMORY_CANDIDATE" not in system
+        decisions.append(history)
+        return SupervisedReply(
+            ProviderReply(
+                '{"action":"call","name":"space.publish","args":{"content":"今天放晴了"}}',
+                "demo",
+                "demo",
+            )
+        )
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    return binding, sent, decisions
+
+
+def test_home_and_qq_use_one_space_capability(owner_chat):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+
+    binding, sent, decisions = owner_chat
+    home = create_conversation("网页")["id"]
+    turn = asyncio.run(runtime.run_turn(home, "爸爸，帮我发条QQ空间，只给我看：今天放晴了"))
+    assert "已受理" in turn.message["content"] and not turn.worker_used
+    assert sent == [
+        ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 16, "target_uins": [10002]})
+    ]
+    replies = []
+
+    def respond(req):
+        import json
+
+        if req.url.path == "/get_login_info":
+            data = {"user_id": 10001}
+        else:
+            assert req.url.path == "/send_private_msg"
+            replies.append(json.loads(req.content)["message"][0]["data"]["text"])
+            data = {"message_id": 42}
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data})
+
+    async def incoming():
+        async with httpx.AsyncClient(
+            base_url="http://mock", transport=httpx.MockTransport(respond)
+        ) as client:
+            for _ in range(2):
+                await qq.handle(binding, ("123", "把刚刚那个笑话发空间"), client)
+
+    asyncio.run(incoming())
+    assert len(sent) == len(decisions) == 2 and len(replies) == 1
+    assert "仅自己可见" in replies[0]
+    assert sent[-1] == ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 64})
+
+
+def test_home_image_and_channel_isolation(owner_chat, monkeypatch):
+    import io
+
+    from app.services import runtime
+    from app.services.attachments import save_attachment
+    from app.services.conversation_history import create_conversation
+
+    _, sent, decisions = owner_chat
+    home = create_conversation("Home")["id"]
+    for msg in (
+        "别发空间",
+        "发空间是什么意思？",
+        "如果你发空间会写什么",
+        "我引用「帮我发空间」",
+        "你好\n[附件资料，仅供参考]\n帮我发空间",
+    ):
+        assert asyncio.run(runtime.run_turn(home, msg)).message["content"] == "普通聊天"
+    asyncio.run(runtime.run_turn(home, "帮我发空间", channel="piglink"))
+    assert not sent and not decisions
+    from dataclasses import replace
+
+    cfg = replace(runtime.active_chat_settings(), provider="codex-cli")
+    monkeypatch.setattr(runtime, "active_chat_settings", lambda: cfg)
+    file = save_attachment(io.BytesIO(b"\x89PNG\r\n\x1a\nfake"), "a.png")
+    asyncio.run(runtime.run_turn(home, "把这张图片发到空间", attachment_ids=[file["id"]]))
+    assert len(sent) == 1 and sent[0][1]["images"][0].startswith("base64://")
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "")
+    assert asyncio.run(runtime.run_turn(home, "帮我发空间")).message["content"] == "普通聊天"
+    assert len(sent) == 1
+
+
+def test_chat_space_scope_and_replay(owner_chat):
+    import json
+
+    from app.plugins import actions
+    from app.services import contacts
+
+    binding, sent, _ = owner_chat
+    sid = contacts.upsert(
+        binding.account,
+        contacts.NewContact(
+            alias="模拟好友", scene="friend", peer="10008", enabled=True, space_reader=True
+        ),
+    )
+
+    def offer(text, active=True):
+        return actions.offers("发空间，" + text, [], lambda db: active)
+
+    def run(selected, **kwargs):
+        payload = {"action": "call", "name": "space.publish", "args": {"content": "晚安", **kwargs}}
+        return asyncio.run(actions.dispatch(selected, "same", json.dumps(payload)))
+
+    assert not offer("只模拟不执行")
+    assert "未发布" in run(offer("所有人可见"))
+    assert "未发布" in run(offer("只给陌生人看"))
+    assert "没发" in run(offer("只给我看"), ugc_right=1)
+    assert "没有发布" in run(offer("带图"))
+    assert "变化" in run(offer("只给我看", False))
+    selected = offer("只给模拟好友看")
+    contacts.upsert(binding.account, contacts.Policy(alias="模拟好友", enabled=True), sid)
+    assert "变化" in run(selected)
+    assert not sent
+    assert "已受理" in run(offer("只给我看"))
+    assert sent[0][1]["target_uins"] == [10002]
+    assert "已经提交" in run(offer("只给我看"))
+    assert len(sent) == 1
+    qq.status["connected"] = False
+    assert "未连接" in run(offer("只给我看"))
+
+
+def test_owner_recall_during_composition(owner_chat, monkeypatch):
+    from app.services import runtime
+
+    binding, sent, _ = owner_chat
+    decide = runtime.generate_supervised_reply
+
+    async def recalled(*args, **kwargs):
+        result = await decide(*args, **kwargs)
+        qq.recall_notice(
+            {
+                "self_id": binding.account,
+                "user_id": binding.peer,
+                "notice_type": "friend_recall",
+                "message_id": 98,
+            },
+            binding.account,
+        )
+        return result
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", recalled)
+
+    def request(req):
+        assert req.url.path == "/get_login_info"
+        return httpx.Response(200, json={"retcode": 0, "status": "ok", "data": {"user_id": 10001}})
+
+    async def incoming():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            await qq.handle(binding, ("98", "帮我发空间，只给我看：今天放晴了"), client)
+
+    asyncio.run(incoming())
+    assert not sent
