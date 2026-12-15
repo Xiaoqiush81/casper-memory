@@ -71,6 +71,8 @@ function edit(person, kind) {
   scene = kind;
   memoryRead?.abort();
   history.hidden = true;
+  closeDirectory();
+  if (directory) directory.hidden=!!person;
   form.reset();
   const fields = form.elements;
   const owner=!!person?.owner;
@@ -99,7 +101,46 @@ function edit(person, kind) {
 }
 $("#qqAdd").onclick = () => edit(null,"friend");
 $("#qqGroup").onclick = () => edit(null,"group");
-$("#qqCancel").onclick = () => {form.hidden=true;};
+const directory = $("#qqDirectory");
+let directoryRead;
+function closeDirectory(){
+  directoryRead?.abort();
+  if (!directory) return;
+  directory.open=false;
+  const search=directory.querySelector("input");
+  search.value="";
+  search.oninput=null;
+  directory.querySelector("div").replaceChildren();
+}
+directory?.querySelector("input").addEventListener("keydown",event=>{
+  if (event.key==="Enter") event.preventDefault();
+});
+if (directory) directory.ontoggle=async()=>{
+  if (!directory.open || editing) return closeDirectory();
+  const request=directoryRead=new AbortController();
+  const results=directory.querySelector("div"), search=directory.querySelector("input");
+  results.textContent="正在读取…";
+  try {
+    const people=await api(base+"/directory/"+scene,{signal:request.signal,cache:"no-store"});
+    if (request.signal.aborted) return;
+    function render(){
+      const query=search.value.trim().toLowerCase();
+      const matches=people.filter(p=>p.peer.includes(query)||p.alias.toLowerCase().includes(query));
+      results.replaceChildren(...matches.slice(0,30).map(p=>button((p.alias||"未备注")+" · "+p.peer,()=>{
+        form.elements.peer.value=p.peer;
+        form.elements.alias.value=p.alias;
+        form.elements.enabled.checked=false;
+        form.elements.workspace.value="";
+        closeDirectory();
+      })));
+      if (!matches.length) results.textContent="没有匹配的未添加对象";
+      if (matches.length>30) results.append(el("small","只显示前 30 项，请继续筛选"));
+    }
+    search.oninput=render;
+    render();
+  } catch(e){if(!request.signal.aborted) results.textContent=e.message;}
+};
+$("#qqCancel").onclick = () => {closeDirectory();form.hidden=true;};
 form.onsubmit = async event => {
   event.preventDefault();
   const input = form.elements;
@@ -119,6 +160,7 @@ form.onsubmit = async event => {
   submit.disabled = true;
   try {
     await api(editing?.owner ? base+"/owner/activity" : base+"/contacts"+(editing?"/"+editing.id:""),{method:editing?"PUT":"POST",body:JSON.stringify(values)});
+    closeDirectory();
     form.hidden = true;
     await refresh(true);
     feedback("已保存");
@@ -248,7 +290,7 @@ async function refresh(full=false) {
   const request = snapshotRead = new AbortController();
   try {
     const data = await api(base,{signal:request.signal});
-    if (data.matched===false) clearSpace();
+    if (data.matched===false) {closeDirectory();clearSpace();}
     const health=$("#qqHealth");
     const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
       data.matched===false ? "账号不匹配" : !data.connected ? "等待小号接入" :
@@ -261,6 +303,7 @@ async function refresh(full=false) {
         try{
           await api(base+"/connection",{method:"PUT",body:JSON.stringify({connect:!data.listening})});
           feedback("");
+          closeDirectory();
           clearSpace();
           await refresh();
         }catch(e){toggle.disabled=false;health.append(el("small",e.message));}
@@ -423,6 +466,7 @@ if (space) {
   tabs.push("空间");
 }
 const select = panel(sheet,tabs,name=>{
+  if (name!=="联系人") closeDirectory();
   if (name==="空间") showSpace();
   else clearSpace();
   if (name==="控制台") events();
@@ -434,6 +478,7 @@ $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].ma
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
+  closeDirectory();
   clearSpace();
   memoryRead?.abort();
   history.replaceChildren();

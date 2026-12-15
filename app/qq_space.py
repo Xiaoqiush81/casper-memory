@@ -2,7 +2,6 @@
 
 from hashlib import sha256
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from . import qq, qq_account
@@ -12,22 +11,12 @@ PAGE = 10
 
 
 async def read(action, **params):
-    account = qq.owner().account
-    try:
-        async with qq_account.connection() as client:
-            await qq.verify_account(client, account)
-            result = qq.result(
-                await client.post(
-                    "/get_qzone_" + action, json={"target_uin": int(account), **params}, timeout=12
-                )
-            )
-            if not qq.connection.active or not qq.status["connected"]:
-                raise HTTPException(409, "QQ 连接已断开")
-            if not isinstance(result, dict):
-                raise TypeError
-            return result
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(502, "空间暂时不可用，请核对小号连接和访问权限") from exc
+    data = await qq_account.read_account(
+        "get_qzone_" + action, {"target_uin": int(qq.owner().account), **params}
+    )
+    if not isinstance(data, dict):
+        raise HTTPException(502, "空间数据不完整，请稍后刷新")
+    return data
 
 
 def key(item):

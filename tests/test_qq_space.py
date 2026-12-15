@@ -46,7 +46,7 @@ def protocol(monkeypatch):
     def request(req):
         action = req.url.path[1:]
         calls.append(action)
-        if action != "get_login_info":
+        if action.startswith("get_qzone_"):
             assert b'"target_uin":10001' in req.content
         return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data[action]})
 
@@ -96,3 +96,27 @@ def test_space_rejects_account_switch_and_invalid_feed(protocol):
     qq.status["connected"] = False
     with pytest.raises(HTTPException):
         asyncio.run(space.posts(Response(), 0))
+
+
+def test_directory_filters_owner_duplicates_and_existing_contacts(protocol, tmp_path, monkeypatch):
+    from app.db import initialize
+    from app.services import contacts
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "p.json"))
+    initialize()
+    contacts.upsert("10001", contacts.NewContact(scene="friend", peer="10003", alias="已有"))
+    data, calls = protocol
+    data["get_friend_list"] = [
+        {"user_id": i, "remark": "备注", "nickname": "昵称", "extra": "secret"}
+        for i in [10001, 10002, 10003, 10004, 10004]
+    ]
+    data["get_group_list"] = [{"group_id": 10003, "group_name": "模拟群"}]
+    for scene, expected in (
+        ("friend", {"peer": "10004", "alias": "备注"}),
+        ("group", {"peer": "10003", "alias": "模拟群"}),
+    ):
+        response = Response()
+        assert asyncio.run(qq_account.directory(scene, response)) == [expected]
+        assert response.headers["cache-control"] == "no-store"
+    assert calls == ["get_login_info", "get_friend_list", "get_login_info", "get_group_list"]

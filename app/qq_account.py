@@ -5,15 +5,21 @@ import os
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from . import qq
 from .db import database
 from .qq_media import encoded_image
-from .services.attachments import MAX_UPLOAD_BYTES, TYPES, attachment_path, save_attachment
+from .services.attachments import (
+    MAX_UPLOAD_BYTES,
+    TYPES,
+    attachment_path,
+    save_attachment,
+)
 from .services.contacts import policy, settings
 
 router = APIRouter(prefix="/api/channels/qq")
@@ -36,6 +42,59 @@ def connection():
         timeout=30,
         headers={"Authorization": "Bearer " + token},
     )
+
+
+async def read_account(action, params):
+    """Fixed read actions chosen by the server, never passed through from the browser."""
+    try:
+        async with connection() as client:
+            await qq.verify_account(client, qq.owner().account)
+            data = qq.result(await client.post("/" + action, json=params, timeout=12))
+            if not qq.connection.active or not qq.status["connected"] or not qq.status["matched"]:
+                raise HTTPException(409, "QQ 连接已变化，请重新连接")
+            return data
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "读取失败，请核对小号连接和访问权限") from exc
+
+
+@router.get("/directory/{scene}")
+async def directory(scene: Literal["friend", "group"], response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    owner = qq.owner()
+    group = scene == "group"
+    data = await read_account("get_group_list" if group else "get_friend_list", {})
+    if not isinstance(data, list):
+        raise HTTPException(502, "无法读取通讯录")
+    with database() as db:
+        excluded = {
+            r[0]
+            for r in db.execute(
+                "SELECT peer FROM channel_sessions WHERE account=? AND scene=?",
+                (owner.account, scene),
+            )
+        }
+    excluded.add(owner.account)
+    if not group:
+        excluded.add(owner.peer)
+    result = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        peer = str(item.get("group_id" if group else "user_id", ""))
+        if (
+            peer in excluded
+            or not (peer.isascii() and peer.isdecimal() and 5 <= len(peer) <= 12)
+            or peer.startswith("0")
+        ):
+            continue
+        fields = ("group_remark", "group_name") if group else ("remark", "nickname")
+        alias = next(
+            (item[k].strip() for k in fields if isinstance(item.get(k), str) and item[k].strip()),
+            "",
+        )
+        result.append({"peer": peer, "alias": alias[:40]})
+        excluded.add(peer)
+    return result
 
 
 def upload_target(owner, sid, image):
