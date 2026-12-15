@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..db import database
 from ..qq_events import Origin
-from . import turn_metrics
+from . import checkouts, turn_metrics
 from .activity import Activity, recent_web_greeting
 from .channel_context import guest_prompt
 from .chat_engine import active_chat_settings
@@ -99,9 +99,10 @@ def workspaces():
     }
 
 
-def upsert(account, data, sid=None):
-    with database() as db:
-        db.execute("BEGIN IMMEDIATE")
+def upsert(account, data, sid=None, *, connection=None):
+    with (database() if connection is None else nullcontext(connection)) as db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         if data.workspace:
             scene = (
                 data.scene
@@ -203,12 +204,26 @@ def remember(sid, mid, speaker, text):
                 )
 
 
+def daily_count(db, sid):
+    return db.execute("""WITH ids AS (
+        SELECT ? AS id UNION SELECT session FROM person_accounts
+        WHERE person=(SELECT person FROM person_accounts WHERE session=?)
+    ) SELECT (SELECT count(*) FROM bot_deliveries WHERE session IN ids
+        AND arrived>=unixepoch('now','localtime','start of day','utc'))
+        + (SELECT count(*) FROM qq_events WHERE chat IN
+        (SELECT chat FROM channel_sessions WHERE id IN ids)
+        AND arrived>=unixepoch('now','localtime','start of day','utc'))""", (sid,sid)).fetchone()[0]
+
+
 def history(db, sid, days, limit=24):
     return db.execute(
         """SELECT id,speaker,body,created,event_id,token,revision FROM channel_history
         JOIN channel_sources ON history=id
-        WHERE session=? AND created>=unixepoch()-? ORDER BY id DESC LIMIT ?""",
-        (sid, days * 86400, limit),
+        WHERE session IN (SELECT ? UNION SELECT a.session FROM person_accounts a
+          JOIN channel_sessions s ON s.id=a.session WHERE s.enabled AND a.shared
+          AND a.person=(SELECT person FROM person_accounts WHERE session=? AND shared))
+        AND created>=unixepoch()-? ORDER BY id DESC LIMIT ?""",
+        (sid, sid, days * 86400, limit),
     ).fetchall()[::-1]
 
 
@@ -296,7 +311,6 @@ def delegated(text):
     return text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
 
 
-_locks = {}
 _slots = asyncio.Semaphore(3)
 
 
@@ -361,7 +375,7 @@ async def guest_turn(
         trace.stamp("ready")
     if task and progress and not progress("waiting"):
         return None
-    lock = _locks.setdefault(workdir, asyncio.Lock()) if task else nullcontext()
+    lock = checkouts.lock(workdir) if task else nullcontext()
     if task and trace and (lock.locked() or _slots.locked()):
         await trace.progress("waiting")
     async with lock, _slots:

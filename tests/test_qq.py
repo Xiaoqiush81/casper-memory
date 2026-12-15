@@ -211,6 +211,7 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
     monkeypatch.setattr(
         runtime, "generate_supervised_reply", orchestration.generate_supervised_reply
     )
+    monkeypatch.setattr(qq, "owner", lambda: binding)
     modes, sent = [], []
 
     def run(self, prompt, **options):
@@ -1254,7 +1255,7 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
 
     async def exercise():
         lock = asyncio.Lock()
-        monkeypatch.setitem(c._locks, work.resolve(), lock)
+        monkeypatch.setitem(c.checkouts._locks, work.resolve(), lock)
         async with local_client([]) as client:
             for n in (2, 3):
                 async with lock:

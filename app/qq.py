@@ -468,7 +468,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     mark("failed")
                     return
                 with database() as db:
-                    count = db.execute(
+                    count = contacts.daily_count(db, row["id"]) if binding.guest else db.execute(
                         """SELECT count(*) FROM qq_events WHERE chat=?
                         AND (? OR event_id LIKE 'idle:%')
                         AND arrived>=unixepoch('now','localtime','start of day','utc')""",

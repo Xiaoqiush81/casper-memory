@@ -1,0 +1,54 @@
+"""One writer per collaboration checkout. Only explicit local pairs allow patch transfer."""
+
+import asyncio
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+_locks = {}
+
+
+def lock(path):
+    return _locks.setdefault(Path(path).resolve(), asyncio.Lock())
+
+
+def destination(name):
+    base = os.getenv("CASPER_PROJECT_TARGETS")
+    if base:
+        root = Path(base).resolve()
+        target = (root / name).resolve()
+        if target.parent == root and (target / ".git").is_dir():
+            return target
+
+
+def git(path, *args, data=None):
+    result = subprocess.run(
+        ["git", "-C", str(path), *args],
+        input=data,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    return result.stdout
+
+
+def changes(path):
+    body = git(path, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--")
+    if len(body) > 8 * 1024 * 1024:
+        raise ValueError("改动超过 8 MB，请在电脑上检查")
+    return body, hashlib.sha256(body).hexdigest()
+
+
+def transfer(path, target, expected):
+    patch, digest = changes(path)
+    if not patch or expected != digest:
+        raise ValueError("改动已变化，请重新预览")
+    if path == target or git(path, "rev-parse", "HEAD") != git(
+        target, "rev-parse", "HEAD"
+    ):
+        raise ValueError("两份项目的基准版本不同")
+    if git(target, "status", "--porcelain"):
+        raise ValueError("目标有未提交的内容，请先处理")
+    git(target, "apply", "--check", "-", data=patch)
+    git(target, "apply", "-", data=patch)

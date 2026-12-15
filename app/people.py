@@ -1,0 +1,200 @@
+"""Only explicit panel links connect external friend accounts. Owners never join."""
+
+import asyncio
+import subprocess
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import qq
+from .bots import routes
+from .db import database
+from .services import checkouts, contacts
+
+router = APIRouter(prefix="/api/channels/people")
+
+
+class Person(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: str = ""
+    alias: str = Field(min_length=1, max_length=40)
+    note: str = Field(default="", max_length=500)
+    accounts: dict[str, str] = Field(min_length=1, max_length=3)
+    enabled: bool = False
+    remember: bool = True
+    shared: bool = False
+    daily: int = Field(default=30, ge=0, le=500)
+    days: int = Field(default=30, ge=1, le=365)
+    workspace: str = ""
+    model: str = ""
+
+
+def endpoints(db):
+    owner = qq.owner()
+    result = {"qq": (owner.account, owner.peer)} if owner.account and owner.peer else {}
+    for kind, link in routes.links.items():
+        row = db.execute(
+            "SELECT peer FROM bot_links JOIN channel_sessions ON owner_session=id WHERE bot_links.account=?",
+            (link.account,),
+        ).fetchone()
+        if row:
+            result[kind] = (link.account, row[0])
+    return result
+
+
+@router.get("")
+def people():
+    with database() as db:
+        sources = endpoints(db)
+        kinds = {account: kind for kind, (account, _) in sources.items()}
+        result = {}
+        for (
+            row
+        ) in db.execute("""SELECT s.*,p.options,a.person,a.shared FROM person_accounts a
+            JOIN channel_sessions s ON s.id=a.session JOIN channel_policy p ON p.session=s.id"""):
+            kind = kinds.get(row["account"])
+            person = result.setdefault(
+                row["person"],
+                dict(
+                    id=row["person"],
+                    accounts={},
+                    shared=bool(row["shared"]),
+                    **contacts.policy(row).model_dump(
+                        include=set(Person.model_fields) - {"id", "shared", "accounts"}
+                    ),
+                ),
+            )
+            if kind:
+                person["accounts"][kind] = row["peer"]
+            else:
+                person["offline"] = True
+            person["enabled"] &= bool(row["enabled"])
+        return {
+            "channels": list(sources),
+            "people": list(result.values()),
+            "workspaces": list(contacts.workspaces()),
+        }
+
+
+@router.put("")
+def save(data: Person):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        sources = endpoints(db)
+        person = data.id or uuid4().hex
+        old = {
+            r["id"]: r
+            for r in db.execute(
+                """SELECT s.* FROM person_accounts a
+            JOIN channel_sessions s ON s.id=a.session WHERE a.person=?""",
+                (person,),
+            )
+        }
+        if data.id and not old:
+            raise HTTPException(409, "人物已变化，请刷新")
+        used = set()
+        for kind, peer in data.accounts.items():
+            if kind not in sources:
+                raise HTTPException(409, "请先绑定渠道主号")
+            account, owner = sources[kind]
+            if (
+                peer in (owner, account.split(":")[-1])
+                or not peer.isascii()
+                or not peer.isdecimal()
+            ):
+                raise HTTPException(400, "请使用好友的数字账号，不能填写主号或机器人")
+            row = contacts.settings(db, account, "friend", peer)
+            if (
+                row
+                and row["id"] not in old
+                and (
+                    kind != "qq"
+                    or db.execute(
+                        "SELECT 1 FROM person_accounts WHERE session=?", (row["id"],)
+                    ).fetchone()
+                )
+            ):
+                raise HTTPException(409, "该账号已被使用，不能重复关联")
+            try:
+                base = contacts.policy(row).model_dump() if row else {}
+                base.update(data.model_dump(exclude={"id", "shared", "accounts"}))
+                cls = contacts.NewContact if kind == "qq" else contacts.ChannelContact
+                sid = contacts.upsert(
+                    account,
+                    cls(scene="friend", peer=peer, **base),
+                    row["id"] if row else None,
+                    connection=db,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    400, "请核对好友 ID、模型名、协作副本和记忆设置"
+                ) from exc
+            db.execute(
+                "INSERT OR REPLACE INTO person_accounts VALUES(?,?,?)",
+                (sid, person, data.shared and data.remember),
+            )
+            used.add(sid)
+        if set(old) - used:
+            raise HTTPException(
+                409, "已关联账号不能直接替换，请先暂停人物，避免历史记录混到别人名下"
+            )
+        for kind in data.accounts:
+            db.execute(
+                "UPDATE bot_links SET revision=revision+1 WHERE account=?",
+                (sources[kind][0],),
+            )
+    return {"id": person}
+
+
+@router.delete("/{person}")
+def disable(person: str):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """UPDATE channel_sessions SET enabled=0 WHERE id IN
+          (SELECT session FROM person_accounts WHERE person=?)""",
+            (person,),
+        )
+        db.execute(
+            """UPDATE bot_links SET revision=revision+1 WHERE account IN
+          (SELECT account FROM channel_sessions JOIN person_accounts ON id=session WHERE person=?)""",
+            (person,),
+        )
+    return {"ok": True}
+
+
+@router.get("/changes/{name}")
+async def preview(name: str):
+    path = contacts.workspaces().get(name)
+    if not path:
+        raise HTTPException(404, "未找到协作副本")
+    try:
+        async with checkouts.lock(path):
+            body, digest = await asyncio.to_thread(checkouts.changes, path)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        raise HTTPException(409, "无法读取改动，或补丁超过 8 MB") from exc
+    import base64
+
+    return {
+        "diff": body[:32000].decode(errors="replace"),
+        "digest": digest,
+        "patch": base64.b64encode(body).decode(),
+        "sync": bool(checkouts.destination(name)),
+    }
+
+
+@router.post("/changes/{name}/{digest}")
+async def apply_patch(name: str, digest: str):
+    path = contacts.workspaces().get(name)
+    target = checkouts.destination(name)
+    if not path or not target or path == target:
+        raise HTTPException(409, "没有配置对应的本机项目")
+    try:
+        async with checkouts.lock(path), checkouts.lock(target):
+            await asyncio.to_thread(checkouts.transfer, path, target, digest)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except subprocess.SubprocessError as exc:
+        raise HTTPException(409, "无法合并补丁，请在电脑上检查") from exc
+    return {"ok": True}

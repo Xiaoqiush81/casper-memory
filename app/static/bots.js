@@ -1,3 +1,4 @@
+import {showPeople} from "./people.js?v=117";
 import {api} from "./ui.js";
 import {button,el} from "./channel_ui.js";
 
@@ -102,25 +103,28 @@ function render(bot,host){
     card.append(el("small",tg?"添加群后，用 /ask@机器人用户名 加空格提问。群 ID 以负号开头。":"填写服务器里的文字频道 ID，在消息开头 @ 机器人提问。"));
     for(const item of [...bot.groups,{}])group(card,item,save);
     const unlink=button("解除绑定",()=>{
-      if(confirm("解除主号绑定并暂停这个平台的所有群聊？已有记录保留。"))save("/unlink",null,unlink);
+      if(confirm("解除主号绑定并暂停这个平台的好友和群聊？已有记录保留。"))save("/unlink",null,unlink);
     });
     card.append(unlink);
   }
   if(bot.latest){
-    const {state,elapsed,tokens,cached}=bot.latest;
+    const {state,elapsed,tokens,cached,first_ack,queued_ms}=bot.latest;
     card.append(el("small","最近一次 · "+states[state]+(elapsed!=null?" · "+(elapsed/1000).toFixed(1)+" 秒":"")+
+      (queued_ms!=null?" · 排队 "+(queued_ms/1000).toFixed(1)+" 秒":"")+
+      (first_ack!=null?" · 首次送达 "+(first_ack/1000).toFixed(1)+" 秒":"")+
       (tokens?" · 输入 "+tokens+" · 缓存命中 "+Math.round(100*cached/tokens)+"%":"")));
   }
   host.append(card);
 }
 
 export async function showBots(host,message=""){
+  showPeople(document.getElementById("peopleList"));
   const status=el("small","正在读取机器人状态…");
   host.replaceChildren(status);
   try{
     const bots=await api(base,{cache:"no-store"});
     if(status.parentNode!==host)return;
-    status.textContent=bots.length?(message||"只绑定自己的私聊。旧消息不会自动当作指令。"):"还没有配置机器人。";
+    status.textContent=bots.length?(message||"主号与机器人 · 好友请在人物管理里添加。"):"还没有配置机器人。";
     for(const bot of bots)render(bot,host);
   }catch(e){status.textContent=e.message;}
 }

@@ -3,7 +3,7 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=110";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=116";
+import { showBots } from "./bots.js?v=117";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -538,6 +538,7 @@ $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
   botList?.replaceChildren();
+  $("#peopleList")?.replaceChildren();
   preferences=null;
   if(controls) controls.querySelector("fieldset").disabled=true;
   closeDirectory();

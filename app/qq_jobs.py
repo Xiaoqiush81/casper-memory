@@ -41,9 +41,34 @@ def jobs():
         )
         result = [{**dict(r), "key": "job-" + str(r["seq"])} for r in active]
         result.extend(
-            {"key": token, "alias": r["alias"], "arrived": r["arrived"], "phase": "queued"}
+            {
+                "key": token,
+                "alias": r["alias"],
+                "arrived": r["arrived"],
+                "phase": "queued",
+            }
             for token, r in waiting(db)
         )
+        for row in db.execute("""SELECT d.rowid,d.arrived,d.phase,d.state,s.alias,s.account,d.payload
+            FROM bot_deliveries d JOIN channel_sessions s ON s.id=d.session
+            WHERE d.state IN ('queued','running') AND s.scene='friend'"""):
+            if row["state"] == "queued":
+                import json
+
+                if not delegated(
+                    (json.loads(row["payload"])["event"] or {}).get("text", "")
+                ):
+                    continue
+            elif not row["phase"]:
+                continue
+            result.append(
+                {
+                    "key": f"bot-{row['rowid']}",
+                    "alias": row["account"].split(":")[0] + " · " + row["alias"],
+                    "arrived": row["arrived"],
+                    "phase": row["phase"] or "queued",
+                }
+            )
     return result
 
 
@@ -52,7 +77,15 @@ def cancel(token: str):
     account = qq.owner().account
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        if token.startswith("job-") and token[4:].isascii() and token[4:].isdigit():
+        if token.startswith("bot-") and token[4:].isdigit():
+            if db.execute(
+                """UPDATE bot_deliveries SET state='skipped',payload=NULL,phase=NULL
+                WHERE rowid=? AND ((state='queued' AND json_extract(payload,'$.event.text') LIKE '/委派%')
+                OR (state='running' AND phase='waiting'))""",
+                (token[4:],),
+            ).rowcount:
+                return {"ok": True}
+        elif token.startswith("job-") and token[4:].isascii() and token[4:].isdigit():
             row = db.execute(
                 """SELECT peer,event_id FROM qq_events WHERE account=? AND seq=?
                 AND json_extract(details,'$.phase')='waiting'""",

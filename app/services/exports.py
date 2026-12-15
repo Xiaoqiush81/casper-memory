@@ -11,7 +11,7 @@ from .attachments import save_attachment
 
 REQUEST = re.compile(
     r"附件|文件|下载|导出|打包|卡片|图片|文档|表格|pdf|docx|zip|csv|txt|png|markdown|json|\.md\b",
-    re.I,
+    re.IGNORECASE,
 )
 GUIDE = """
 当本轮明确要求交付文件时，先简短说明，再在回复末尾用以下独立行交付，每份一组，最多四份。不加代码围栏。
@@ -22,7 +22,7 @@ END_FILE
 不得虚构链接、已发状态或图片。没有画图能力时说明限制。仅讨论文件或阅读附件时不要交付。
 """
 NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]{1,90}')
-BLOCK = re.compile(r"^FILE: *([^\n]+)\n(.*?)^END_FILE[ \t]*$", re.M | re.S)
+BLOCK = re.compile(r"^FILE: *([^\n]+)\n(.*?)^END_FILE[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
 def valid_name(name):
@@ -111,7 +111,7 @@ def encode(name, body):
 
 def collect(reply):
     reply = reply.replace("\r\n", "\n")
-    marker = re.search("^FILE:", reply, re.M)
+    marker = re.search("^FILE:", reply, re.MULTILINE)
     if not marker:
         return reply, []
     blocks = reply[marker.start() :]

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
 from ..plugins import actions
-from . import exports, stickers, turn_metrics
+from . import exports, checkouts, stickers, turn_metrics
 from .animation import vision_asset
 from .attachments import get_attachment
 from .billing import check_budget, record_usage
@@ -162,7 +162,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         )
     if not offered and action_active:
         capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。仅以实际的系统操作回执为准。"
-    menu = stickers.choices() if channel in ("home", "qq") and not offered and not explicit else {}
+    menu = stickers.choices() if allow_media and channel != "piglink" and not offered and not explicit else {}
     exporting = allow_media and not offered and channel != "piglink" and exports.REQUEST.search(content)
     if exporting:
         capabilities += exports.GUIDE
@@ -200,17 +200,25 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             previous = turn_usage.get("estimated_cost", 0)
             turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
 
-    with _stage("模型回复"):
-        supervised = await generate_supervised_reply(
-            settings,
-            context.history,
-            context.system,
-            worker_mode=mode,
-            worker=CodexWorker(),
-            explicit=explicit,
-            on_reply=_track_reply,
-            lookup=context.lookup,
-        )
+    worker = CodexWorker()
+    guard = checkouts.lock(worker.workdir) if mode == "workspace-write" else nullcontext()
+    async with guard:
+        if mode == "workspace-write" and action_active:
+            from ..db import database
+            with database() as db:
+                if not action_active(db):
+                    raise ValueError("权限已变化")
+        with _stage("模型回复"):
+            supervised = await generate_supervised_reply(
+                settings,
+                context.history,
+                context.system,
+                worker_mode=mode,
+                worker=worker,
+                explicit=explicit,
+                on_reply=_track_reply,
+                lookup=context.lookup,
+            )
     reply = supervised.reply
     attachment_receipt = None
     if offered:

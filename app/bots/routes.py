@@ -60,7 +60,8 @@ async def status():
                 (link.account,),
             )
             latest = db.execute(
-                """SELECT state,elapsed,cached,tokens,arrived FROM bot_deliveries d
+                """SELECT state,elapsed,cached,tokens,arrived,
+                json_extract(metrics,'$.ms.first_ack') first_ack,json_extract(metrics,'$.ms.queue') queued_ms FROM bot_deliveries d
                 JOIN channel_sessions s ON s.id=d.session WHERE account=? ORDER BY d.rowid DESC LIMIT 1""",
                 (link.account,),
             ).fetchone()

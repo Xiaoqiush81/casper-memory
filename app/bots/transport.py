@@ -9,7 +9,12 @@ from pathlib import Path
 
 import aiohttp
 
-from ..services.attachments import MAX_UPLOAD_BYTES, TYPES, attachment_path, save_attachment
+from ..services.attachments import (
+    MAX_UPLOAD_BYTES,
+    TYPES,
+    attachment_path,
+    save_attachment,
+)
 
 
 @dataclass(frozen=True)
@@ -39,7 +44,9 @@ def telegram_message(msg, username):
     text = msg.get("text") or msg.get("caption", "")
     group = chat["type"] != "private"
     if group:
-        prefix = re.match(r"^(?:/ask)?@" + re.escape(username) + r"\s+", text, re.IGNORECASE)
+        prefix = re.match(
+            r"^(?:/ask)?@" + re.escape(username) + r"\s+", text, re.IGNORECASE
+        )
         if not prefix or chat["type"] not in ("group", "supergroup"):
             return
         text = text[prefix.end() :]
@@ -79,14 +86,20 @@ class Telegram:
             return (await response.json())["result"]
 
     async def run(self, link):
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=50)) as self.client:
+        async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=50)
+        ) as self.client:
             me = await self.call("getMe")
             if (await self.call("getWebhookInfo"))["url"]:
                 raise RuntimeError("Webhook active")
             offset = link.ready(str(me["id"]), me["username"])
             while True:
                 updates = await self.call(
-                    "getUpdates", offset=offset, timeout=25, allowed_updates=["message"], limit=25
+                    "getUpdates",
+                    offset=offset,
+                    timeout=25,
+                    allowed_updates=["message"],
+                    limit=25,
                 )
                 for item in updates:
                     event = (
@@ -100,19 +113,30 @@ class Telegram:
     async def send(self, peer, text, group=False):
         return (
             await self.call(
-                "sendMessage", chat_id=peer, text=text, link_preview_options={"is_disabled": True}
+                "sendMessage",
+                chat_id=peer,
+                text=text,
+                link_preview_options={"is_disabled": True},
             )
         )["message_id"]
 
     async def upload(self, peer, item):
-        photo = item["media_type"] in ("image/png", "image/jpeg") and item["size"] < 10_000_000
+        photo = (
+            item["media_type"] in ("image/png", "image/jpeg")
+            and item["size"] < 10_000_000
+        )
         field = "photo" if photo else "document"
         form = aiohttp.FormData()
         form.add_field("chat_id", str(peer))
         with attachment_path(item["id"]).open("rb") as file:
-            form.add_field(field, file, filename=item["name"], content_type=item["media_type"])
+            form.add_field(
+                field, file, filename=item["name"], content_type=item["media_type"]
+            )
             async with self.client.post(
-                self.base + "send" + field.title(), data=form, proxy=self.proxy, allow_redirects=False
+                self.base + "send" + field.title(),
+                data=form,
+                proxy=self.proxy,
+                allow_redirects=False,
             ) as response:
                 if response.status != 200:
                     raise RuntimeError("Telegram upload " + str(response.status))
@@ -121,7 +145,9 @@ class Telegram:
     async def download(self, event):
         info = await self.call("getFile", file_id=event.file)
         url = self.base.replace("/bot", "/file/bot", 1) + info["file_path"]
-        async with self.client.get(url, proxy=self.proxy, allow_redirects=False) as response:
+        async with self.client.get(
+            url, proxy=self.proxy, allow_redirects=False
+        ) as response:
             if response.status != 200:
                 raise ValueError("附件读取失败")
             return await bounded(response)
@@ -227,7 +253,9 @@ class Discord:
 
         channel = await self.client.create_dm(discord.Object(id=int(peer)))
         with attachment_path(item["id"]).open("rb") as stream:
-            return (await channel.send(file=discord.File(stream, filename=item["name"]))).id
+            return (
+                await channel.send(file=discord.File(stream, filename=item["name"]))
+            ).id
 
     async def download(self, event):
         if not event.file.startswith("https://cdn.discordapp.com/attachments/"):

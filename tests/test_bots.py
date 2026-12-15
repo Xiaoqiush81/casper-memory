@@ -209,9 +209,10 @@ def test_send_retries_only_before_connection_and_rechecks_access(bot, monkeypatc
 
 
 def test_file_delivery(bot, monkeypatch):
+    from zipfile import ZipFile
+
     from app.services.attachments import attachment_path
     from app.services.exports import collect
-    from zipfile import ZipFile
     from app.services.orchestration import SupervisedReply
     from app.services.providers import ProviderReply
 
@@ -248,3 +249,93 @@ def test_file_delivery(bot, monkeypatch):
         'FILE: a.zip\n{"../a":"x"}\nEND_FILE',
     ]:
         assert not collect(text)[1]
+
+
+def test_shared_person(bot, monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    from app import people, qq_jobs
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    project = tmp_path / "projects" / "el"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(project.parent))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
+    seen = []
+
+    def run(self, prompt, **kw):
+        assert kw["isolated"] and kw["collaboration"] and self.workdir == project
+        seen.append(prompt)
+        return CodexResult("检查结束")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def check():
+        await pair(bot)
+        other = Link("discord", "77777", Fake())
+        routes.links["discord"] = other
+        other.ready("77777", "demo")
+        await pair(other)
+        config = people.Person(
+            alias="模拟",
+            accounts={"telegram": "22222", "discord": "33333"},
+            workspace="el",
+            shared=True,
+            enabled=True,
+            daily=2,
+        )
+        with pytest.raises(HTTPException):
+            people.save(config.model_copy(update={"accounts": {"telegram": "12345"}}))
+        person = people.save(config)["id"]
+        assert people.people()["people"][0]["accounts"] == config.accounts
+        await bot.receive(Incoming("22222", "22222", "7", "/委派 检查"))
+        await drain(bot)
+        assert len(seen) == 1 and bot.adapter.sent[-1][1] == "检查结束"
+        with database() as db:
+            sid = contacts.settings(db, other.account, "friend", "33333")["id"]
+            assert contacts.history(db, sid, 30)[-1]["body"] == "检查结束"
+            assert contacts.daily_count(db, sid) == 1
+        await other.receive(Incoming("33333", "33333", "8", "/委派 检查"))
+        job = next(j for j in qq_jobs.jobs() if j["key"].startswith("bot-"))
+        qq_jobs.cancel(job["key"])
+        await drain(other)
+        assert len(seen) == 1
+        people.disable(person)
+        await bot.receive(Incoming("22222", "22222", "9", "/委派 检查"))
+        assert not bot.queues
+
+    asyncio.run(check())
+
+
+def test_reviewed_local_patch(tmp_path):
+    from app.services import checkouts
+
+    git = checkouts.git
+    src = tmp_path / "source"
+    src.mkdir()
+    git(src, "init", "-q")
+    (src / "a.txt").write_bytes(b"one\n")
+    git(src, "add", "a.txt")
+    git(
+        src,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    )
+    target = tmp_path / "target"
+    git(tmp_path, "clone", "-q", str(src), str(target))
+    (src / "a.txt").write_bytes(b"two\n")
+    _, digest = checkouts.changes(src)
+    with pytest.raises(ValueError):
+        checkouts.transfer(src, target, "stale")
+    (target / "local.txt").write_bytes(b"mine")
+    with pytest.raises(ValueError):
+        checkouts.transfer(src, target, digest)
+    (target / "local.txt").unlink()
+    checkouts.transfer(src, target, digest)
+    assert (target / "a.txt").read_text().strip() == "two"
+    assert git(src, "rev-parse", "HEAD") == git(target, "rev-parse", "HEAD")

@@ -1,0 +1,113 @@
+import {api} from "./ui.js";
+import {el,button} from "./channel_ui.js";
+
+const base="/api/channels/people";
+const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};
+
+function person(host,data,item={}){
+  const box=el("details",null,"qqCard"), form=el("form",null,"botForm");
+  const note=el("small");
+  note.setAttribute("role","status");
+  box.append(el("summary",item.id?item.alias+" · "+(item.enabled?"已开启":"已暂停"):"＋ 添加好友或协作者"),form);
+  function field(title,value="",type="text"){
+    const label=el("label",title), node=el("input");
+    node.type=type;
+    if(type==="checkbox")node.checked=value;
+    else node.value=value;
+    label.append(node);
+    form.append(label);
+    return node;
+  }
+  const alias=field("称呼",item.alias), bio=field("介绍给爸爸（选填）",item.note);
+  alias.required=true;
+  form.append(el("small","只填同一个人的数字账号，不填用户名。已有 QQ 好友会沿用记录，并更新下面的通用设置。"));
+  const peers=data.channels.map(kind=>{
+    const input=field(labels[kind],item.accounts?.[kind]);
+    input.inputMode="numeric";
+    input.readOnly=!!input.value;
+    input.pattern="[1-9][0-9]{0,19}";
+    return [kind,input];
+  });
+  const enabled=field("允许私聊",!!item.enabled,"checkbox");
+  const remember=field("保留聊天记录",item.remember??true,"checkbox");
+  const shared=field("让这些账号共用最近的私聊记录",!!item.shared,"checkbox");
+  const days=field("保留天数",item.days??30,"number");
+  Object.assign(days,{min:1,max:365,required:true});
+  const daily=field("各平台合计每天最多回应（0 不限）",item.daily??30,"number");
+  Object.assign(daily,{min:0,max:500,required:true});
+  const model=field("模型 ID（留空跟随默认）",item.model);
+  const project=el("select"), label=el("label","允许委派的项目");
+  project.append(new Option("不允许电脑任务",""),...data.workspaces.map(name=>new Option(name,name)));
+  project.value=item.workspace||"";
+  label.append(project);
+  const save=el("button","保存人物","ghost");
+  form.append(label,el("small","好友只能在指定协作副本里用 /委派 做开发，不会得到主号的私人记忆或社交权限。"),note,save);
+  if(item.offline){
+    save.disabled=true;
+    note.textContent="关联平台未绑定，请先恢复主号绑定。";
+  }
+  if(item.id)form.append(button("暂停全部关联账号",async()=>{
+    try{await api(base+"/"+item.id,{method:"DELETE"});await showPeople(host);}
+    catch(error){note.textContent=error.message;}
+  }));
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const accounts=Object.fromEntries(peers.filter(([,n])=>n.value).map(([k,n])=>[k,n.value]));
+    if(!Object.keys(accounts).length){note.textContent="至少需要一个好友账号。";return;}
+    if((project.value||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"))return;
+    save.disabled=true;
+    try{
+      await api(base,{method:"PUT",body:JSON.stringify({id:item.id||"",alias:alias.value,note:bio.value,
+        accounts,enabled:enabled.checked,remember:remember.checked,shared:shared.checked,
+        days:+days.value,daily:+daily.value,model:model.value,workspace:project.value})});
+      await showPeople(host,"人物已保存");
+    }catch(error){note.textContent=error.message;save.disabled=false;}
+  };
+  host.append(box);
+}
+
+function changes(host,name){
+  const box=el("details",null,"qqCard"), body=el("div",null,"botForm");
+  box.append(el("summary",name+" · 检查协作改动"),body);
+  box.ontoggle=async()=>{
+    body.replaceChildren();
+    if(!box.open)return;
+    const path=base+"/changes/"+encodeURIComponent(name);
+    const status=el("small","正在读取…");
+    body.append(status);
+    try{
+      const result=await api(path,{cache:"no-store"});
+      if(!status.isConnected)return;
+      status.textContent=result.patch?"预览最多 32 KB，仅包含 Git 已跟踪文件。":"没有已跟踪文件的改动。";
+      if(!result.patch)return;
+      const diff=el("pre",result.diff);
+      diff.style.cssText="max-height:40vh;overflow:auto;white-space:pre-wrap";
+      body.append(diff,button("下载完整补丁",()=>{
+        const a=el("a");
+        a.download=name+".patch";
+        a.href="data:application/octet-stream;base64,"+result.patch;
+        a.click();
+      }));
+      if(result.sync)body.append(button("应用到本机原项目",async e=>{
+        if(!confirm("把这份补丁应用到本机 "+name+"？不会提交或推送。"))return;
+        e.currentTarget.disabled=true;
+        try{await api(path+"/"+result.digest,{method:"POST"});status.textContent="已应用，请在原项目检查。";}
+        catch(error){status.textContent=error.message;}
+      }));
+    }catch(error){status.textContent=error.message;}
+  };
+  host.append(box);
+}
+
+export async function showPeople(host,message="人物管理"){
+  if(!host)return;
+  const status=el("strong",message);
+  host.replaceChildren(status);
+  try{
+    const data=await api(base,{cache:"no-store"});
+    if(status.parentNode!==host)return;
+    for(const item of data.people)person(host,data,item);
+    if(data.channels.length)person(host,data);
+    for(const name of data.workspaces)changes(host,name);
+  }catch(error){status.textContent=error.message;}
+}
