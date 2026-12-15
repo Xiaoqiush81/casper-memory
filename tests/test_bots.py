@@ -171,3 +171,28 @@ def test_outbound_only_bound_owner(bot, monkeypatch):
         assert len(bot.adapter.sent) == 2
 
     asyncio.run(check())
+
+
+def test_send_retries_only_before_connection_and_rechecks_access(bot, monkeypatch):
+    import aiohttp
+
+    async def check():
+        attempts = []
+
+        async def send(peer, text, group):
+            attempts.append(text)
+            if text == "unknown":
+                raise aiohttp.ServerDisconnectedError()
+            if attempts.count(text) == 1:
+                raise aiohttp.ClientConnectorError(None, OSError(10054, "reset"))
+            return 42
+
+        monkeypatch.setattr(bot.adapter, "send", send)
+        assert await bot.send("12345", "connect", False, lambda db: True) == 42
+        with pytest.raises(aiohttp.ServerDisconnectedError):
+            await bot.send("12345", "unknown", False, lambda db: True)
+        with pytest.raises(ValueError, match="Binding changed"):
+            await bot.send("12345", "revoked", False, lambda db: "revoked" not in attempts)
+        assert attempts == ["connect", "connect", "unknown", "revoked"]
+
+    asyncio.run(check())

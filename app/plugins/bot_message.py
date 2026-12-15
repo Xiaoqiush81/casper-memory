@@ -47,7 +47,17 @@ def offer(text, images, active, files=()):
                 (request_id, name),
             ).rowcount:
                 return "这条消息已经处理过，不重复发送。"
-        await link.adapter.send(dest["peer"], body)
+
+        def valid(db):
+            return (
+                active(db)
+                and db.execute(
+                    "SELECT 1 FROM bot_links WHERE account=? AND revision=? AND enabled AND actions",
+                    (link.account, cfg["revision"]),
+                ).fetchone()
+            )
+
+        await link.send(dest["peer"], body, False, valid)
         return "已发到绑定的 " + kind.title() + " 私聊。"
 
     return Action(name, json.dumps({"action": "call", "name": name, "args": {}}), send)

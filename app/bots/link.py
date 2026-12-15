@@ -7,6 +7,8 @@ import secrets
 import time
 from dataclasses import asdict
 
+import aiohttp
+
 from ..db import database
 from ..services import contacts, runtime, turn_metrics
 from ..services.reply_style import bubbles
@@ -199,6 +201,9 @@ class Link:
                 usage = {}
                 try:
                     state, usage = await self.deliver(job)
+                except aiohttp.ClientConnectorError as exc:
+                    log.warning("%s connection failed (%s)", self.kind, type(exc).__name__)
+                    state = "failed"
                 except Exception as exc:  # noqa: BLE001 - isolate transport failures without logging credentials
                     log.warning("%s delivery interrupted (%s)", self.kind, type(exc).__name__)
                     state = "unknown"
@@ -219,6 +224,21 @@ class Link:
         finally:
             self.queues.pop(sid, None)
 
+    async def send(self, peer, text, group, valid):
+        # Only retry while opening a connection. A lost response may already be delivered.
+        for attempt in range(3):
+            with database() as db:
+                if not self.online or not valid(db):
+                    raise ValueError("Binding changed")
+            try:
+                return await self.adapter.send(peer, text, group)
+            except (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch):
+                raise
+            except aiohttp.ClientConnectorError:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.5 * 2**attempt)
+
     async def deliver(self, job):
         sid, peer, remote = job["session"], job["peer"], job["remote"]
         group = job["scene"] == "group"
@@ -237,10 +257,7 @@ class Link:
             )
 
         async def send(text):
-            with database() as db:
-                if not valid(db):
-                    raise ValueError("Binding changed")
-            return await self.adapter.send(peer, text, group)
+            return await self.send(peer, text, group, valid)
 
         with database() as db:
             if not valid(db) or time.time() - job["arrived"] > 900:
