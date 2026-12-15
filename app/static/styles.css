@@ -812,7 +812,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 [data-light="dusk"] .chat-panel::before { background: linear-gradient(150deg,#ffc27950,#ed97b72e 52%,#698bde36); }
 [data-light="night"] .chat-panel::before { background: linear-gradient(160deg,#23397564,#4e70b930 64%,#7260ad42); }
 
-#channelSheet .sheet-items, #channelSheet section, #qqPeers, #qqEvents, #qqAccount, .qqCard {
+#channelSheet .sheet-items, #channelSheet section, #qqPeers, #qqEvents, #qqAccount, #qqSpace, #qqSpace details[open], .qqCard {
   display:grid; min-width:0; gap:12px; grid-template-columns:minmax(0,1fr);
 }
 #channelSheet [hidden] { display:none; }
@@ -821,6 +821,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqFilters,.qqActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:center; }
 #qqFilters > input { grid-column:1/-1; min-height:44px; padding:0 14px; border-radius:16px; }
 .qqCard,#qqHealth { padding:14px; border-radius:18px; background:color-mix(in srgb,var(--panel,Canvas) 72%,transparent); overflow-wrap:anywhere; }
+#qqSpace p { margin:0; white-space:pre-wrap; user-select:text; }
+#qqSpace blockquote { margin:6px 0 0 12px; font-size:.93em; }
 #channelSheet summary { cursor:pointer; padding:6px 0; }
 #channelSheet pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:.92em; user-select:text; }
 #channelSheet label { display:flex; gap:8px; align-items:center; }

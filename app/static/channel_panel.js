@@ -248,6 +248,7 @@ async function refresh(full=false) {
   const request = snapshotRead = new AbortController();
   try {
     const data = await api(base,{signal:request.signal});
+    if (data.matched===false) clearSpace();
     const health=$("#qqHealth");
     const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
       data.matched===false ? "账号不匹配" : !data.connected ? "等待小号接入" :
@@ -260,6 +261,7 @@ async function refresh(full=false) {
         try{
           await api(base+"/connection",{method:"PUT",body:JSON.stringify({connect:!data.listening})});
           feedback("");
+          clearSpace();
           await refresh();
         }catch(e){toggle.disabled=false;health.append(el("small",e.message));}
       });
@@ -340,7 +342,89 @@ $("#qqLookForm").onsubmit=async event=>{
     feedback("已保存方案");
   } catch(e) {feedback(e.message);}
 };
-const select = panel(sheet,["联系人","控制台","账号"],name=>{
+const space = $("#qqSpace");
+let spaceRead;
+function clearSpace() {
+  spaceRead?.abort();
+  space?.replaceChildren();
+}
+function spacePager(parent, label, url, render) {
+  const buttonMore = button(label, () => load(offset));
+  const status = el("small");
+  status.role = "status";
+  let offset = 0;
+  parent.append(status,buttonMore);
+  const {signal} = spaceRead;
+  async function load(pos) {
+    if (buttonMore.disabled || signal.aborted) return;
+    buttonMore.disabled = true;
+    status.textContent = "正在读取…";
+    try {
+      const data = await api(url+pos,{signal,cache:"no-store"});
+      if (signal.aborted) return;
+      const page = render(data,pos);
+      status.before(...page);
+      offset = data.next;
+      buttonMore.hidden = offset == null || !page.length;
+      buttonMore.textContent = label;
+      status.textContent = page.length ? "" : pos ? "没有更多内容" : "暂无内容";
+    } catch(e) {
+      if (!signal.aborted) {
+        status.textContent = e.message;
+        buttonMore.textContent = "重试";
+      }
+    } finally { buttonMore.disabled = false; }
+  }
+  load(0);
+}
+function showSpace() {
+  clearSpace();
+  spaceRead = new AbortController();
+  const seen = new Set();
+  spacePager(space,"更早的说说",base+"/space?pos=",(data,pos)=>{
+    const page = [];
+    if (!pos) {
+      const profile = el("header",null,"qqCard");
+      profile.append(el("strong",data.name || "小号空间"),el("p",data.description || "还没有空间说明"));
+      space.prepend(profile);
+    }
+    for (const post of data.items) {
+      if (seen.has(post.key)) continue;
+      seen.add(post.key);
+      const card = el("article",null,"qqCard");
+      const body = el("p",post.content || (post.images ? "图片说说" : "无文字内容"));
+      const detail = el("details");
+      detail.append(el("summary","详情与评论 · "+post.comments));
+      detail.ontoggle = () => {
+        if (!detail.open) return;
+        detail.ontoggle = null;
+        const url = base+"/space/detail?post="+post.key+"&page="+pos+"&pos=";
+        spacePager(detail,"更多评论",url,(result,start)=>{
+          if (!start && result.content) body.textContent = result.content;
+          return result.comments.map(c=>{
+            const node = el("div");
+            node.append(el("small",(c.name || "访客")+" · "+when(c.time)),el("p",c.content));
+            for (const r of c.replies) node.append(el("blockquote",(r.name || "访客")+" · "+r.content));
+            return node;
+          });
+        });
+      };
+      card.append(el("small",when(post.time)+(post.private?" · 私密":"")+
+        (post.images?" · "+post.images+" 张图片":"")),body,detail);
+      page.push(card);
+    }
+    return page;
+  });
+}
+// An already-open PWA may still have the previous shell after a worker update.
+const tabs = ["联系人","控制台","账号"];
+if (space) {
+  $("#qqSpaceRefresh").onclick=showSpace;
+  tabs.push("空间");
+}
+const select = panel(sheet,tabs,name=>{
+  if (name==="空间") showSpace();
+  else clearSpace();
   if (name==="控制台") events();
   if (name==="账号") looks();
 });
@@ -350,6 +434,7 @@ $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].ma
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   stop();
+  clearSpace();
   memoryRead?.abort();
   history.replaceChildren();
   form.hidden = history.hidden = true;

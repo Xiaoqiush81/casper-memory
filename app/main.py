@@ -20,6 +20,7 @@ from . import qq
 from .services import contacts
 from .services.conversation_history import is_channel_chat
 from .qq_account import router as account_router
+from .qq_space import router as space_router
 from .channel_routes import router as channel_router
 from .plugin_routes import router as plugin_router
 from .config import ROOT, get_settings
@@ -111,6 +112,7 @@ app.include_router(push_router, dependencies=api_dependencies)
 app.include_router(plugin_router, dependencies=api_dependencies)
 app.include_router(channel_router, dependencies=api_dependencies)
 app.include_router(account_router, dependencies=api_dependencies)
+app.include_router(space_router, dependencies=api_dependencies)
 
 
 @app.get("/api/health", dependencies=api_dependencies)

@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=102" />
+    <link rel="stylesheet" href="/assets/styles.css?v=104" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=95" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v102" hidden>检查更新</button>
+            <button type="button" id="releaseStatus" data-release="v104" hidden>检查更新</button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -199,6 +199,11 @@
             <small>仅从勾选的方案中轮换，每天最多自动切换一次。移除方案即退出轮换。</small>
             <button class="primary">保存方案</button>
           </form>
+        </section>
+        <section data-pane="空间" hidden>
+          <div class="qqActions"><strong>我的说说</strong><button class="ghost" id="qqSpaceRefresh">刷新</button></div>
+          <small>仅查看当前小号的空间。图片只显示张数，评论中的回复可能不完整。</small>
+          <div id="qqSpace"></div>
         </section>
         <small role="status" id="qqFeedback"></small>
       </div>
@@ -552,6 +557,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=102" type="module"></script>
+    <script src="/assets/app.js?v=104" type="module"></script>
   </body>
 </html>
