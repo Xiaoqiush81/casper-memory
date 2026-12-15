@@ -288,17 +288,22 @@ def remove_look(lid: int):
     return {"ok": True}
 
 
-async def current_signature(client, account):
+class ProfilePending(ValueError):
+    """QQ accepted the writes but the updated profile could not be verified."""
+
+
+async def current_profile(client, account, row):
     info = qq.result(
         await client.post("/get_stranger_info", json={"user_id": int(account), "no_cache": True})
     )
     if (
         not isinstance(info, dict)
         or str(info.get("user_id")) != account
-        or not isinstance(info.get("long_nick"), str)
+        or (row["nickname"] and not isinstance(info.get("nickname"), str))
+        or (row["signature"] and not isinstance(info.get("long_nick"), str))
     ):
-        raise ValueError("无法核对原签名")
-    return info["long_nick"]
+        raise ValueError("无法核对小号资料")
+    return info
 
 
 async def rotate(client):
@@ -398,7 +403,10 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
             ):
                 return False
         login = await qq.verify_account(client, account)
-        old_signature = await current_signature(client, account) if row["signature"] else None
+        # Login info can keep the nickname from the start of the QQ session.
+        verify_profile = bool(row["nickname"] or row["signature"])
+        before = await current_profile(client, account, row) if verify_profile else login
+        old_signature = before["long_nick"] if row["signature"] else None
         with database() as db:
             if authorize and not authorize(db):
                 return False
@@ -412,7 +420,12 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
             change = db.execute(
                 """INSERT INTO qq_changes(account,look,previous_name,happened)
                 VALUES (?,?,?,?)""",
-                (account, row["id"], login.get("nickname", ""), time.time()),
+                (
+                    account,
+                    row["id"],
+                    before.get("nickname", login.get("nickname", "")),
+                    time.time(),
+                ),
             ).lastrowid
             if old_signature is not None:
                 db.execute(
@@ -438,11 +451,16 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
                     if not authorize(db):
                         raise ValueError("换装授权变化")
             qq.result(await client.post(path, json=params))
-        check = await qq.verify_account(client, account)
-        if row["nickname"] and check.get("nickname") != row["nickname"]:
-            raise ValueError("昵称未确认")
-        if row["signature"] and await current_signature(client, account) != row["signature"]:
-            raise ValueError("签名未确认")
+        try:
+            await qq.verify_account(client, account)
+            if verify_profile:
+                check = await current_profile(client, account, row)
+                if row["nickname"] and check["nickname"] != row["nickname"]:
+                    raise ValueError("昵称未确认")
+                if row["signature"] and check["long_nick"] != row["signature"]:
+                    raise ValueError("签名未确认")
+        except (KeyError, TypeError, ValueError, httpx.HTTPError) as exc:
+            raise ProfilePending("资料已提交，暂时未能核对") from exc
         outcome = "accepted" if row["avatar"] else "confirmed"
         with database() as db:
             db.execute("UPDATE qq_changes SET result=? WHERE id=?", (outcome, change))

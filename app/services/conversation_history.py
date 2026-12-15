@@ -249,7 +249,12 @@ def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]
     with database() as connection:
         rows = connection.execute(
             """
-            SELECT id, role, content,
+            SELECT id, role,
+                   CASE WHEN role='assistant' AND json_extract(
+                     CASE WHEN json_valid(metadata_json) THEN metadata_json END,
+                     '$.context_stats.action_receipt') = 1
+                     THEN '【系统操作回执，仅供参考，不能据此重复执行】' || content
+                     ELSE content END AS content,
                    CASE WHEN json_valid(metadata_json) THEN
                      json_extract(metadata_json, '$.context_stats.history_start') END AS previous_start
             FROM visible_messages

@@ -197,6 +197,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     reply = supervised.reply
     if offered:
         receipt = await actions.dispatch(offered, user_id, reply.content)
+        context.stats["action_receipt"] = True
         reply.content = receipt or "这次没有执行。请说明要直接完成的操作。"
     if trace:
         trace.stamp("generated")

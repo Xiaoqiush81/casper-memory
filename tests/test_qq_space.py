@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -347,6 +348,8 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
     home = create_conversation("网页")["id"]
     turn = asyncio.run(runtime.run_turn(home, "爸爸，帮我发条QQ空间，只给我看：今天放晴了"))
     assert "已受理" in turn.message["content"] and not turn.worker_used
+    assert "系统操作回执" not in turn.message["content"]
+    assert "系统操作回执" in runtime.recent_history(home)[-1]["content"]
     assert sent == [
         ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 16, "target_uins": [10002]})
     ]
@@ -482,6 +485,42 @@ def test_owner_recall_during_composition(owner_chat, monkeypatch):
 
     asyncio.run(incoming())
     assert not sent
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_profile_uses_live_info_not_login_cache(owner_chat, monkeypatch, fresh):
+    from app.plugins import actions
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
+    writes = []
+
+    def request(req):
+        route = req.url.path
+        data = {"user_id": 10001, "nickname": "登录时的名字"}
+        if route == "/get_stranger_info":
+            assert json.loads(req.content)["no_cache"]
+            data["nickname"] = "海月" if fresh and writes else "之前的名字"
+        elif route != "/get_login_info":
+            writes.append(route)
+            data = None
+        return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": data})
+
+    monkeypatch.setattr(
+        qq_account,
+        "connection",
+        lambda: httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request)),
+    )
+    menu = actions.offers("想看粑粑自己换头像和名字！", [], lambda db: True)
+    call = menu["profile.update"].execute
+    args = {"avatar": "海月", "nickname": "海月"}
+    receipt = asyncio.run(call("test-profile", args))
+    last = qq_account.looks()["last"]
+    assert last["previous_name"] == "之前的名字"
+    assert last["result"] == ("accepted" if fresh else "unknown")
+    assert ("现在叫「海月」" if fresh else "已接收昵称、头像修改") in receipt
+    assert "头像" in receipt
+    asyncio.run(call("test-profile", args))
+    assert writes == ["/set_qq_profile", "/set_qq_avatar"]
 
 
 def test_qq_capabilities_verify_and_scope(owner_chat, monkeypatch):

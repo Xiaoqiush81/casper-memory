@@ -129,13 +129,21 @@ def offer(text, images, active, files=()):
                         return "没找到要换的头像，没改。"
                 patch = {"id": 0, "nickname": nick, "signature": sign, "avatar": avatar}
                 async with qq_account.connection() as client:
-                    if not await qq_account.apply(client, 0, patch=patch, authorize=authorize):
+                    try:
+                        changed = await qq_account.apply(
+                            client, 0, patch=patch, authorize=authorize
+                        )
+                    except qq_account.ProfilePending:
+                        fields = "、".join(
+                            k for k, v in (("昵称", nick), ("签名", sign), ("头像", avatar)) if v
+                        )
+                        return f"QQ 已接收{fields}修改，暂时没法核对最新资料。可以点开小号看看，不用再发一次。"
+                    if not changed:
                         return "没有修改，请核对设置。两次换装至少间隔一分钟。"
                 return (
-                    "小号资料已提交。"
-                    + ("昵称已核对为「" + nick + "」。" if nick else "")
-                    + ("签名已核对。" if sign else "")
-                    + ("头像请在 QQ 核对。" if avatar else "")
+                    (f"小号现在叫「{nick}」啦。" if nick else "")
+                    + ("签名改好了。" if sign else "")
+                    + ("新头像已交给 QQ 更新，点开头像就能看效果啦。" if avatar else "")
                 )
 
             register("profile.update", "profile", allowed, profile)
