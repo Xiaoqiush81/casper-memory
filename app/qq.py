@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 from dataclasses import dataclass
 
 import httpx
@@ -11,7 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .db import database
-from .services import turn_metrics
+from .services import contacts, turn_metrics
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .services.runtime import run_turn
@@ -25,6 +26,15 @@ class Binding:
     account: str
     peer: str
     chat: str
+    scene: str = "friend"
+    guest: bool = False
+
+    def contact(self):
+        with database() as db:
+            row = contacts.settings(db, self.account, self.scene, self.peer)
+        if not row or not row["enabled"] or row["chat"] != self.chat:
+            raise ValueError("Contact disabled")
+        return row
 
     def incoming(self, event) -> tuple[str, str] | None:
         if not isinstance(event, dict) or (
@@ -47,6 +57,60 @@ class Binding:
         body = "".join(text).strip()
         if 0 < len(body) <= 100_000:
             return str(mid), body
+
+
+def route(binding, event):
+    if not isinstance(event,dict) or event.get("post_type") != "message" or str(event.get("self_id")) != binding.account:
+        return
+    sender = str(event.get("user_id"))
+    if sender == binding.account or not sender.isascii() or not sender.isdecimal():
+        return
+    group = event.get("message_type") == "group"
+    if not group and (event.get("message_type") != "private" or event.get("sub_type") != "friend"):
+        return
+    peer = str(event.get("group_id")) if group else sender
+    scene = "group" if group else "friend"
+    mid = event.get("message_id")
+    parts = event.get("message")
+    if type(mid) not in (str,int) or not str(mid).lstrip("-").isdigit() or not isinstance(parts,list):
+        return
+    is_owner = not group and peer == binding.peer
+    with database() as db:
+        row = contacts.settings(db, binding.account, scene, peer)
+    if not is_owner and (not row or not row["enabled"] or row["chat"] == binding.chat):
+        return
+    target = binding if is_owner else Binding(binding.account,peer,row["chat"],scene,True)
+    rules = contacts.policy(row) if row else None
+    if row and not row["enabled"]:
+        return
+    mentioned = False
+    body = []
+    for part in parts:
+        if not isinstance(part,dict) or not isinstance(part.get("data"),dict):
+            return
+        kind, data = part.get("type"),part["data"]
+        if kind == "text" and isinstance(data.get("text"),str):
+            body.append(data["text"])
+        elif kind == "at" and group:
+            if str(data.get("qq")) == binding.account:
+                mentioned = True
+            else:
+                body.append("[提及群成员]")
+        elif kind == "reply":
+            body.append("[引用消息]")
+        elif kind == "face":
+            body.append("[QQ表情 "+str(data.get("id",""))[:8]+"]")
+        else:
+            body.append({"image":"[图片]","file":"[文件]","record":"[语音]"}.get(kind,"[附件]"))
+    text = "".join(body).strip()
+    if not text or len(text)>100000:
+        return
+    if group:
+        if rules.trigger=="mention" and not mentioned:
+            return
+        mid = "group:"+peer+":"+sender+":"+str(mid)
+        text = "成员"+sender+" · "+text
+    return target, (str(mid),text)
 
 
 def enabled():
@@ -103,8 +167,12 @@ async def verify_account(client, account):
 
 async def send_part(client, binding, text):
     await verify_account(client, binding.account)
-    receipt = result(await client.post("/send_private_msg", json={
-        "user_id": int(binding.peer), "message": [{"type": "text", "data": {"text": text}}],
+    if binding.guest:
+        binding.contact()
+    kind = "group" if binding.scene == "group" else "private"
+    receipt = result(await client.post(f"/send_{kind}_msg", json={
+        ("group_id" if kind=="group" else "user_id"): int(binding.peer),
+        "message": [{"type": "text", "data": {"text": text}}],
     }))
     if receipt.get("message_id") is None:
         raise ValueError("No delivery receipt")
@@ -157,12 +225,40 @@ async def handle(binding, incoming, client, *, arrived=None):
             return
         await verify_account(client, binding.account)
         try:
-            turn = await run_turn(binding.chat, text, channel="qq")
+            if binding.guest:
+                row = binding.contact()
+                policy = contacts.policy(row)
+                with database() as db:
+                    count = db.execute("""SELECT count(*) FROM qq_events WHERE chat=?
+                        AND arrived>=unixepoch('now','localtime','start of day','utc')""",(binding.chat,)).fetchone()[0]
+                if policy.daily and count > policy.daily:
+                    trace.data["error"]="DailyLimit"
+                    mark("failed")
+                    return
+                speaker = "群成员" if binding.scene=="group" else "好友"
+                if mid.startswith("idle:"):
+                    with database() as db:
+                        previous = contacts.history(db,row["id"],policy.days,1)
+                    if (not policy.proactive or policy.quiet(datetime.now()) or not previous
+                            or mid != "idle:"+str(previous[0]["id"])):
+                        mark("failed")
+                        return
+                    speaker = "定时提醒"
+                turn = await contacts.guest_turn(row,mid,text,speaker)
+            else:
+                turn = await run_turn(binding.chat, text, channel="qq")
         except InputTooLong:
             await send_part(client, binding, "这条消息太长了，原文已保存在小家，还没执行。请拆成几条再发。")
             mark("failed")
             return
 
+        if binding.guest and mid.startswith("idle:"):
+            with database() as db:
+                busy = db.execute("SELECT 1 FROM qq_inbox WHERE chat=?",(binding.chat,)).fetchone()
+            latest = contacts.policy(binding.contact())
+            if busy or not latest.proactive or latest.quiet(datetime.now()):
+                mark("failed")
+                return
         mark("sending")
         failure = "unknown"
         confirmed = 0
@@ -172,7 +268,9 @@ async def handle(binding, incoming, client, *, arrived=None):
             trace.stamp("first_ack")
             # SQLite substr counts code points, including one per emoji.
             confirmed += len(part) + (2 if confirmed else 0)
-            if confirmed < len(turn.message["content"]):
+            if binding.guest:
+                contacts.remember(row["id"],mid+":"+str(confirmed),"Casper",part)
+            elif confirmed < len(turn.message["content"]):
                 with database() as db:
                     db.execute("UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
                                (confirmed, turn.message["id"]))
@@ -207,6 +305,32 @@ async def consume(binding, signal, client):
                     raise
 
 
+def recall_notice(event, account):
+    if str(event.get("self_id")) != account or event.get("notice_type") not in {"friend_recall","group_recall"}:
+        return
+    sender, mid = str(event.get("user_id")), str(event.get("message_id"))
+    group = event["notice_type"] == "group_recall"
+    peer = str(event.get("group_id")) if group else sender
+    if group:
+        mid = "group:"+peer+":"+sender+":"+mid
+    with database() as db:
+        row = contacts.settings(db,account,"group" if group else "friend",peer)
+        if not row or row["chat"]==owner().chat:
+            return
+        db.execute("DELETE FROM qq_inbox WHERE chat=? AND event_id=?",(row["chat"],mid))
+        db.execute("DELETE FROM channel_history WHERE session=? AND event_id=?",(row["id"],mid))
+
+
+async def run_reminders(account, schedule):
+    while True:
+        await asyncio.sleep(300)
+        if status["connected"]:
+            for row,mid in contacts.reminders(account):
+                target = Binding(account,row["peer"],row["chat"],row["scene"],True)
+                enqueue(target,(mid,"根据已有对话，发一句自然的问候。不要声称刚收到对方消息。"))
+                schedule(target)
+
+
 async def listen(*, http_port=3000, ws_port=3001):
     account, peer, chat, http, ws = (os.getenv("CASPER_QQ_" + k, "").strip()
                                     for k in ("ACCOUNT", "PEER", "CHAT", "HTTP_TOKEN", "WS_TOKEN"))
@@ -218,12 +342,23 @@ async def listen(*, http_port=3000, ws_port=3001):
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{http_port}", trust_env=False,
                                  headers={"Authorization": "Bearer " + http}) as client:
         # Drain the socket during long jobs. One consumer preserves the conversation order.
-        inbox = asyncio.Event()
+        signals = {}
+        def schedule(target):
+            if target not in signals:
+                signals[target] = asyncio.Event()
+                tasks.create_task(consume(target,signals[target],client))
+            signals[target].set()
         with database() as db:
             db.execute("DELETE FROM qq_events WHERE arrived < unixepoch()-30*86400")
             db.execute("UPDATE qq_receipts SET state='unknown' WHERE state IN ('sending','generating')")
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(consume(binding, inbox, client))
+            tasks.create_task(run_reminders(account,schedule))
+            schedule(binding)
+            with database() as db:
+                for row in db.execute("""SELECT DISTINCT s.peer,s.chat,s.scene FROM channel_sessions s
+                     JOIN qq_inbox q ON s.chat=q.chat WHERE s.account=? AND s.enabled AND s.chat<>?""",
+                     (account,chat)):
+                    schedule(Binding(account,row["peer"],row["chat"],row["scene"],True))
             while True:
                 try:
                     async with connect(f"ws://127.0.0.1:{ws_port}/", proxy=None,
@@ -231,12 +366,17 @@ async def listen(*, http_port=3000, ws_port=3001):
                         status.update(connected=True, checked=None, matched=None)
                         async for raw in socket:
                             try:
-                                incoming = binding.incoming(json.loads(raw))
+                                event = json.loads(raw)
+                                if isinstance(event,dict) and event.get("post_type")=="notice":
+                                    recall_notice(event,account)
+                                    continue
+                                incoming = route(binding,event)
                             except (ValueError, RecursionError):
                                 continue
                             if incoming:
-                                enqueue(binding, incoming)
-                                inbox.set()
+                                target, item = incoming
+                                enqueue(target,item)
+                                schedule(target)
                 except (OSError, TimeoutError, WebSocketException) as error:
                     log.warning("QQ disconnected (%s); retrying in 5s", type(error).__name__)
                 finally:

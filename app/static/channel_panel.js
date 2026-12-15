@@ -64,6 +64,67 @@ async function events(before=0) {
     feedback("");
   } catch (e) { if (e.name !== "AbortError") feedback(e.message); }
 }
+const form = $("#qqEdit"), history = $("#qqHistory");
+let editing, scene;
+function edit(person, kind) {
+  editing = person;
+  scene = kind;
+  history.hidden = true;
+  form.reset();
+  const fields = form.elements;
+  fields.peer.disabled = !!person;
+  fields.peer.parentElement.hidden = !!person;
+  fields.all.parentElement.hidden = $("#qqTriggerHint").hidden = kind !== "group";
+  $("#qqEditTitle").textContent = (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
+  const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
+    ...person,...person?.options,all:person?.options.trigger==="all"};
+  for (const key of Object.keys(values)) {
+    const input = fields.namedItem(key);
+    if (!input) continue;
+    if (input.type==="checkbox") input.checked = !!values[key];
+    else input.value = values[key];
+  }
+  form.hidden = false;
+  form.scrollIntoView({block:"start"});
+}
+$("#qqAdd").onclick = () => edit(null,"friend");
+$("#qqGroup").onclick = () => edit(null,"group");
+$("#qqCancel").onclick = () => {form.hidden=true;};
+form.onsubmit = async event => {
+  event.preventDefault();
+  const input = form.elements;
+  if (editing?.options.remember && !input.remember.checked && !confirm("关闭记忆会清除这个会话的本地记录，继续吗？")) return;
+  const values = {...editing?.options,trigger:input.all.checked?"all":"mention"};
+  for (const key of ["alias","note","model","daily","days","idle","start","end","enabled","remember","proactive","wait_reply"]) {
+    const node=input.namedItem(key);
+    values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
+  }
+  if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
+  const submit = form.querySelector(".primary");
+  submit.disabled = true;
+  try {
+    await api(base+"/contacts"+(editing?"/"+editing.id:""),{method:editing?"PUT":"POST",body:JSON.stringify(values)});
+    form.hidden = true;
+    await refresh(true);
+    feedback("已保存");
+  } catch(e) {feedback(e.message);} finally {submit.disabled=false;}
+};
+async function showHistory(c) {
+  const url=base+"/contacts/"+c.id+"/history";
+  history.hidden = false;
+  history.textContent="正在读取…";
+  history.scrollIntoView({block:"start"});
+  try {
+    const rows=await api(url);
+    history.replaceChildren(el("strong",c.alias+" · 最近 "+rows.length+" 条"),
+      ...rows.map(r=>el("p",r.speaker+" · "+r.body)),button("收起",()=>{history.hidden=true;history.replaceChildren();}),
+      button("清除本地记录",async()=>{
+        if (!confirm("确认清除 "+c.alias+" 的本地对话记录？")) return;
+        try {await api(url,{method:"DELETE"}); history.replaceChildren();history.hidden=true;}
+        catch(e) {feedback(e.message);}
+      }));
+  } catch(e) {history.textContent=e.message;}
+}
 function contacts(data) {
   const peers = $("#qqPeers"), select = filters.elements.contact;
   peers.replaceChildren();
@@ -72,6 +133,12 @@ function contacts(data) {
     select.add(new Option(c.alias,c.id));
     const card = el("article",null,"qqCard");
     card.append(el("strong",c.alias + " · 尾号 " + c.suffix),el("small",c.owner ? "主号私聊" : c.note));
+    if (!c.owner) {
+      card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
+      const tools=el("div",null,"qqActions");
+      tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
+      card.append(tools);
+    }
     peers.append(card);
   }
   if (!data.contacts.length) peers.append(el("small","尚未绑定 QQ 会话"));
@@ -102,7 +169,11 @@ filters.onsubmit = event => {event.preventDefault(); events();};
 $("#qqMore").onclick = () => events(page);
 $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].map(input=>input.closest("article").querySelector("pre").textContent).join("\n\n"));
 $("#closeChannels").onclick = () => sheet.close();
-sheet.addEventListener("close",stop);
+sheet.addEventListener("close",()=>{
+  stop();
+  history.replaceChildren();
+  form.hidden = history.hidden = true;
+});
 document.addEventListener("visibilitychange",()=>document.hidden ? stop() : refresh());
 export function openChannels() {
   select();

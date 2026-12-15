@@ -134,7 +134,7 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
 def local_client(sent):
     def request(req):
         data = {"user_id": 10001}
-        if req.url.path == "/send_private_msg":
+        if req.url.path in ("/send_private_msg","/send_group_msg"):
             sent.append(json.loads(req.content)["message"][0]["data"]["text"])
             data = {"message_id": len(sent)}
         return httpx.Response(200, json=dict(status="ok", retcode=0, data=data))
@@ -262,3 +262,62 @@ def test_persistent_inbox_and_redacted_trace(binding, monkeypatch):
     assert len(rows)==1 and rows[0]["parts"]==2 and rows[0]["ms"]["sent"]>=0
     assert "NEVER_LOG_BODY" not in json.dumps(rows)
     assert not channel_routes.events(q="",state="unknown")["items"]
+
+
+def test_contact_scope_and_group_trigger(binding, monkeypatch):
+    from app.services import contacts
+    from app import channel_routes as api
+    from app.services.conversation_history import conversation_page
+
+    for key,value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_"+key,value)
+    assert qq.bind_owner()
+    friend = api.add_contact(contacts.NewContact(scene="friend",peer="10003",alias="主号",enabled=True))["id"]
+    group = api.add_contact(contacts.NewContact(scene="group",peer="10004",alias="群",enabled=True))["id"]
+    contacts.remember(friend,"1","好友","PRIVATE_FRIEND")
+    contacts.remember(group,"1","群成员","PUBLIC_GROUP")
+    assert not conversation_page()
+    f_event = EVENT | dict(user_id=10003)
+    g_event = f_event | dict(message_type="group",group_id=10004)
+    assert not qq.route(binding,g_event)
+    g_event["message"] = [dict(type="at",data=dict(qq="10001"))] + EVENT["message"]
+    traces=[]
+    def run(self,prompt,**kwargs):
+        assert kwargs["sandbox"]=="read-only" and kwargs["isolated"]
+        traces.append(prompt)
+        return CodexResult("收到")
+    monkeypatch.setattr(CodexRunner,"run",run)
+    monkeypatch.setattr(runtime,"generate_supervised_reply",lambda *a,**kw:pytest.fail("owner path"))
+    sent=[]
+    async def execute():
+        async with local_client(sent) as client:
+            for event in [f_event,g_event]:
+                target,item=qq.route(binding,event)
+                assert target.guest
+                await qq.handle(target,item,client)
+    asyncio.run(execute())
+    assert sent==["收到","收到"]
+    assert "PUBLIC_GROUP" not in traces[0] and "PRIVATE_FRIEND" in traces[0]
+    assert "PRIVATE_FRIEND" not in traces[1] and "PUBLIC_GROUP" in traces[1]
+    qq.recall_notice(g_event | dict(notice_type="group_recall"),binding.account)
+    assert not any("在吗" in m["body"] for m in api.contact_history(group))
+    api.edit_contact(friend,contacts.Policy(alias="停用",enabled=False))
+    assert not qq.route(binding,f_event)
+
+
+def test_reminders_respect_local_hours_and_wait(binding):
+    from app.services import contacts
+    from datetime import datetime
+
+    policy = contacts.NewContact(peer="12345",scene="friend",alias="A",enabled=True,
+                                 start=0,end=24,proactive=True,idle=15)
+    sid=contacts.upsert(binding.account,policy)
+    contacts.remember(sid,"123","好友","hello")
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=unixepoch()-1800")
+    assert len(contacts.reminders(binding.account))==1
+    contacts.remember(sid,"124","Casper","hi")
+    with database() as db:
+        db.execute("UPDATE channel_history SET created=unixepoch()-1800")
+    assert not contacts.reminders(binding.account)
+    assert contacts.Policy(alias="A",start=22,end=7).quiet(datetime(2026,1,1,12))

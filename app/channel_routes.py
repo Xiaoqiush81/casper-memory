@@ -1,8 +1,10 @@
-"""Authenticated, read-only channel diagnostics. Never return raw events."""
+"""Authenticated channel controls. Never return raw protocol events."""
 import json
 import time
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
+
+from .services import contacts as directory
 
 from . import qq
 from .db import database
@@ -20,13 +22,13 @@ def snapshot():
         queued = db.execute("SELECT count(*) FROM qq_inbox WHERE account=?", (binding.account,)).fetchone()[0]
         busy = db.execute("""SELECT count(*) FROM qq_receipts WHERE account=?
                              AND state IN ('generating','sending')""", (binding.account,)).fetchone()[0]
-        contacts = db.execute("""SELECT id,scene,peer,alias,note,enabled,chat FROM channel_sessions
-                                 WHERE account=? ORDER BY id""", (binding.account,)).fetchall()
+        contacts = db.execute("""SELECT s.*,coalesce(p.options,'{}') options FROM channel_sessions s
+                                 LEFT JOIN channel_policy p ON p.session=s.id WHERE account=? ORDER BY s.id""", (binding.account,)).fetchall()
     return dict(qq.status, enabled=qq.enabled(), mode=configured_worker_mode("qq"), last=last,
                 queued=queued, busy=busy, contacts=[
                     dict(id=r["id"], scene=r["scene"], alias=r["alias"], note=r["note"],
                          enabled=bool(r["enabled"]), owner=r["chat"] == binding.chat,
-                         suffix=r["peer"][-4:]) for r in contacts])
+                         suffix=r["peer"][-4:], options=json.loads(r["options"])) for r in contacts])
 
 
 @router.get("/events")
@@ -55,3 +57,44 @@ def events(q: str = Query("", max_length=80), state: str = "", contact: int = 0,
                           **{k:data[k] for k in ("ms","calls","model","plugins","worker","estimated","error")
                              if k in data}))
     return {"items":items, "next":items[-1]["seq"] if len(rows)>30 else None}
+
+
+def guest(sid):
+    owner = qq.owner()
+    with database() as db:
+        row = db.execute("SELECT * FROM channel_sessions WHERE id=? AND account=?",(sid,owner.account)).fetchone()
+    if not row or row["chat"] == owner.chat or (row["scene"]=="friend" and row["peer"]==owner.peer):
+        raise HTTPException(404,"未找到可编辑联系人")
+    return row
+
+
+@router.post("/contacts")
+def add_contact(payload: directory.NewContact):
+    binding = qq.owner()
+    if not binding.account or (payload.scene=="friend" and payload.peer==binding.peer):
+        raise HTTPException(400,"请先配置主号，不能重复添加主号")
+    try:
+        return {"id":directory.upsert(binding.account,payload)}
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+
+
+@router.put("/contacts/{sid}")
+def edit_contact(sid:int, payload: directory.Policy):
+    return {"id":directory.upsert(guest(sid)["account"],payload,sid)}
+
+
+@router.get("/contacts/{sid}/history")
+def contact_history(sid:int):
+    row = guest(sid)
+    with database() as db:
+        settings = directory.settings(db,row["account"],row["scene"],row["peer"])
+        return [dict(r) for r in directory.history(db,sid,directory.policy(settings).days,50)]
+
+
+@router.delete("/contacts/{sid}/history")
+def forget_contact(sid:int):
+    guest(sid)
+    with database() as db:
+        db.execute("DELETE FROM channel_history WHERE session=?",(sid,))
+    return {"ok":True}

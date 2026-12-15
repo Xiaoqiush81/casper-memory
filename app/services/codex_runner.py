@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +39,7 @@ class CodexRunner:
         model: str = "",
         reasoning_effort: str = "",
         search: Literal["auto", "required"] | None = None,
+        isolated: bool = False,
     ) -> CodexResult:
         executable = shutil.which(self.executable)
         if executable is None:
@@ -60,7 +62,17 @@ class CodexRunner:
                 "--output-last-message",
                 str(output_path),
             ]
-            if search:
+            env = None
+            if isolated:
+                if sandbox != "read-only" or search:
+                    raise ValueError("Guest runs must be chat only")
+                command.extend(["--ignore-user-config", "--disable", "shell_tool",
+                                "-c", "project_doc_max_bytes=0", "-c", "memories.use_memories=false",
+                                "-c", 'web_search="disabled"'])
+                env = {k:v for k,v in os.environ.items() if k.upper() in {
+                    "PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","USERPROFILE","HOME",
+                    "APPDATA","LOCALAPPDATA","CODEX_HOME","TEMP","TMP","SYSTEMDRIVE","PROGRAMFILES"}}
+            if search or isolated:
                 command.append("--ephemeral")
             if model:
                 command.extend(["--model", model])
@@ -74,7 +86,8 @@ class CodexRunner:
                 result = subprocess.run(
                     command,
                     input=prompt,
-                    cwd=temp_dir if search == "required" else self.workdir,
+                    cwd=temp_dir if isolated or search == "required" else self.workdir,
+                    env=env,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",

@@ -138,7 +138,34 @@
       <div class="dialog-head"><h2 id="channelTitle">QQ 渠道管理</h2><button class="icon-button" id="closeChannels" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="sheet-items">
         <div id="qqHealth" role="status">正在读取连接状态…</div>
-        <section data-pane="联系人"><div id="qqPeers"></div></section>
+        <section data-pane="联系人">
+          <div id="qqPeers"></div>
+          <div class="qqActions"><button class="ghost" id="qqAdd">添加好友</button><button class="ghost" id="qqGroup">添加群聊</button></div>
+          <form id="qqEdit" class="qqCard" hidden>
+            <strong id="qqEditTitle"></strong>
+            <label>号码<input name="peer" type="text" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required></label>
+            <label>备注<input name="alias" maxlength="40" required></label>
+            <label>背景<textarea name="note" rows="2" maxlength="500" placeholder="只写可与对方分享的资料"></textarea></label>
+            <label><input name="enabled" type="checkbox">允许回复</label>
+            <label><input name="all" type="checkbox">群内所有消息都回应</label>
+            <small id="qqTriggerHint">默认仅在群内被 @ 时响应。群成员不能继承私聊权限。</small>
+            <label>模型<input name="model" maxlength="60" placeholder="沿用本机 Codex"></label>
+            <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
+            <small>0 表示不限轮数。好友和群聊无电脑操作权限。</small>
+            <label><input name="remember" type="checkbox">保留独立聊天记录</label>
+            <label>保留天数<input name="days" type="number" min="1" max="365" required></label>
+            <details><summary>主动联系与安静时段</summary>
+              <label><input name="proactive" type="checkbox">空闲后主动问候</label>
+              <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
+              <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
+              <label>开始时<input name="start" type="number" min="0" max="23" required></label>
+              <label>结束时<input name="end" type="number" min="0" max="24" required></label>
+              <small>按本机时间，0 到 24 表示全天。仅对已有记录的会话生效。</small>
+            </details>
+            <div class="qqActions"><button type="button" class="ghost" id="qqCancel">取消</button><button class="primary">保存</button></div>
+          </form>
+          <div id="qqHistory" class="qqCard" hidden></div>
+        </section>
         <section data-pane="控制台">
           <form id="qqFilters">
             <input name="q" maxlength="80" placeholder="搜索备注、模型或错误" aria-label="搜索运行记录">
