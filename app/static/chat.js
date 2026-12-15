@@ -276,8 +276,12 @@ export function initChat({ state, elements, loadConversations, createConversatio
   }
 
   function resizeInput() {
+    const list = elements.messages;
+    const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+    const previous = elements.input.style.height;
     elements.input.style.height = "auto";
     elements.input.style.height = `${Math.min(elements.input.scrollHeight, 180)}px`;
+    if (pinned && previous !== elements.input.style.height) list.scrollTop = list.scrollHeight;
   }
 
   $("#composer").addEventListener("submit", sendMessage);

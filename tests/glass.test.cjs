@@ -9,7 +9,7 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
   const rect = {left:0,top:0,width:44,height:44,bottom:44};
   let canvas, draws = 0, releases = 0, selector;
   const pane = {
-    getBoundingClientRect: () => rect, querySelector: () => canvas,
+    matches: () => true, getBoundingClientRect: () => rect, querySelector: () => canvas,
     append: node => {canvas = node;},
   };
   const chat = {
@@ -27,7 +27,7 @@ test("touch glass snapshots fixed controls, skips continuous scroll, and release
   });
   const gl = {
     canvas:new EventTarget(), getUniformLocation(){}, texImage2D(){}, viewport(){},
-    uniform2f(){}, uniform3f(){}, uniform1f(){}, drawArrays(){},
+    uniform1i(_,value){assert.equal(value,1);}, uniform2f(){}, uniform3f(){}, uniform1f(){}, drawArrays(){},
     getExtension: () => ({loseContext(){releases++;}}),
   };
   class Observer {observe(){} disconnect(){}}

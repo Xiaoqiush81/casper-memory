@@ -34,12 +34,48 @@
   background: linear-gradient(#fff9,#f3f8ff38 75%,#edf6ff61);
   border-bottom: 1px solid #fffc; box-shadow: 0 2px 10px #32569014; backdrop-filter: none;
 }
-[data-aero] .composer-box {
-  background: var(--glass),#ffffff3d;
-  -webkit-backdrop-filter: blur(3px) saturate(1.3); backdrop-filter: blur(3px) saturate(1.3);
-  border: 1px solid #fffc; box-shadow: var(--rim), 0 8px 26px #00487333;
+/* Let the scrollport continue behind the glass. Equal overlap and end
+   padding preserve the last message's clearance even when the editor grows. */
+[data-aero] .messages {
+  --overlap: calc(88px + env(safe-area-inset-bottom, 0px));
+  margin-bottom: calc(-1 * var(--overlap));
+  padding-bottom: calc(var(--overlap) + 16px);
+  scroll-padding-bottom: var(--overlap);
+  --fade: linear-gradient(to bottom, black calc(100% - var(--overlap) - 10px),
+    #000a calc(100% - var(--overlap) + 30px), transparent calc(100% - env(safe-area-inset-bottom, 0px)));
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
 }
-[data-aero] .composer-box:focus-within { box-shadow: var(--rim), 0 0 8px color-mix(in srgb, var(--accent-strong) 32%, transparent); }
+[data-aero] .composer { position: relative; pointer-events: none; }
+[data-aero] .composer :is(.composer-box,.reply-controls button) { pointer-events: auto; }
+[data-aero] .composer-box {
+  position: relative;
+  isolation: isolate;
+  border-radius: 29px;
+  background: linear-gradient(155deg,#ffffff73,#e2f6ff35 48%,#ebfcff65);
+  -webkit-backdrop-filter: blur(13px) saturate(1.38);
+  backdrop-filter: blur(13px) saturate(1.38);
+  border: 1px solid transparent;
+  --lift: inset 0 1px 1px #fffd, inset 0 -1px 1px #efffff99,
+    0 2px 3px #17366038, 0 10px 21px -4px #14366352, 0 20px 36px -12px #1c578339;
+  box-shadow: var(--lift);
+}
+[data-aero] .composer-box:focus-within {
+  box-shadow: var(--lift), 0 0 12px color-mix(in srgb,var(--accent-strong) 32%, transparent);
+}
+[data-aero] .composer-box textarea::placeholder { color: var(--text); opacity: .76; }
+[data-aero] .reply-controls button {
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-aero] .composer-box::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: radial-gradient(ellipse 88px 42px at var(--contact,center),#fff9,transparent);
+    opacity: 0; transition: opacity 400ms ease-out; z-index: -1;
+  }
+  [data-aero] .composer-box:active::before { opacity: 1; transition-duration: 60ms; }
+}
 [data-aero] :is(.send-button,.primary,#newChat) {
   background: var(--gel), color-mix(in srgb,var(--accent) 52%,#eafaff); color: var(--text); border: 1px solid #739bc180; box-shadow: var(--rim);
 }
@@ -166,7 +202,7 @@
 .water-light { position: absolute; width: 320px; height: 320px; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   [data-aero] :is(.composer-box,.theme-presets button) { position: relative; }
-  [data-aero] :is(.composer-box:focus-within,.panel-tabs button[aria-pressed=true],.theme-presets button:active)::after {
+  [data-aero] :is(.panel-tabs button[aria-pressed=true],.theme-presets button:active)::after {
     content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     box-shadow: 0 0 0 2px #edffff,0 0 12px var(--accent-strong); opacity: 0; animation: light-ring .62s ease-out;
   }
@@ -346,7 +382,7 @@
 }
 
 /* Keep the photograph underneath native controls and their focus rings. */
-[data-aero] :is(.composer-box,.topbar .plain,:is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label),.choice-field):has(> .lens) {
+[data-aero] :is(.topbar .plain,:is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label),.choice-field):has(> .lens) {
   position: relative;
   isolation: isolate;
   border-color: transparent;
@@ -357,10 +393,6 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-[data-aero] .composer-box:has(> .lens):focus-within {
-  box-shadow: var(--rim), 0 0 12px color-mix(in srgb,var(--accent-strong) 28%,transparent);
-}
-[data-aero] .composer-box:has(> .lens) textarea::placeholder { color: var(--text); opacity: .68; }
 [data-aero] .choice-field:has(> .lens) { border-radius: 16px; }
 [data-aero] .choice-field:has(> .lens) select { background: transparent; border-color: transparent; }
 .lens {

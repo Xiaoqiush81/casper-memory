@@ -11,6 +11,7 @@ uniform vec2 size;
 uniform vec3 scene;
 uniform float radius;
 uniform float density;
+uniform bool dock;
 void main() {
   vec2 xy = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
   vec2 p = xy - size*.5;
@@ -31,7 +32,10 @@ void main() {
   float width = clamp(.23*min(size.x,size.y)/density, 7., 18.);
   float t = clamp(1.-depth/width,0.,1.);
   float rim = t*t*t*t*(35.+t*(-84.+t*(70.-20.*t)));
-  vec2 bend = n * (width*1.42*rim) * density + p*.024;
+  // The composer is live glass. Only its rolled lip samples the photograph;
+  // the clear centre transmits the moving, browser-blurred chat underneath.
+  float travel = dock ? width*(2.35*rim - .48*sin(3.14159*t)) : width*1.42*rim;
+  vec2 bend = n*travel*density + p*.024;
   vec2 uv = (scene.xy + xy - bend)/scene.z;
   vec2 split = n*rim*.72*density/scene.z;
   vec3 rgb = vec3(texture2D(photo,uv+split).r, texture2D(photo,uv).g, texture2D(photo,uv-split).b);
@@ -47,7 +51,13 @@ void main() {
   rgb *= 1.-(.065-.055*light)*rim-.055*rim*(1.-edge);
   rgb = mix(rgb,vec3(.99,1.,1.),glint*(.94*edge+.28*rim));
   float fade = smoothstep(0.,.018,min(uv.x,1.-uv.x));
-  gl_FragColor = vec4(rgb, (.70+.29*rim)*fade);
+  if (dock) {
+    float bevel = smoothstep(0.,.72,t);
+    float highlight = exp(-pow(abs(depth-1.15),2.)*1.25);
+    rgb = mix(rgb,vec3(1.),highlight*(.32+.66*glint));
+    rgb *= 1.-.12*exp(-pow(abs(depth-3.2),2.)*.35);
+    gl_FragColor = vec4(rgb,bevel*fade);
+  } else gl_FragColor = vec4(rgb, (.70+.29*rim)*fade);
 }`;
 
 function createLens() {
@@ -59,13 +69,13 @@ function createLens() {
     lens = null;
     document.querySelectorAll(".lens").forEach(el => el.remove());
   });
-  const [size, scene, radius, density] = ["size","scene","radius","density"].map(k => gl.getUniformLocation(program,k));
+  const [size, scene, radius, density, dock] = ["size","scene","radius","density","dock"].map(k => gl.getUniformLocation(program,k));
   return {
     gl,
     upload(image) {
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
     },
-    draw(ctx, r, x, y, side, scale) {
+    draw(ctx, r, x, y, side, scale, isDock) {
       const {width:w,height:h} = ctx.canvas;
       if (gl.canvas.width < w) gl.canvas.width = w;
       if (gl.canvas.height < h) gl.canvas.height = h;
@@ -73,6 +83,7 @@ function createLens() {
       gl.uniform2f(size,w,h);
       gl.uniform3f(scene,x*scale,y*scale,side*scale);
       gl.uniform1f(density,scale);
+      gl.uniform1i(dock,isDock ? 1 : 0);
       gl.uniform1f(radius,Math.min(r*scale,w/2,h/2));
       gl.drawArrays(gl.TRIANGLES,0,3);
       ctx.drawImage(gl.canvas,0,gl.canvas.height-h,w,h,0,0,w,h);
@@ -121,7 +132,7 @@ function render() {
     if (!ctx) { canvas.remove(); continue; }
     ctx.clearRect(0, 0, width, height);
     lens.draw(ctx, radius,
-      bounds.left - left, bounds.top - top, size, scale);
+      bounds.left - left, bounds.top - top, size, scale, pane.matches(".composer-box"));
     painted.set(canvas, signature);
   }
 }

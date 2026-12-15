@@ -46,3 +46,19 @@ for (const fails of [false, true]) {
   });
  }
 }
+
+test('growing the composer follows the last message only when pinned', () => {
+  const resize = source.slice(source.indexOf('function resizeInput('), source.indexOf('$("#composer").addEventListener'));
+  for (const start of [600, 150]) {
+    const input = { style: {}, scrollHeight: 164 };
+    const messages = {
+      scrollHeight: 1200,
+      get clientHeight() { return input.style.height ? 480 : 600; },
+      get scrollTop() { return this.top; },
+      set scrollTop(value) { this.top = Math.min(value, this.scrollHeight - this.clientHeight); },
+      top: start,
+    };
+    vm.runInNewContext(resize + 'resizeInput()', { elements: { input, messages } });
+    assert.equal(messages.scrollTop, start === 600 ? 720 : start);
+  }
+});

@@ -137,7 +137,7 @@ export function bindFeedback() {
   // Sample the contact once. Native :active handles lift, cancellation and scrolling.
   document.addEventListener("pointerdown", event => {
     if (reduced.matches || !event.isPrimary || event.button !== 0) return;
-    const hit = event.target.closest(gel);
+    const hit = event.target.closest(gel + ", .composer-box");
     if (!hit || hit.disabled || hit.getAttribute("aria-busy") === "true") return;
     releases.get(hit)?.cancel();
     const box = hit.getBoundingClientRect();
