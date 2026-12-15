@@ -23,14 +23,6 @@ def list_projects(database_path: Path | None = None) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def get_project(project_id: str, database_path: Path | None = None) -> dict[str, Any] | None:
-    with database(database_path) as connection:
-        row = connection.execute(
-            "SELECT * FROM projects WHERE id = ?", (project_id,)
-        ).fetchone()
-    return dict(row) if row else None
-
-
 def create_project(
     name: str,
     instructions: str = "",

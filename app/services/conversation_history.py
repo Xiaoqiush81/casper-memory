@@ -105,12 +105,6 @@ def update_conversation_record(
     return dict(row)
 
 
-def rename_conversation(
-    conversation_id: str, title: str, database_path: Path | None = None
-) -> dict[str, object]:
-    return update_conversation_record(conversation_id, title=title, database_path=database_path)
-
-
 def conversation_page(
     limit: int = 50,
     before: str | None = None,

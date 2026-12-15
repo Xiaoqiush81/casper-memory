@@ -26,7 +26,6 @@ def test_observed_only_reports_completed_steps(tmp_path):
         events.append({"type": "turn.completed"})
         trace = Metrics(0)
         trace.notify = record
-        trace.loop = asyncio.get_running_loop()
         return await asyncio.to_thread(
             _observed,
             [sys.executable, "-c", "import sys; print(sys.stdin.read())"],

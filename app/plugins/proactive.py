@@ -259,4 +259,4 @@ def save_check_in(chat, proposal):
         metadata["attachments"]=[get_attachment(proposal.sticker["asset"])]
     message = save_reply(chat, proposal.text, metadata, [], pending_delivery=True)
     turn_metrics.stamp("saved")
-    return {**message, "breaks": proposal.breaks}
+    return {**message, "breaks": proposal.breaks, "attachments": metadata.get("attachments", [])}

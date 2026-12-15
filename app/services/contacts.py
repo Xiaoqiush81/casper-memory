@@ -215,13 +215,16 @@ def daily_count(db, sid):
         AND arrived>=unixepoch('now','localtime','start of day','utc'))""", (sid,sid)).fetchone()[0]
 
 
+# Chat history and task results require mutual sharing. Daily limits span all accounts.
+_SHARED_SESSIONS = """SELECT ? UNION SELECT a.session FROM person_accounts a
+    JOIN channel_sessions s ON s.id=a.session WHERE s.enabled AND a.shared
+    AND a.person=(SELECT person FROM person_accounts WHERE session=? AND shared)"""
+
+
 def history(db, sid, days, limit=24):
     return db.execute(
-        """SELECT id,speaker,body,created,event_id,token,revision FROM channel_history
-        JOIN channel_sources ON history=id
-        WHERE session IN (SELECT ? UNION SELECT a.session FROM person_accounts a
-          JOIN channel_sessions s ON s.id=a.session WHERE s.enabled AND a.shared
-          AND a.person=(SELECT person FROM person_accounts WHERE session=? AND shared))
+        f"""SELECT id,speaker,body,created,event_id,token,revision FROM channel_history
+        JOIN channel_sources ON history=id WHERE session IN ({_SHARED_SESSIONS})
         AND created>=unixepoch()-? ORDER BY id DESC LIMIT ?""",
         (sid, sid, days * 86400, limit),
     ).fetchall()[::-1]
@@ -312,11 +315,8 @@ def delegated(text):
 
 
 def task_result(db, sid, rules):
-    scope = """SELECT ? UNION SELECT a.session FROM person_accounts a JOIN channel_sessions s
-        ON s.id=a.session WHERE s.enabled AND a.shared AND a.person=(
-        SELECT person FROM person_accounts WHERE session=? AND shared)"""
     running = db.execute(
-        f"""WITH ids AS ({scope})
+        f"""WITH ids AS ({_SHARED_SESSIONS})
         SELECT phase FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
         UNION ALL SELECT json_extract(e.details,'$.phase') FROM qq_events e
         JOIN qq_receipts r USING(account,peer,event_id) WHERE r.state='generating'
@@ -334,7 +334,7 @@ def task_result(db, sid, rules):
         return "聊天记录已关闭，没有保留委派结果。"
     report = db.execute(
         f"""SELECT summary FROM collaboration_reports JOIN channel_history h
-        ON h.id=request WHERE session IN ({scope}) AND workspace=?
+        ON h.id=request WHERE session IN ({_SHARED_SESSIONS}) AND workspace=?
         AND h.created>=unixepoch()-? ORDER BY completed DESC,request DESC LIMIT 1""",
         (sid, sid, rules.workspace, rules.days * 86400),
     ).fetchone()
@@ -470,24 +470,24 @@ async def guest_turn(
     return SimpleNamespace(message={"content": body, "breaks": breaks, "id": None})
 
 
+def last_owner_reply(db, chat):
+    last = db.execute(
+        """SELECT id,created_at,role,json_extract(metadata_json,'$.proactive') AS proactive
+        FROM visible_messages WHERE conversation_id=? AND role IN ('assistant','user')
+        ORDER BY created_at DESC,id DESC LIMIT 1""",
+        (chat,),
+    ).fetchone()
+    if last and last["role"] == "assistant":
+        return last["id"], last["created_at"], bool(last["proactive"])
+
+
 def last_activity(db, row, rules):
     if row["chat"] == os.getenv("CASPER_QQ_CHAT"):
-        last = db.execute(
-            """SELECT id,created_at,role,json_extract(metadata_json,'$.proactive') AS proactive
-            FROM visible_messages WHERE conversation_id=? AND role IN ('assistant','user')
-            ORDER BY created_at DESC,id DESC LIMIT 1""",
-            (row["chat"],),
-        ).fetchone()
-        if last and last["role"] == "assistant":
-            return last["id"], last["created_at"], bool(last["proactive"])
-    else:
-        last = history(db, row["id"], rules.days, 1)
-        if last:
-            return (
-                last[0]["token"],
-                last[0]["created"],
-                last[0]["event_id"].startswith("idle:"),
-            )
+        return last_owner_reply(db, row["chat"])
+    last = history(db, row["id"], rules.days, 1)
+    if last:
+        item = last[0]
+        return item["token"], item["created"], item["event_id"].startswith("idle:")
 
 
 def due(db, row, now):

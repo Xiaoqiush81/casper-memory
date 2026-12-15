@@ -1,6 +1,7 @@
 """Only the authenticated home panel can create or revoke bot links."""
 
 import asyncio
+import json
 import os
 from typing import Literal
 
@@ -62,17 +63,12 @@ async def status():
     result = []
     with database() as db:
         for kind, link in list(links.items()):
-            cfg = link.config()
-            peer = db.execute(
-                "SELECT peer FROM channel_sessions WHERE id=?", (cfg["owner_session"],)
+            cfg = db.execute(
+                """SELECT b.*,s.peer,p.options FROM bot_links b
+                LEFT JOIN channel_sessions s ON s.id=b.owner_session AND s.account=b.account
+                LEFT JOIN channel_policy p ON p.session=s.id WHERE b.account=?""",
+                (link.account,),
             ).fetchone()
-            activity = (
-                contacts.policy(
-                    contacts.settings(db, link.account, "friend", peer["peer"])
-                )
-                if peer
-                else None
-            )
             groups = db.execute(
                 """SELECT s.peer,s.alias,s.note,s.enabled,p.options FROM channel_sessions s
                 JOIN channel_policy p ON p.session=s.id WHERE s.account=? AND scene='group'""",
@@ -84,30 +80,33 @@ async def status():
                 JOIN channel_sessions s ON s.id=d.session WHERE account=? ORDER BY d.rowid DESC LIMIT 1""",
                 (link.account,),
             ).fetchone()
-            available = set(cfg.keys())
+            preferences = Options(
+                enabled=bool(cfg["enabled"]),
+                worker=cfg["worker"],
+                media=bool(cfg["media"]),
+                actions=bool(cfg["actions"]),
+                progress=bool(cfg["progress"]),
+                **{
+                    k: v
+                    for k, v in json.loads(cfg["options"] or "{}").items()
+                    if k in ACTIVITY
+                },
+            )
             result.append(
                 {
                     "kind": kind,
                     "id": link.bot_id,
                     "name": link.username,
                     "online": link.online,
-                    "bound": peer["peer"][-4:] if peer else "",
+                    "bound": (cfg["peer"] or "")[-4:],
                     "latest": dict(latest) if latest else None,
-                    "preferences": {
-                        k: (getattr(activity, k) if activity else field.default)
-                        if k not in available
-                        else bool(cfg[k])
-                        if k != "worker"
-                        else cfg[k]
-                        for k, field in Options.model_fields.items()
-                    },
+                    "preferences": preferences.model_dump(),
                     "groups": [
                         {
                             "peer": g["peer"],
                             "alias": g["alias"],
                             "enabled": bool(g["enabled"]),
-                            "daily": contacts.policy(g).daily,
-                            "days": contacts.policy(g).days,
+                            **contacts.policy(g).model_dump(include={"daily", "days"}),
                         }
                         for g in groups
                     ],
@@ -138,6 +137,9 @@ async def unlink(kind: str):
             (link.account,),
         )
     return {"ok": True}
+
+
+ACTIVITY = {"proactive", "wait_reply", "idle", "start", "end", "daily"}
 
 
 class Options(BaseModel):
@@ -174,9 +176,7 @@ async def save(kind: str, data: Options):
             """UPDATE channel_policy SET options=json_patch(options,?)
             WHERE session=(SELECT owner_session FROM bot_links WHERE account=?)""",
             (
-                data.model_dump_json(
-                    include={"proactive", "wait_reply", "idle", "start", "end", "daily"}
-                ),
+                data.model_dump_json(include=ACTIVITY),
                 link.account,
             ),
         )

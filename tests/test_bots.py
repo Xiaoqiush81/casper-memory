@@ -379,6 +379,10 @@ def test_owner_idle_checkin(bot, monkeypatch):
         bot.schedule()
         await drain(bot)
         assert bot.adapter.sent[-1][1] == "在嘛"
+        latest = (await routes.status())[0]["latest"]
+        assert latest["state"] == "sent" and latest["first_ack"] is not None
+        with database() as db:
+            assert not db.execute("SELECT 1 FROM delivery_progress").fetchone()
         age()
         bot.schedule()
         assert not bot.queues
@@ -390,5 +394,19 @@ def test_owner_idle_checkin(bot, monkeypatch):
         age()
         bot.schedule()
         assert not bot.queues
+
+        async def interrupted(chat, **kwargs):
+            from app.services.conversation_history import append_user_message
+
+            append_user_message(chat, "刚刚回来了")
+            return await propose(chat)
+
+        prefs["daily"] = 3
+        await routes.save("telegram", routes.Options(**prefs))
+        monkeypatch.setattr(proactive, "channel_check_in", interrupted)
+        bot.schedule()
+        await drain(bot)
+        assert len(bot.adapter.sent) == 3
+        assert (await routes.status())[0]["latest"]["state"] == "skipped"
 
     asyncio.run(check())

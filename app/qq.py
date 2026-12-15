@@ -418,15 +418,11 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             trace.data["phase"] = phase
         return mark("generating")
 
-    trace.loop = asyncio.get_running_loop()
-
     async def notify(phase):
         # Only observable transitions. No model reasoning, commands or file names.
         from .qq_controls import read
 
-        if phase in ("command", "changed", "review") and time.time() - arrived < 15:
-            return
-        if phase in ("command", "changed") and trace.data.get("phase") != "running":
+        if not trace.should_report(phase):
             return
         if not progress(phase) or not read(binding.account).progress:
             return
@@ -600,6 +596,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     )
         if not sticker and not binding.guest and turn.message.get("attachments"):
             from fastapi import UploadFile
+
             from .qq_account import upload_to
             from .services.attachments import attachment_path
 

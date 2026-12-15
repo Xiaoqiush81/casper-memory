@@ -37,18 +37,12 @@ def idle_anchor(db, row, claimed=""):
     rules = contacts.policy(row)
     if not rules.proactive or rules.quiet(datetime.now()):
         return
-    last = db.execute(
-        """SELECT id,role,created_at,json_extract(metadata_json,'$.proactive') proactive
-        FROM visible_messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1""",
-        (row["chat"],),
-    ).fetchone()
+    last = contacts.last_owner_reply(db, row["chat"])
     if (
         not last
-        or last["role"] != "assistant"
-        or (rules.wait_reply and last["proactive"])
+        or (rules.wait_reply and last[2])
+        or time.time() - last[1] < rules.idle * 60
     ):
-        return
-    if time.time() - last["created_at"] < rules.idle * 60:
         return
     if db.execute(
         """SELECT 1 FROM bot_deliveries WHERE session=? AND remote<>? AND
@@ -62,7 +56,7 @@ def idle_anchor(db, row, claimed=""):
         (row["id"], "idle:" + claimed),
     ).fetchone()[0]
     if count < rules.daily:
-        return last["id"]
+        return last[0]
 
 
 class Link:
@@ -338,45 +332,6 @@ class Link:
                     raise
                 await asyncio.sleep(0.5 * 2**attempt)
 
-    async def greet(self, row, anchor, valid, cfg):
-        from ..plugins.proactive import channel_check_in, save_check_in
-        from ..services.attachments import get_attachment
-
-        def current():
-            with database() as db:
-                return valid(db) and idle_anchor(db, row, anchor) == anchor
-
-        if not current():
-            return "expired", {}
-        with runtime.writing_chat(row["chat"]):
-            proposal = await channel_check_in(
-                row["chat"], allow_media=bool(cfg["media"])
-            )
-            if not proposal or not current():
-                return "skipped", {}
-            message = save_check_in(row["chat"], proposal)
-        with database() as db:
-            db.execute(
-                "UPDATE bot_deliveries SET state='sending' WHERE session=? AND remote=?",
-                (row["id"], "idle:" + anchor),
-            )
-        if not proposal.sticker or proposal.text != "[表情]":
-            for part in parts(message, self.adapter.limit):
-                await self.send(row["peer"], part, False, valid)
-        if proposal.sticker:
-            await self.send(
-                row["peer"],
-                "",
-                False,
-                valid,
-                attachment=get_attachment(proposal.sticker["asset"]),
-            )
-        with database() as db:
-            db.execute(
-                "DELETE FROM delivery_progress WHERE message_id=?", (message["id"],)
-            )
-        return "sent", {}
-
     async def deliver(self, job):
         sid, peer, remote = job["session"], job["peer"], job["remote"]
         group = job["scene"] == "group"
@@ -403,16 +358,19 @@ class Link:
             if not valid(db) or time.time() - job["arrived"] > 900:
                 return "expired", {}
             row = contacts.settings(db, self.account, job["scene"], peer)
-        if "anchor" in payload:
-            if guest or remote != "idle:" + payload["anchor"]:
+            anchor = payload.get("anchor")
+            if anchor and (
+                guest
+                or remote != "idle:" + anchor
+                or idle_anchor(db, row, anchor) != anchor
+            ):
                 return "expired", {}
-            return await self.greet(row, payload["anchor"], valid, cfg)
-        if not payload["event"]:
+        event = Incoming(**payload["event"]) if payload["event"] else None
+        if not event and not anchor:
             await send("绑定好啦。这里可以直接跟爸爸聊天了。")
             return "sent", {}
-        event = Incoming(**payload["event"])
         files = []
-        if event.file:
+        if event and event.file:
             if guest or not cfg["media"]:
                 await send("这里暂时只接收文字。")
                 return "skipped", {}
@@ -428,19 +386,13 @@ class Link:
             ):
                 await send("这次没读到附件。请单发一张图片或一个文本文件，最大 16 MB。")
                 return "failed", {}
-        text = event.text.strip() or "请看看这份附件。"
+        text = (event.text.strip() or "请看看这份附件。") if event else ""
         trace = turn_metrics.Metrics(
             max(0, round((time.time() - job["arrived"]) * 1000))
         )
-        trace.loop = asyncio.get_running_loop()
 
         async def notify(phase):
-            if (
-                phase in ("command", "changed", "review")
-                and time.time() - job["arrived"] < 15
-            ):
-                return
-            if phase in ("command", "changed") and trace.data.get("phase") != "running":
+            if not trace.should_report(phase):
                 return
             trace.data["phase"] = phase
             if cfg["progress"]:
@@ -451,7 +403,22 @@ class Link:
 
         token = turn_metrics.current.set(trace)
         try:
-            if group:
+            if anchor:
+                from ..plugins.proactive import channel_check_in, save_check_in
+
+                with runtime.writing_chat(row["chat"]):
+                    turn = await channel_check_in(
+                        row["chat"], allow_media=bool(cfg["media"])
+                    )
+                    with database() as db:
+                        if (
+                            not turn
+                            or not valid(db)
+                            or idle_anchor(db, row, anchor) != anchor
+                        ):
+                            return "skipped", {}
+                    turn.message = save_check_in(row["chat"], turn)
+            elif group:
                 key = f"group:{peer}:{event.sender}:{remote}"
                 turn = await contacts.guest_turn(
                     row, key, text, "群成员 " + event.sender
@@ -497,12 +464,19 @@ class Link:
                 )
         except Exception as exc:  # noqa: BLE001 - isolate transport failures without logging credentials
             log.warning("%s generation interrupted (%s)", self.kind, type(exc).__name__)
-            await send("这次处理没完成。如果涉及外部操作，请先核对结果，避免重复。")
+            if not anchor:
+                await send("这次处理没完成。如果涉及外部操作，请先核对结果，避免重复。")
             return "failed", {}
         finally:
             trace.notify = None
             turn_metrics.current.reset(token)
-        usage = getattr(turn, "usage", None) or {}
+        await self.publish(job, turn, cfg, valid, trace)
+        return "sent", getattr(turn, "usage", None) or {}
+
+    async def publish(self, job, turn, cfg, valid, trace):
+        """Confirm text and attachments in order for both requested and proactive replies."""
+        sid, peer, remote = job["session"], job["peer"], job["remote"]
+        guest = sid != cfg["owner_session"]
         with database() as db:
             db.execute(
                 "UPDATE bot_deliveries SET state='sending' WHERE session=? AND remote=?",
@@ -515,7 +489,7 @@ class Link:
         for i, part in enumerate(
             () if only_sticker else parts(turn.message, self.adapter.limit)
         ):
-            await send(part)
+            await self.send(peer, part, job["scene"] == "group", valid)
             trace.stamp("first_ack")
             if guest:
                 contacts.remember(sid, f"reply:{remote}:{i}", "Casper", part)
@@ -526,19 +500,15 @@ class Link:
                         "UPDATE delivery_progress SET confirmed_chars=? WHERE message_id=?",
                         (confirmed, turn.message["id"]),
                     )
-        if not guest:
-            if cfg["media"]:
-                for item in turn.message.get("attachments", []):
-                    await self.send(peer, "", False, valid, attachment=item)
-            with database() as db:
-                db.execute(
-                    "DELETE FROM delivery_progress WHERE message_id=?",
-                    (turn.message["id"],),
-                )
+        if not guest and cfg["media"]:
+            for item in turn.message.get("attachments", []):
+                await self.send(peer, "", False, valid, attachment=item)
+                trace.stamp("first_ack")
         trace.stamp("sent")
         with database() as db:
+            if not guest:
+                db.execute("DELETE FROM delivery_progress WHERE message_id=?", (turn.message["id"],))
             db.execute(
                 "UPDATE bot_deliveries SET metrics=?,phase=NULL WHERE session=? AND remote=?",
                 (json.dumps(trace.data), sid, remote),
             )
-        return "sent", usage

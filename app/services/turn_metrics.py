@@ -1,5 +1,6 @@
 """Per-turn counters. Never collect prompt, generated text or exception messages."""
 
+import asyncio
 from contextvars import ContextVar
 from time import monotonic
 
@@ -8,6 +9,7 @@ current = ContextVar("turn_metrics", default=None)
 
 class Metrics:
     def __init__(self, queued_ms):
+        self.loop = asyncio.get_running_loop()
         self.start = monotonic()
         self.data = {"ms": {"queue": queued_ms}, "calls": []}
 
@@ -16,6 +18,15 @@ class Metrics:
     async def progress(self, phase):
         if self.notify:
             await self.notify(phase)
+
+    def should_report(self, phase):
+        # Skip chatter for quick tasks and repeated tool completions.
+        if phase in ("command", "changed", "review"):
+            if monotonic() - self.start + self.data["ms"]["queue"] / 1000 < 15:
+                return False
+            if phase != "review" and self.data.get("phase") != "running":
+                return False
+        return True
 
     def stamp(self, label):
         self.data["ms"].setdefault(label, round((monotonic() - self.start) * 1000))
