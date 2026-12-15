@@ -22,6 +22,30 @@ from .reply_style import ReplyStyle, reply_style
 from .turn_context import prepare_context
 
 
+@dataclass(frozen=True)
+class Delivery:
+    drafts: bool = False
+    local_images: bool = False
+    bubbles: bool = False
+    caption: bool = False
+    requires_ack: bool = False
+
+    def style(self):
+        if not self.bubbles and not self.caption:
+            return ReplyStyle()
+        saved = reply_style()
+        return ReplyStyle(bubbles=saved.bubbles if self.bubbles else 1,
+                          caption=self.caption and saved.caption)
+
+
+# Transport features never grant worker access. Guest sessions bypass this owner runtime.
+DELIVERY = {
+    "home": Delivery(drafts=True, bubbles=True, caption=True),
+    "qq": Delivery(local_images=True, bubbles=True, requires_ack=True),
+    "piglink": Delivery(),
+}
+
+
 @dataclass
 class RuntimeResult:
     message: dict[str, Any]
@@ -71,9 +95,12 @@ def _stage(name):
 
 
 async def _generate(conversation_id, content, channel, attachment_ids) -> RuntimeResult:
+    if channel not in DELIVERY:
+        raise ValueError("未知的对话渠道")
+    delivery = DELIVERY[channel]
     settings = active_chat_settings()
     check_budget(settings)
-    drafts = pending_messages(conversation_id) if channel == "home" else []
+    drafts = pending_messages(conversation_id) if delivery.drafts else []
     if content is None:
         if not drafts:
             raise ValueError("没有待回复的消息")
@@ -86,7 +113,7 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
         raise ValueError("一轮最多 4 个附件，请先移除多余消息")
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
     if images and settings.provider not in {'openai-compatible', 'openai-responses'} and not (
-            channel=="qq" and settings.provider=="codex-cli"):
+            delivery.local_images and settings.provider=="codex-cli"):
         raise ValueError('本轮图片输入需要选择支持视觉的 API 模型；本机 Codex 图片适配尚未接入')
     saved_content = content
     if attachments:
@@ -98,9 +125,7 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
     else:
         user_id = append_user_message(conversation_id, saved_content, attachments)["id"]
         history = recent_history(conversation_id)
-    style = reply_style() if channel in {"home", "qq"} else ReplyStyle()
-    if channel == "qq":
-        style = ReplyStyle(bubbles=style.bubbles)  # No lock-screen caption on QQ.
+    style = delivery.style()
     mode = configured_worker_mode(channel)
     explicit = content.lstrip().startswith("/委派")
     capabilities = capability_prompt(settings.provider, mode, explicit)
@@ -173,7 +198,7 @@ async def _generate(conversation_id, content, channel, attachment_ids) -> Runtim
             "memory_ids": [item["id"] for item in context.memories],
             "context_stats": context.stats,
             "usage": usage_payload,
-        }, drafts, candidate, pending_delivery=channel == "qq")
+        }, drafts, candidate, pending_delivery=delivery.requires_ack)
     if trace:
         trace.data["reply_id"] = message["id"]
         trace.stamp("saved")

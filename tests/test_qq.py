@@ -1105,3 +1105,18 @@ def test_offline_expiry_and_same_number_reminders(binding):
     with database() as db:
         db.execute("UPDATE channel_history SET created=unixepoch()-1800")
     assert c.reminders(binding.account)[0][1] not in {mid for _, mid in reminders}
+
+
+def test_delivery_features_do_not_grant_worker_rights(binding, monkeypatch):
+    from app.services.reply_style import ReplyStyle
+
+    monkeypatch.setattr(runtime, "reply_style", lambda: ReplyStyle(bubbles=3, caption=True))
+    assert runtime.DELIVERY["home"].style() == ReplyStyle(bubbles=3, caption=True)
+    assert runtime.DELIVERY["qq"].style() == ReplyStyle(bubbles=3)
+    assert runtime.DELIVERY["piglink"].style() == ReplyStyle()
+    assert {k for k, v in runtime.DELIVERY.items() if v.requires_ack} == {"qq"}
+    with pytest.raises(ValueError, match="未知的对话渠道"):
+        asyncio.run(runtime.run_turn(binding.chat, "hello", channel="future"))
+    assert not recent_history(binding.chat)
+    monkeypatch.setitem(runtime.DELIVERY, "future", runtime.DELIVERY["qq"])
+    assert configured_worker_mode("future") == "disabled"
