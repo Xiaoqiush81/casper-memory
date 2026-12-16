@@ -75,10 +75,13 @@ def app_server(timeout, *, search=False, cwd=None, executable="codex"):
 
 def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
     with app_server(runner.timeout, search=mode != "disabled", cwd=runner.workdir, executable=runner.executable) as rpc:
-        thread = rpc.request(2, "thread/start", {
+        params = {
             "ephemeral": True, "model": settings.model or None, "cwd": str(runner.workdir),
             "approvalPolicy": "never", "sandbox": "workspace-write" if mode == "workspace-write" else "read-only",
-        })["thread"]["id"]
+        }
+        if mode == "workspace-write" and runner.write_dirs:
+            params["config"] = {"sandbox_workspace_write.writable_roots": list(map(str, runner.write_dirs))}
+        thread = rpc.request(2, "thread/start", params)["thread"]["id"]
         stamp("ready")
         inputs = [{"type":"text","text":prompt}, *({"type":"localImage","path":path} for path in images)]
         rpc.request(3, "turn/start", {"threadId": thread, "input": inputs,

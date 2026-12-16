@@ -26,10 +26,12 @@ class CodexRunner:
         executable: str = "codex",
         workdir: str | Path,
         timeout: float = 900,
+        write_dirs: tuple[Path, ...] = (),
     ) -> None:
         self.executable = executable
         self.workdir = Path(workdir).resolve()
         self.timeout = timeout
+        self.write_dirs = write_dirs
 
     def run(
         self,
@@ -65,6 +67,9 @@ class CodexRunner:
                 "--output-last-message",
                 str(output_path),
             ]
+            if sandbox == "workspace-write" and not isolated:
+                for path in self.write_dirs:
+                    command.extend(["--add-dir", str(path)])
             if extra_dirs:
                 if not collaboration or not isolated or sandbox != "workspace-write":
                     raise ValueError("附加目录仅用于协作任务")

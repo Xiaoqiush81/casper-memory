@@ -246,3 +246,18 @@ def test_local_codex_only_delegates_on_request(monkeypatch, explicit):
     assert len(calls) == (2 if explicit else 1)
     assert calls[0]["search"] == (None if explicit else "auto")
     assert calls[0]["sandbox"] == "read-only"
+
+
+def test_qq_owner_extra_folders_do_not_escape_into_other_channels(monkeypatch, tmp_path):
+    import os
+    from app.services.codex_worker import owner_write_dirs
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    paths = [str(desktop), ".", str(tmp_path / "missing"), str(desktop)]
+    monkeypatch.setenv("CASPER_QQ_CODEX_WRITE_DIRS", os.pathsep.join(paths))
+    assert owner_write_dirs("qq", "workspace-write") == (desktop.resolve(),)
+    for mode in ("disabled", "read-only"):
+        assert not owner_write_dirs("qq", mode)
+    for channel in ("home", "telegram", "discord", "piglink", "group"):
+        assert not owner_write_dirs(channel, "workspace-write")

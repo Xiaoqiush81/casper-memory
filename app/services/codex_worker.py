@@ -24,6 +24,7 @@ class CodexWorker:
         executable: str = "codex",
         workdir: str | Path | None = None,
         timeout: float = 900,
+        write_dirs: tuple[Path, ...] = (),
     ) -> None:
         configured = workdir or os.getenv("CASPER_CODEX_WORKDIR") or ROOT
         self.workdir = Path(configured).resolve()
@@ -31,6 +32,7 @@ class CodexWorker:
             executable=executable,
             workdir=self.workdir,
             timeout=timeout,
+            write_dirs=write_dirs,
         )
 
     def search(self, query: str) -> WorkerReport:
@@ -54,6 +56,13 @@ class CodexWorker:
         )
         result = self.runner.run(prompt, sandbox=sandbox)
         return WorkerReport(result.content, result.thread_id, result.usage)
+
+
+def owner_write_dirs(channel: str, mode: str) -> tuple[Path, ...]:
+    if channel != "qq" or mode != "workspace-write":
+        return ()
+    paths = (Path(s.strip()) for s in os.getenv("CASPER_QQ_CODEX_WRITE_DIRS", "").split(os.pathsep))
+    return tuple(dict.fromkeys(p.resolve() for p in paths if p.is_absolute() and p.is_dir()))
 
 
 def configured_worker_mode(channel: str) -> str:

@@ -12,7 +12,7 @@ from .animation import vision_asset
 from .attachments import get_attachment
 from .billing import check_budget, record_usage
 from .chat_engine import active_chat_settings
-from .codex_worker import CodexWorker, configured_worker_mode
+from .codex_worker import CodexWorker, configured_worker_mode, owner_write_dirs
 from .context_budget import followup_history
 from .providers import generate_reply
 from .conversation_history import (
@@ -190,6 +190,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     style = delivery.style()
     mode = worker_mode or configured_worker_mode(channel)
     capabilities = capability_prompt(settings.provider, mode, explicit) + actions.catalog(offered)
+    roots = owner_write_dirs(channel, mode) if action_active else ()
+    if roots:
+        capabilities += ("\n主号另可读写这些目录：" + "、".join(map(str, roots))
+                         + "。按请求用原生文件工具创建并回读核实，无需打开图形程序。仅根据实际工具结果说明失败。")
     if delivery.requires_ack and mode != "disabled":
         capabilities += (
             "\n这是绑定主号私聊。仅按本轮用户本人的请求执行电脑任务。"
@@ -232,7 +236,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             previous = turn_usage.get("estimated_cost", 0)
             turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
 
-    worker = CodexWorker()
+    worker = CodexWorker(write_dirs=roots)
     guard = checkouts.lock(worker.workdir) if mode == "workspace-write" else nullcontext()
     async with guard:
         if mode == "workspace-write" and action_active:
@@ -247,6 +251,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
                 context.history,
                 context.system,
                 worker_mode=mode,
+                write_dirs=roots,
                 worker=worker,
                 explicit=explicit,
                 on_reply=_track_reply,

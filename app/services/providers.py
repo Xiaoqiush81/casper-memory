@@ -125,12 +125,13 @@ class CodexChatProvider:
         runner: CodexRunner | None = None,
         *,
         mode: str = "disabled",
+        write_dirs: tuple[Path, ...] = (),
     ) -> None:
         self.settings = settings
         self.mode = mode
         workspace = os.getenv("CASPER_CODEX_WORKDIR") if mode != "disabled" else None
         workdir = Path(workspace or os.getenv("CASPER_CODEX_CHAT_WORKDIR") or ROOT)
-        self.runner = runner or CodexRunner(workdir=workdir, timeout=300)
+        self.runner = runner or CodexRunner(workdir=workdir, timeout=300, write_dirs=write_dirs)
 
     async def generate(
         self,

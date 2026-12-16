@@ -207,6 +207,9 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
     monkeypatch.setenv("CASPER_CODEX_MODE", "read-only")
     monkeypatch.setenv("CASPER_QQ_CODEX_MODE", "workspace-write")
     monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path))
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    monkeypatch.setenv("CASPER_QQ_CODEX_WRITE_DIRS", str(desktop))
     assert configured_worker_mode("home") == "read-only"
     assert configured_worker_mode("piglink") == configured_worker_mode("group") == "disabled"
     settings = replace(runtime.active_chat_settings(), provider="codex-cli")
@@ -221,6 +224,9 @@ def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
         modes.append(options["sandbox"])
         if options["sandbox"] == "workspace-write":
             assert self.workdir == tmp_path.resolve()
+            assert self.write_dirs == (desktop.resolve(),)
+        else:
+            assert not self.write_dirs
         if len(modes) == 1:
             assert "绑定主号私聊" in prompt
             if explicit:

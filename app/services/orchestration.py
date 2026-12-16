@@ -53,11 +53,14 @@ async def generate_supervised_reply(
     worker_mode: str,
     worker: Worker,
     explicit: bool = False,
+    write_dirs=(),
     lookup: Callable[[str], str] | None = None,
     on_reply: Callable[[ProviderReply], None] | None = None,
 ) -> SupervisedReply:
     delegate = delegates(settings.provider, worker_mode, explicit)
-    direct = CodexChatProvider(settings, mode=worker_mode) if worker_mode != "disabled" and not delegate else None
+    direct = None
+    if worker_mode != "disabled" and not delegate:
+        direct = CodexChatProvider(settings, mode=worker_mode, write_dirs=write_dirs)
 
     async def generate(history, context):
         if direct:
