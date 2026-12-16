@@ -425,6 +425,10 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             mark("failed")
             return
         await verify_account(client, binding.account)
+        if refs and len(refs) > 4:
+            await send_part(client, binding, "这组附件超过 4 个，请分批发给我。", authorize=generating)
+            mark("failed")
+            return
         files, extra = await qq_media.receive(client, binding, refs or [])
         isolated_file = any(kind == "unverified" for kind, _ in extra)
         if isolated_file and files:

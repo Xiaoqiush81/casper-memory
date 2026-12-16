@@ -4,7 +4,7 @@ import asyncio
 import io
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import aiohttp
@@ -18,15 +18,30 @@ from ..services.attachments import (
 
 
 @dataclass(frozen=True)
+class Media:
+    file: str
+    name: str
+    size: int
+
+
+@dataclass(frozen=True)
 class Incoming:
     peer: str
     sender: str
     remote: str
     text: str
     group: bool = False
-    file: str = ""
-    name: str = ""
-    size: int = 0
+    media: tuple[Media, ...] = ()
+
+    @classmethod
+    def restore(cls, data):
+        # Old single-file events can still be waiting in SQLite during upgrades.
+        data = data.copy()
+        if "file" in data:
+            old = Media(data.pop("file"), data.pop("name"), data.pop("size"))
+            return cls(**data, media=(old,) if old.file else ())
+        media = tuple(Media(**m) for m in data.pop("media", ()))
+        return cls(**data, media=media)
 
 
 def telegram_message(msg, username):
@@ -64,10 +79,31 @@ def telegram_message(msg, username):
             str(msg["message_id"]),
             text,
             group,
-            item.get("file_id", ""),
-            name,
-            item.get("file_size", 0),
+            (Media(item["file_id"], name, item.get("file_size", 0)),) if item.get("file_id") else (),
         )
+
+
+def telegram_events(updates, username):
+    """Combine adjacent private album items without delaying ordinary messages."""
+    pending = album = cursor = None
+    for item in updates:
+        msg = item.get("message", {})
+        event = telegram_message(msg, username) if msg else None
+        key = msg.get("media_group_id") if event and event.media and not event.group else None
+        if key and key == album and pending.peer == event.peer:
+            pending = replace(pending, media=pending.media + event.media,
+                              text="\n".join(filter(None, (pending.text, event.text))))
+        else:
+            if pending is not None:
+                yield pending, cursor
+            pending = event
+        album = key
+        cursor = item["update_id"] + 1
+        if not key:
+            yield pending, cursor
+            pending = None
+    if pending is not None:
+        yield pending, cursor
 
 
 class Telegram:
@@ -101,13 +137,7 @@ class Telegram:
                     allowed_updates=["message"],
                     limit=25,
                 )
-                for item in updates:
-                    event = (
-                        telegram_message(item["message"], me["username"])
-                        if "message" in item
-                        else None
-                    )
-                    offset = item["update_id"] + 1
+                for event, offset in telegram_events(updates, me["username"]):
                     await link.receive(event, offset)
 
     async def send(self, peer, text, group=False):
@@ -222,7 +252,6 @@ class Discord:
             peer = str(message.channel.id) if group else sender
             media = message.attachments
             if text or media:
-                item = media[0] if media else None
                 await link.receive(
                     Incoming(
                         peer,
@@ -230,9 +259,7 @@ class Discord:
                         str(message.id),
                         text,
                         group,
-                        item.url if item else "",
-                        item.filename if len(media) == 1 else "",
-                        item.size if item else 0,
+                        tuple(Media(item.url, item.filename, item.size) for item in media),
                     )
                 )
 

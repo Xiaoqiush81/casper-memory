@@ -1,4 +1,4 @@
-import {showPeople} from "./people.js?v=122";
+import {showPeople} from "./people.js?v=124";
 import {api} from "./ui.js";
 import {button,el} from "./channel_ui.js?v=122";
 
@@ -33,6 +33,13 @@ function group(card,item,save){
     e.preventDefault();
     save("/group",{peer:peer.value.trim(),alias:alias.value.trim(),days:+days.value,daily:+daily.value,enabled:enabled.checked},submit);
   };
+  if(item.id){
+    const remove=button("删除群聊登记",()=>{
+      if(confirm("删除「"+item.alias+"」的登记和本地聊天记忆？机器人不会退群。"))
+        save("/group/"+item.id,null,remove,"DELETE");
+    });
+    form.append(remove);
+  }
   box.append(form);
   card.append(box);
 }
@@ -43,11 +50,11 @@ function render(bot,host){
   note.setAttribute("role","status");
   const p=bot.preferences;
   const url=base+"/"+bot.kind;
-  const save=async (path,data,node)=>{
+  const save=async (path,data,node,method=data?"PUT":"POST")=>{
     node.disabled=true;
     try{
-      await api(url+path,{method:data?"PUT":"POST",body:data?JSON.stringify(data):undefined});
-      await showBots(host,"已保存");
+      await api(url+path,{method,body:data?JSON.stringify(data):undefined});
+      await showBots(host,method==="DELETE"?"已删除群聊登记":"已保存");
     }catch(e){note.textContent=e.message;node.disabled=false;}
   };
   card.append(el("strong",name+" · "+(!p.enabled?"已暂停":bot.online?"在线":"正在重连")),

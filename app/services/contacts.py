@@ -132,16 +132,19 @@ def upsert(account, data, sid=None, *, connection=None):
             ):
                 raise ValueError("请勿重复添加或添加小号自身")
             now = time.time()
-            chat = str(uuid.uuid4())
+            key = uuid.uuid4()
+            chat = str(key)
             db.execute(
                 """INSERT INTO conversations(id,source,title,cross_recall,created_at,updated_at,imported_at)
                           VALUES (?,'local',?,0,?,?,?)""",
                 (chat, account.partition(":")[0].title() if ":" in account else "QQ", now, now, now),
             )
-            sid = db.execute(
-                "INSERT INTO channel_sessions(account,scene,peer,chat) VALUES (?,?,?,?)",
-                (account, data.scene, data.peer, chat),
-            ).lastrowid
+            # A stale panel or queued job must never target a replacement contact.
+            sid = key.int >> 80  # 48 random bits, exact in JavaScript
+            db.execute(
+                "INSERT INTO channel_sessions(id,account,scene,peer,chat) VALUES (?,?,?,?,?)",
+                (sid, account, data.scene, data.peer, chat),
+            )
         if not db.execute(
             """UPDATE channel_sessions SET alias=?,note=?,enabled=?
                             WHERE id=? AND account=?""",
@@ -164,6 +167,16 @@ def upsert(account, data, sid=None, *, connection=None):
             (sid, data.remember, data.days * 86400),
         )
     return sid
+
+
+def unregister(db, row):
+    """Remove a guest registration and its dependent history in one transaction."""
+    sid = row["id"]
+    db.execute("DELETE FROM qq_inbox WHERE chat=?", (row["chat"],))
+    db.execute("DELETE FROM bot_deliveries WHERE session=?", (sid,))
+    # Keep the internal conversation out of web_conversations after unlinking.
+    db.execute("UPDATE conversations SET deleted_at=unixepoch() WHERE id=?", (row["chat"],))
+    db.execute("DELETE FROM channel_sessions WHERE id=?", (sid,))
 
 
 def settings(db, account, scene, peer):

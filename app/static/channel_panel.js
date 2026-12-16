@@ -3,7 +3,7 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=122";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=122";
+import { showBots } from "./bots.js?v=124";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -118,6 +118,7 @@ const form = $("#qqEdit"), history = $("#qqHistory");
 let editing, scene, projects = [], readCollaboration;
 function edit(person, kind) {
   editing = person;
+  $("#qqRemove").hidden = !person || person.owner;
   scene = kind;
   memoryRead?.abort();
   history.hidden = true;
@@ -210,6 +211,16 @@ if (directory) directory.ontoggle=async()=>{
     search.oninput=render;
     render();
   } catch(e){if(!request.signal.aborted) results.textContent=e.message;}
+};
+$("#qqRemove").onclick = async () => {
+  const c = editing;
+  if (!c || c.owner || !confirm("删除「"+c.alias+"」的 QQ 登记、权限和本地聊天记忆？不会删 QQ 好友、退出群聊或删除其他平台的登记。")) return;
+  try {
+    await api(base+"/contacts/"+c.id,{method:"DELETE"});
+    if (editing === c) form.hidden = true;
+    await refresh(true);
+    feedback("已删除 QQ 登记");
+  } catch(e) {feedback(e.message);}
 };
 $("#qqCancel").onclick = () => {closeDirectory();form.hidden=true;};
 form.onsubmit = async event => {
@@ -366,15 +377,31 @@ function contacts(data) {
       upload.hidden=true;
       upload.accept=[...(c.owner||c.options.media?[".png",".jpg",".jpeg",".webp"]:[]),
         ...(c.owner||c.options.files?[".md",".txt",".csv",".json"]:[])].join(",");
+      upload.multiple=true;
+      const send=button("发送附件",()=>upload.click());
       upload.onchange=async()=>{
-        const file=upload.files[0];
-        if (!file || !confirm("将 "+file.name+" 发送给 "+c.alias+"（尾号 "+c.suffix+"）？")) return;
-        const formData=new FormData();
-        formData.append("file",file);
-        try { await api(base+"/contacts/"+c.id+"/upload",{method:"POST",body:formData});feedback("协议端已接收"); }
-        catch(e) {feedback(e.message);} finally {upload.value="";}
+        const files=Array.from(upload.files);
+        upload.value="";
+        if (!files.length || send.disabled) return;
+        if (files.length>4) return feedback("一次最多选 4 个附件");
+        if (files.some(f=>!f.size || f.size>16*1024*1024)) return feedback("每个附件需非空且不超过 16 MB");
+        if (!confirm("发给 "+c.alias+"（尾号 "+c.suffix+"）？\n"+files.map(f=>f.name).join("\n"))) return;
+        send.disabled=true;
+        let done=0;
+        try {
+          for (const file of files) {
+            send.textContent="发送中 "+(done+1)+"/"+files.length;
+            const body=new FormData();
+            body.append("file",file);
+            await api(base+"/contacts/"+c.id+"/upload",{method:"POST",body});
+            done++;
+          }
+          feedback("QQ 已接收 "+done+" 个附件");
+        } catch(e) {
+          feedback("已接收 "+done+" 个，第 "+(done+1)+" 个请先核对，后续已停发。"+e.message);
+        } finally {send.disabled=false;send.textContent="发送附件";}
       };
-      card.append(upload,button("发送附件",()=>upload.click()));
+      card.append(upload,send);
     }
     peers.append(card);
   }

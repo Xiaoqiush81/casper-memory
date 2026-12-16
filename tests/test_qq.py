@@ -1594,3 +1594,33 @@ def test_multi_project_delegation_uses_codex_and_same_contact_memory(
     monkeypatch.setattr(guest_chat, "workspaces", lambda: {"el": main})
     with pytest.raises(ValueError, match="不可用"):
         asyncio.run(guest_chat.guest_turn(row, "3", "/委派 再试", "好友"))
+
+
+@pytest.mark.parametrize("scene", ["friend", "group"])
+def test_unregister_guest(binding, monkeypatch, scene):
+    from fastapi import HTTPException
+    from app import channel_routes as api
+    from app.services import contacts
+
+    for key, value in dict(ACCOUNT=binding.account, PEER=binding.peer, CHAT=binding.chat).items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
+    assert qq.bind_owner()
+    data = contacts.NewContact(scene=scene, peer="10003", alias="测试", enabled=True)
+    sid = api.add_contact(data)["id"]
+    with database() as db:
+        owner = db.execute("SELECT id FROM channel_sessions WHERE chat=?", (binding.chat,)).fetchone()[0]
+        chat = contacts.settings(db, binding.account, scene, data.peer)["chat"]
+        db.execute("INSERT INTO channel_history(session,event_id,speaker,body) VALUES (?, 't','a','b')", (sid,))
+        db.execute("INSERT INTO qq_inbox(account,peer,event_id,chat,body,arrived) VALUES (?,?, 't',?, 'b',0)",
+                   (binding.account, data.peer, chat))
+    with pytest.raises(HTTPException):
+        api.remove_contact(owner)
+    api.remove_contact(sid)
+    with database() as db:
+        assert not contacts.settings(db, binding.account, scene, data.peer)
+        assert not db.execute("SELECT 1 FROM channel_history WHERE session=?", (sid,)).fetchone()
+        assert not db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (chat,)).fetchone()
+        assert not db.execute("SELECT 1 FROM web_conversations WHERE id=?", (chat,)).fetchone()
+    assert api.add_contact(data)["id"] != sid
+    with pytest.raises(HTTPException):
+        api.remove_contact(sid)

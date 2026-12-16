@@ -70,7 +70,7 @@ async def status():
                 (link.account,),
             ).fetchone()
             groups = db.execute(
-                """SELECT s.peer,s.alias,s.note,s.enabled,p.options FROM channel_sessions s
+                """SELECT s.id,s.peer,s.alias,s.note,s.enabled,p.options FROM channel_sessions s
                 JOIN channel_policy p ON p.session=s.id WHERE s.account=? AND scene='group'""",
                 (link.account,),
             )
@@ -103,6 +103,7 @@ async def status():
                     "preferences": preferences.model_dump(),
                     "groups": [
                         {
+                            "id": g["id"],
                             "peer": g["peer"],
                             "alias": g["alias"],
                             "enabled": bool(g["enabled"]),
@@ -194,6 +195,21 @@ class Room(BaseModel):
     enabled: bool
     days: int = 30
     daily: int = 30
+
+
+@router.delete("/{kind}/group/{sid}")
+def remove_group(kind: str, sid: int):
+    link = get(kind)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT id,chat FROM channel_sessions WHERE account=? AND scene='group' AND id=?",
+            (link.account, sid),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "未找到群聊登记")
+        contacts.unregister(db, row)
+    return {"ok": True}
 
 
 @router.put("/{kind}/group")

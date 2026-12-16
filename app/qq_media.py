@@ -32,7 +32,7 @@ def references(event, enabled_images, enabled_files):
                     "name": Path(str(data.get("name", ""))).name[:120],
                 }
             )
-    return refs[:4]
+    return refs[:5]  # Keep one overflow item so the receiver can reject incomplete batches.
 
 
 def validate_source(url):

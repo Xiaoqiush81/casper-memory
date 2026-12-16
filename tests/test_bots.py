@@ -106,6 +106,9 @@ def test_room_uses_guest_only(bot, monkeypatch):
         assert bot.adapter.sent[1:] == [("-888", "公开回复", True)]
         with database() as db:
             assert db.execute("select count(*) from channel_history").fetchone()[0] == 2
+        room = (await routes.status())[0]["groups"][0]
+        routes.remove_group("telegram", room["id"])
+        assert not (await routes.status())[0]["groups"]
         other = Link("discord", "55555", Fake())
         other.ready("55555", "other")
         await other.receive(Incoming("12345", "12345", "1", "same id"))
@@ -162,6 +165,7 @@ def test_protocol():
 def test_outbound_only_bound_owner(bot, monkeypatch):
     from app.plugins import actions
 
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "0")
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "bots,account")
 
     async def check():
@@ -342,6 +346,12 @@ def test_shared_person(bot, monkeypatch, tmp_path):
         people.disable(person)
         await bot.receive(Incoming("22222", "22222", "9", "/委派 检查"))
         assert not bot.queues
+        people.unregister(person)
+        assert not people.people()["people"]
+        with database() as db:
+            assert not contacts.settings(db, bot.account, "friend", "22222")
+            assert not contacts.settings(db, other.account, "friend", "33333")
+            assert contacts.settings(db, bot.account, "friend", "12345")
 
     asyncio.run(check())
 
@@ -441,5 +451,39 @@ def test_owner_idle_checkin(bot, monkeypatch):
         await drain(bot)
         assert len(bot.adapter.sent) == 3
         assert (await routes.status())[0]["latest"]["state"] == "skipped"
+
+    asyncio.run(check())
+
+
+def test_album_one_turn(bot, monkeypatch):
+    from io import BytesIO
+    from app.bots.transport import telegram_events
+
+    updates = [
+        {"update_id": i, "message": {
+            "message_id": i, "chat": {"type": "private", "id": peer}, "from": {"id": peer},
+            "media_group_id": "album", "document": {"file_id": str(i), "file_name": f"{i}.txt"},
+        }}
+        for i, peer in enumerate([12345, 12345, 99999], 2)
+    ]
+    (event, cursor), (other, end) = telegram_events(updates, "test")
+    assert cursor == 4 and end == 5 and len(other.media) == 1
+    seen = []
+
+    async def download(item):
+        return BytesIO(item.file.encode())
+
+    async def run(chat, text, channel, files, **kwargs):
+        seen.append(files)
+        return SimpleNamespace(message={"content": "收到", "id": "test"}, usage={})
+
+    monkeypatch.setattr(bot.adapter, "download", download, raising=False)
+    monkeypatch.setattr(runtime, "run_turn", run)
+
+    async def check():
+        await pair(bot)
+        await bot.receive(event, cursor)
+        await drain(bot)
+        assert len(seen) == 1 and len(set(seen[0])) == 2
 
     asyncio.run(check())

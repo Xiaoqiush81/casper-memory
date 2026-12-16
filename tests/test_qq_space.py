@@ -1141,3 +1141,31 @@ def test_invalid_late_arguments_prevent_earlier_write(
         actions.dispatch(menu, "invalid", json.dumps({"calls": batch}))
     )
     assert "未执行" in result.text and not sent
+
+
+def test_forward_selected_files(owner_chat, monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from app import qq_account
+    from app.plugins import actions, qq_actions
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    files = [{"id": str(i), "name": f"{i}.txt"} for i in range(1, 5)]
+    for item in files:
+        (tmp_path / item["id"]).write_bytes(b"test")
+    monkeypatch.setattr(qq_actions, "attachment_path", lambda key: tmp_path / key)
+    sent = []
+
+    async def upload(sid, file, **kwargs):
+        sent.append(file.filename)
+        if len(sent) == 2:
+            raise HTTPException(409, "中断")
+
+    monkeypatch.setattr(qq_account, "upload_to", upload)
+    tool = actions.offers("转发给我", [], lambda db: True, files)["message.file"]
+    def call(key, indices):
+        return asyncio.run(tool.execute(key, {"target": "我", "indices": indices}))
+
+    assert "未发送" in call("invalid", [1, 1])
+    assert "已受理 1 个" in call("batch", [3, 1, 2])
+    assert "已处理" in call("batch", [3, 1, 2])
+    assert sent == ["3.txt", "1.txt"]

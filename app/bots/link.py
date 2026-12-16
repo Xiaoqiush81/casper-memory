@@ -134,7 +134,7 @@ class Link:
         return "/start " + code
 
     def pair(self, event):
-        if not self.ticket or event.group or event.file or event.sender != event.peer:
+        if not self.ticket or event.group or event.media or event.sender != event.peer:
             return False
         code, until = self.ticket
         if time.monotonic() >= until or not secrets.compare_digest(
@@ -360,17 +360,24 @@ class Link:
                 or idle_anchor(db, row, anchor) != anchor
             ):
                 return "expired", {}
-        event = Incoming(**payload["event"]) if payload["event"] else None
+        event = Incoming.restore(payload["event"]) if payload["event"] else None
         if not event and not anchor:
             await send("绑定好啦。这里可以直接跟爸爸聊天了。")
             return "sent", {}
         files = []
-        if event and event.file:
+        if event and event.media:
             if guest or not cfg["media"]:
                 await send("这里暂时只接收文字。")
                 return "skipped", {}
+            if len(event.media) > 4:
+                await send("这组附件超过 4 个，请分批发给我。")
+                return "skipped", {}
             try:
-                files = [await store_media(self.adapter, event)]
+                for item in event.media:
+                    with database() as db:
+                        if not valid(db):
+                            return "skipped", {}
+                    files.append(await store_media(self.adapter, item))
             except (
                 TimeoutError,
                 ValueError,
@@ -379,9 +386,9 @@ class Link:
                 KeyError,
                 TypeError,
             ):
-                await send("这次没读到附件。请单发一张图片或一个文本文件，最大 16 MB。")
+                await send("这组附件没读全，暂时没交给模型。请发图片或文本文件，每个最大 16 MB。")
                 return "failed", {}
-        text = (event.text.strip() or "请看看这份附件。") if event else ""
+        text = (event.text.strip() or "请看看这些附件。") if event else ""
         trace = turn_metrics.Metrics(
             max(0, round((time.time() - job["arrived"]) * 1000))
         )

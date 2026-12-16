@@ -170,6 +170,24 @@ def disable(person: str):
     return {"ok": True}
 
 
+@router.delete("/{person}/registration")
+def unregister(person: str):
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute(
+            """SELECT s.* FROM channel_sessions s JOIN person_accounts a
+               ON s.id=a.session WHERE a.person=?""", (person,)
+        ).fetchall()
+        if not rows:
+            raise HTTPException(404, "人物已移除")
+        owners = set(endpoints(db).values())
+        if any((r["account"], r["peer"]) in owners for r in rows):
+            raise HTTPException(409, "不能移除主号")
+        for row in rows:
+            contacts.unregister(db, row)
+    return {"ok": True}
+
+
 @router.get("/changes/{name}")
 async def preview(name: str):
     path = contacts.workspaces().get(name)

@@ -289,6 +289,17 @@ def edit_contact(sid: int, payload: directory.Policy):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.delete("/contacts/{sid}")
+def remove_contact(sid: int):
+    row = guest(sid)
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM channel_sessions WHERE id=? AND chat=?", (sid, row["chat"])).fetchone():
+            raise HTTPException(409, "登记已变化，请刷新")
+        directory.unregister(db, row)
+    return {"ok": True}
+
+
 @router.get("/contacts/{sid}/history")
 def contact_history(sid: int):
     row = guest(sid)

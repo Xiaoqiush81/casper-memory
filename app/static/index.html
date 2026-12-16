@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=123" />
+    <link rel="stylesheet" href="/assets/styles.css?v=124" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=122" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -119,7 +119,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v123" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v124" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -191,6 +191,7 @@
               <small>按电脑时间。0 到 24 是全天，22 到 7 是晚上 10 点到次日早上 7 点。空闲分钟和等待回复只影响问候。</small>
             </details>
             <div class="qqActions"><button type="button" class="ghost" id="qqCancel">取消</button><button class="primary">保存</button></div>
+            <button type="button" class="ghost" id="qqRemove" hidden>删除登记</button>
           </form>
           <div id="qqHistory" class="qqCard" hidden></div>
         </section>
@@ -652,6 +653,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=122" type="module"></script>
+    <script src="/assets/app.js?v=124" type="module"></script>
   </body>
 </html>

@@ -37,6 +37,10 @@ class Target(Arguments):
     target: str = Field(min_length=1)
 
 
+class FileSelection(Target):
+    indices: list[int] = Field(min_length=1, max_length=4)
+
+
 class Message(Target):
     text: str = Field(min_length=1, max_length=2000)
 
@@ -297,12 +301,20 @@ def offer(text, images, active, files=(), *, chat=None):
             return f"QQ 已收到发给「{recipient}」的消息。"
 
     async def upload(args, authorize, target, rid):
-        item = files[0]
-        with closing(attachment_path(item["id"]).open("rb")) as body:
-            await qq_account.upload_to(
-                target[0], UploadFile(body, filename=item["name"]), authorize=authorize
-            )
-        return "QQ 已受理附件。"
+        indices = args.get("indices", [1])
+        if len(set(indices)) != len(indices) or not all(1 <= i <= len(files) for i in indices):
+            return "附件序号重复或超出范围，未发送。"
+        for done, index in enumerate(indices):
+            item = files[index - 1]
+            try:
+                with closing(attachment_path(item["id"]).open("rb")) as body:
+                    await qq_account.upload_to(
+                        target[0], UploadFile(body, filename=item["name"]), authorize=authorize
+                    )
+            except (HTTPException, OSError) as exc:
+                reason = exc.detail if isinstance(exc, HTTPException) else "本地文件不可用"
+                return f"QQ 已受理 {done} 个，附件 {index} 需核对，后续已停发。{reason}"
+        return f"QQ 已受理 {len(indices)} 个附件。"
 
     register(
         "message.send",
@@ -312,14 +324,16 @@ def offer(text, images, active, files=(), *, chat=None):
         message,
         Message,
     )
-    if len(files) == 1:
+    if 1 <= len(files) <= 4:
+        single = len(files) == 1
         register(
             "message.file",
             "messaging",
             "QQ 转发附件",
-            address + "转发本轮唯一附件。",
+            address + ("转发本轮唯一附件。" if single else
+                       f"indices 按本轮附件顺序从 1 到 {len(files)}，只列出明确要求转发的序号，范围不清先问。"),
             upload,
-            Target,
+            Target if single else FileSelection,
         )
 
     async def read(args, authorize, target, rid):

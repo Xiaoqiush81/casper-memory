@@ -47,6 +47,11 @@ function person(host,data,item={}){
     try{await api(base+"/"+item.id,{method:"DELETE"});await showPeople(host);}
     catch(error){note.textContent=error.message;}
   }));
+  if(item.id)form.append(button("删除人物和所有关联登记",async()=>{
+    if(!confirm("删除「"+item.alias+"」在所有关联平台的登记、权限和本地聊天记忆？不会删除平台好友。只想暂时停止回复，可以选暂停。"))return;
+    try{await api(base+"/"+item.id+"/registration",{method:"DELETE"});await showPeople(host,"已删除人物登记");}
+    catch(error){note.textContent=error.message;}
+  }));
   form.onsubmit=async e=>{
     e.preventDefault();
     const accounts=Object.fromEntries(peers.filter(([,n])=>n.value).map(([k,n])=>[k,n.value]));
