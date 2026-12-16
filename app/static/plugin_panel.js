@@ -36,6 +36,7 @@ export function initPluginPanel(state) {
   const info = $("#activityFeedback");
   const stop = $("#stopActivity");
 
+  const numbers = ["idle", "cooldown", "limit", "browse_interval", "browse_limit"];
   let savedRules;
   const clock = (rules, key) => [rules[key], rules[key + "_minute"] ?? 0]
     .map(n => String(n).padStart(2, "0")).join(":");
@@ -64,6 +65,9 @@ export function initPluginPanel(state) {
     checkIn.textContent = !life?.enabled ? "先在「插件与回复」启用近期生活与约定"
       : !target ? "到目标对话的「对话选项」开启「在这里主动问候」"
       : (target === state.currentId ? "本对话" : "其他对话") + " · " + status;
+    const browsing = !rules.browse ? "已关闭" : !life?.enabled ? "请先启用「近期生活与约定」"
+      : data.activity.browse_status || "等待新消息或下次检查";
+    $("#browseStats").textContent = "今天看群 " + data.activity.browsed + " 次 · " + browsing;
     $("#activityStats").textContent = "今天尝试 " + attempts + " 次，已发送 " + sent + " 次 · "
       + (rules.limit === 0 ? "每日不限次" : "今天还可尝试 " + Math.max(0, rules.limit - attempts) + " 次")
       + " · 电脑 " + zone;
@@ -75,7 +79,8 @@ export function initPluginPanel(state) {
       fields.start.value = clock(rules, "start");
       fields.end.value = clock(rules, "end");
       showHours();
-      for (const name of ["mode", "idle", "cooldown", "limit"]) fields[name].value = rules[name];
+      fields.browse.checked = rules.browse;
+      for (const name of ["mode", ...numbers]) fields[name].value = rules[name];
       fields.wait_reply.checked = rules.wait_reply;
       const date = new Date(rules.paused_until * 1000);
       fields.paused_until.value = rules.paused_until > Date.now() / 1000
@@ -105,7 +110,7 @@ export function initPluginPanel(state) {
       input.disabled = !available;
       input.onchange = async () => {
         if (id === "life" && !input.checked && target &&
-            !confirm("关闭后会同时解除主动问候，重新启用时需单独设置。确定关闭吗？")) {
+            !confirm("关闭后会暂停静默活动并解除主动问候，重新启用时需单独设置。确定关闭吗？")) {
           input.checked = enabled;
           return;
         }
@@ -143,7 +148,8 @@ export function initPluginPanel(state) {
       const time = activity.all_day ? clock(savedRules, name) : fields[name].value;
       [activity[name], activity[name + "_minute"]] = time.split(":").map(Number);
     }
-    for (const name of ["idle", "cooldown", "limit"]) activity[name] = fields[name].valueAsNumber;
+    activity.browse = fields.browse.checked;
+    for (const name of numbers) activity[name] = fields[name].valueAsNumber;
     const submit = form.querySelector("[type=submit]");
     submit.disabled = true;
     info.textContent = "正在保存…";

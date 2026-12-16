@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=124" />
+    <link rel="stylesheet" href="/assets/styles.css?v=137" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=128" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v136" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v137" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -185,7 +185,7 @@
             <label><input name="ambient" type="checkbox">也保留没有回应的群消息</label>
             <label><input name="sync_card" type="checkbox">应用小号昵称方案时，同步本群名片</label>
             <small id="qqTriggerHint">择机参与会考虑 @、点名和向大家提问的消息，模型可以选择安静。仅统计不会调用模型。两种静默模式即使被 @ 也不会回复。</small>
-            <small id="qqGlanceHint" hidden>小家主动问候时，轮流看一个群最近一小时的新文字，最多 20 条。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
+            <small id="qqGlanceHint" hidden>在「插件管理 → 自主活动」开启静默活动后，轮流看一个群最近一小时的新文字，最多 20 条。无需开启问候。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
             <label>好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
             <label hidden><input type="checkbox" name="space_reader">允许将这位好友选为说说读者（自主发布和聊天指令）</label>
             <small id="qqSpaceHint">空间与聊天分别授权。只在打开动态或你明确要求时读取。允许互动后，可以从聊天或面板点赞和评论。</small>
@@ -335,32 +335,43 @@
             <option value="3">自然分条 · 最多 3 条</option><option value="4">自然分条 · 最多 4 条</option>
           </select></label>
           <section data-pane="自主活动" hidden>
-            <strong id="pluginCheckIn"></strong>
-            <small id="activityStats"></small>
-            <button class="pill" type="button" id="stopActivity" hidden>关闭主动问候</button>
-            <label>活动方式<select name="mode" aria-label="活动方式">
-              <option value="plans">仅跟进当天安排</option><option value="chat">也可以接着上次聊</option>
-              <option value="free">自由聊聊 · 可另起话题</option>
-            </select></label>
-            <small id="activityGroups" hidden>在「渠道管理 → 联系人」给 QQ 群选「空闲看看」，这里就能偶尔借个话题。仅跟进安排时不看群。</small>
+            <strong>什么时候有空</strong>
             <label class="activity-wait">全天候<input type="checkbox" name="all_day"></label>
             <div id="activityWindow" class="activity-grid">
               <label>开始时间<input type="time" name="start" required></label>
               <label>结束时间<input type="time" name="end" required></label>
             </div>
             <small id="activityHours"></small>
-            <div class="activity-grid">
-              <label>空闲多久（分钟）<input type="number" inputmode="numeric" name="idle" min="15" max="1440" required></label>
-              <label>尝试间隔（分钟）<input type="number" inputmode="numeric" name="cooldown" min="15" max="1440" required></label>
+            <label>小家空闲多久（分钟）<input type="number" inputmode="numeric" name="idle" min="15" max="1440" required></label>
+            <label>一起暂停到（可选）<input type="datetime-local" name="paused_until"></label>
+            <small>电脑每 15 分钟检查一次。空闲和间隔可填 15–1440 分钟。下面两项分别计次，填 0 表示不限。</small>
+
+            <div id="activityGroups" class="activity-section">
+              <label class="activity-wait"><strong>静默活动 · 空闲看看群</strong><input type="checkbox" name="browse"></label>
+              <small id="browseStats"></small>
+              <div class="activity-grid">
+                <label>活动间隔（分钟）<input type="number" inputmode="numeric" name="browse_interval" min="15" max="1440" required></label>
+                <label>每日上限（0 不限）<input type="number" inputmode="numeric" name="browse_limit" min="0" required></label>
+              </div>
+              <small>只看「渠道管理 → 联系人」里选了「空闲看看」的群。有新文字才调用模型，不在群里发言。关闭问候后也能看群。</small>
             </div>
-            <small>两项都填 15–1440 的整数。所有本地对话都安静够久，且距上次尝试已满间隔，才会再次尝试。</small>
-            <label>每日尝试上限（0 表示不限）<input type="number" inputmode="numeric" name="limit" min="0" required></label>
-            <small>只管小家主动问候。填 0 仍会遵守时段、空闲和间隔设置。想停用请点「关闭主动问候」。</small>
-            <label class="activity-wait">上次问候后等我回复<input type="checkbox" name="wait_reply"></label>
-            <small>开启后，你没回这条问候前，爸爸会等着。</small>
-            <label>暂停到（可选）<input type="datetime-local" name="paused_until"></label>
-            <small>按这台设备的时间选择。留空表示不暂停。</small>
-            <small>电脑运行时约每 15 分钟检查一次。模型选择不打扰或请求失败也占一次尝试，可能消耗额度。</small>
+
+            <div class="activity-section">
+              <strong>小家主动问候</strong>
+              <small id="pluginCheckIn"></small>
+              <small id="activityStats"></small>
+              <label>聊些什么<select name="mode" aria-label="活动方式">
+                <option value="plans">仅跟进当天安排</option><option value="chat">也可以接着上次聊</option>
+                <option value="free">自由聊聊 · 可另起话题</option>
+              </select></label>
+              <div class="activity-grid">
+                <label>问候间隔（分钟）<input type="number" inputmode="numeric" name="cooldown" min="15" max="1440" required></label>
+                <label>每日尝试（0 不限）<input type="number" inputmode="numeric" name="limit" min="0" required></label>
+              </div>
+              <label class="activity-wait">上次问候后等我回复<input type="checkbox" name="wait_reply"></label>
+              <small>问候时也会看看其他平台最近有没有聊天。仅跟进安排时不用群话题。模型跳过或请求失败也占一次尝试。</small>
+              <button class="pill" type="button" id="stopActivity" hidden>关闭主动问候</button>
+            </div>
           </section>
           <button type="submit" class="primary">保存回复与活动设置</button>
           <small id="activityFeedback" role="status"></small>
@@ -677,6 +688,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=136" type="module"></script>
+    <script src="/assets/app.js?v=137" type="module"></script>
   </body>
 </html>

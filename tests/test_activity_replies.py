@@ -8,7 +8,7 @@ from app import push_routes
 from app.db import database, initialize
 from app.plugins import proactive
 from app.services import runtime, streaming
-from app.services.activity import Activity, blocked, counts
+from app.services.activity import Activity, blocked, browse_count, counts, recent_web_greeting
 from app.services.conversation_history import create_conversation, message_page, save_reply, change_message
 from app.services.orchestration import SupervisedReply
 from app.services.providers import ProviderReply
@@ -186,7 +186,20 @@ def test_chat_paragraphs_and_marker_limits():
     assert ReplyStyle(1).parse("早安\n\n吃饭啦？")[1] == []
 
 
-def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch):
+@pytest.fixture
+def quiet_rooms(chat, monkeypatch):
+    from app.plugins import group_glance
+    monkeypatch.setenv("CASPER_QQ_ACCOUNT", "11111")
+    monkeypatch.setattr(group_glance, "_pending", {})
+    monkeypatch.setattr(group_glance, "_topic", None)
+    with database() as db:
+        db.execute("UPDATE conversations SET updated_at=0")
+        db.execute("INSERT INTO runtime_preferences VALUES ('activity', ?)",
+                   (Activity(mode="chat", all_day=True).model_dump_json(),))
+    return group_glance
+
+
+def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch, quiet_rooms):
     from app import channel_routes, qq
     from app.plugins import group_glance
     from app.services import contacts
@@ -194,8 +207,6 @@ def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch):
     from app.services.codex_runner import CodexResult, CodexRunner
 
     set_active_engine("codex")
-    monkeypatch.setenv("CASPER_QQ_ACCOUNT", "11111")
-    monkeypatch.setattr(group_glance, "_pending", {})
     proactive.configure(chat)
     runtime.append_user_message(chat, "小家私事")
     save_reply(chat, "私聊内容", {}, [])
@@ -235,37 +246,50 @@ def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch):
     monkeypatch.setattr(CodexRunner, "run", read)
     monkeypatch.setattr(proactive, "generate_reply", greet)
     with database() as db:
-        db.execute("INSERT INTO runtime_preferences VALUES ('activity', ?)",
+        db.execute("UPDATE runtime_preferences SET value=? WHERE key='activity'",
                    (Activity(mode="chat", all_day=True, limit=4, wait_reply=False).model_dump_json(),))
     post(1, "太早的消息")
     for i in range(2, 22):
         post(i, "最后一首")
+    asyncio.run(proactive.browse())
     assert not asyncio.run(proactive.check_in()) and not calls
     with database() as db:
         db.execute("UPDATE conversations SET updated_at=0")
+    asyncio.run(proactive.browse())
+    assert calls == ["read"] and len(message_page(chat)) == 2
     assert asyncio.run(proactive.check_in()) == chat
     assert calls == ["read", "greet"]
-    assert not asyncio.run(group_glance.glance())
+    with database() as db:
+        assert not group_glance.take_topic(db)
+        assert counts(db, datetime.now()) == (1, 1)
+        assert browse_count(db, datetime.now()) == 1
     assert not channel_routes.contact_history(sid)
     post(51, "最后一首")
     with database() as db:
         db.execute("UPDATE conversations SET updated_at=0")
         db.execute("UPDATE activity_attempts SET started=0")
+    asyncio.run(proactive.browse())
     assert not asyncio.run(proactive.check_in())
     assert calls == ["read", "greet"] * 2
     assert len(message_page(chat)) == 3
+    from app.plugin_routes import Preferences, save_preferences
     post(52, "最后一首")
+    save_preferences(Preferences(activity=Activity(browse=False), bubbles=2))
+    post(53, "关闭期间")
+    save_preferences(Preferences(activity=Activity(browse=True), bubbles=2))
+    with database() as db:
+        assert not group_glance.take(db)
+    post(54, "最后一首")
     channel_routes.edit_contact(sid, contacts.Policy(alias="音乐", trigger="observe", enabled=True))
-    assert not asyncio.run(group_glance.glance())
+    with database() as db:
+        assert not group_glance.take(db)
 
 
-def test_idle_glance_rotates_rooms_and_skips_empty_or_expired_batches(chat, monkeypatch):
+def test_idle_glance_rotates_rooms_and_skips_empty_or_expired_batches(chat, monkeypatch, quiet_rooms):
     from app.plugins import group_glance
     from app.services import contacts
     from app.services.codex_runner import CodexResult, CodexRunner
 
-    monkeypatch.setattr(group_glance, "_pending", {})
-    monkeypatch.setenv("CASPER_QQ_ACCOUNT", "11111")
     rooms = [contacts.upsert("11111", contacts.NewContact(
         scene="group", alias="模拟群", peer=str(20000+i), enabled=True, trigger="glance"
     )) for i in range(2)]
@@ -276,20 +300,78 @@ def test_idle_glance_rotates_rooms_and_skips_empty_or_expired_batches(chat, monk
         return CodexResult("SKIP" if len(calls) == 1 else "合唱")
 
     monkeypatch.setattr(CodexRunner, "run", read)
+
+    def tick():
+        with database() as db:
+            db.execute("UPDATE activity_attempts SET started=0 WHERE kind='browse'")
+        asyncio.run(proactive.browse())
+        with database() as db:
+            return group_glance.take_topic(db)
+
     one, two = rooms
     group_glance.offer(one, "0", "早前的消息")
     group_glance._pending[one]["0"] = (-3601, "早前的消息")
     group_glance.offer(two, "1", "唱歌")
     group_glance.offer(two, "2", "撤回")
     group_glance.discard(two, "2")
-    assert not asyncio.run(group_glance.glance())
+    assert not tick()
     assert len(calls) == 1 and "唱歌" in calls[0] and "撤回" not in calls[0]
     group_glance.offer(one, "3", "第一个群")
     group_glance.offer(two, "4", "第二个群")
-    assert asyncio.run(group_glance.glance())[1] == one
+    assert tick().session == one
     group_glance.offer(one, "5", "又有新消息")
-    assert asyncio.run(group_glance.glance())[1] == two
+    assert tick().session == two
     assert "第二个群" not in calls[1] and "第一个群" not in calls[2]
     with database() as db:
         db.execute("INSERT INTO runtime_preferences VALUES ('qq_paused:11111','1')")
-    assert not asyncio.run(group_glance.glance()) and len(calls) == 3
+    assert not tick() and len(calls) == 3
+
+
+def test_quiet_activity_has_its_own_clock_and_never_contacts_anyone(chat, quiet_rooms, monkeypatch):
+    from app.services import contacts
+    from app.services.activity import snapshot
+
+    sid = contacts.upsert("11111", contacts.NewContact(
+        scene="group", alias="音乐", peer="22334", enabled=True, trigger="glance"))
+    calls = []
+
+    async def read(texts):
+        calls.append(texts)
+        with database() as db:
+            assert not recent_web_greeting(db, datetime.now())
+        return "游戏音乐"
+
+    monkeypatch.setattr(quiet_rooms, "read", read)
+    assert not proactive.target()
+    asyncio.run(proactive.browse())
+    assert snapshot(None)["browsed"] == 0
+    quiet_rooms.offer(sid, "1", "音乐")
+    asyncio.run(proactive.browse())
+    assert snapshot(None)["browsed"] == 1 and snapshot(None)["attempts"] == 0
+    quiet_rooms.offer(sid, "2", "合唱")
+    asyncio.run(proactive.browse())
+    assert calls == [["音乐"]]
+
+    def configure(**options):
+        with database() as db:
+            db.execute("UPDATE runtime_preferences SET value=? WHERE key='activity'",
+                       (Activity(all_day=True, **options).model_dump_json(),))
+
+    proactive.configure(chat)
+    with database() as db:
+        db.execute("UPDATE activity_attempts SET started=0")
+        db.execute("INSERT INTO activity_attempts(day,started,outcome) VALUES (?,0,'skipped')",
+                   (datetime.now().date().isoformat(),))
+    for options in [dict(browse_limit=1), dict(browse=False), dict(paused_until=datetime.now().timestamp()+60)]:
+        configure(**options)
+        asyncio.run(proactive.browse())
+        assert len(calls) == 1
+    configure(browse_limit=0)
+    assert snapshot(chat)["status"] == "今日尝试已达上限"
+    asyncio.run(proactive.browse())
+    assert not asyncio.run(proactive.check_in())
+    assert calls == [["音乐"], ["合唱"]]
+    assert snapshot(chat)["browsed"] == 2 and not message_page(chat)
+    quiet_rooms.discard(sid, "2")
+    with database() as db:
+        assert not quiet_rooms.take_topic(db)

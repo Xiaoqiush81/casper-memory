@@ -750,6 +750,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #pluginSheet { max-width: 480px; padding-bottom: 0; }
 #pluginSheet .sheet-items { grid-template-columns: minmax(0,1fr); }
 #activityForm small { color: var(--muted); margin-block: 4px 10px; }
+#activityForm .activity-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 #activityForm .activity-grid label { font-size: .84rem; }
 #activityForm input:is([type=time],[type=datetime-local]) { box-sizing: border-box; max-width: 100%; }
 #activityForm input::-webkit-date-and-time-value { text-align: left; }

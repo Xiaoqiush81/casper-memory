@@ -14,7 +14,8 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import qq_media
-from .plugins import group_glance
+from .plugins import enabled_plugins, group_glance
+from .services.activity import policy as activity_policy
 from .db import database
 from .services.channel_events import group_key
 from .services.channels import DELIVERY
@@ -120,10 +121,10 @@ def route(binding, event):
                         interested=interested+excluded.interested""",
                         (row["id"], int(bool(reason))),
                     )
-                if rules.trigger == "glance":
-                    plain = " ".join(p["data"]["text"] for p in parts
-                                     if p.get("type") == "text" and isinstance(p["data"].get("text"), str))
-                    group_glance.offer(row["id"], mid, plain)
+                    if rules.trigger == "glance" and activity_policy(db).browse and "life" in enabled_plugins(db):
+                        plain = " ".join(p["data"]["text"] for p in parts
+                                         if p.get("type") == "text" and isinstance(p["data"].get("text"), str))
+                        group_glance.offer(row["id"], mid, plain)
                 respond = False
             else:
                 respond = bool(reason)

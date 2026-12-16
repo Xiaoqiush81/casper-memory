@@ -9,6 +9,7 @@ from .plugins import (
     CONTEXT_PLUGINS,
     allowed_plugins,
     enabled_plugins,
+    group_glance,
     proactive,
     set_enabled,
 )
@@ -60,6 +61,8 @@ def save_preferences(payload: Preferences):
                 ("bubbles", str(payload.bubbles)),
             ],
         )
+    if not payload.activity.browse:
+        group_glance.discard()
     return settings()
 
 
@@ -69,6 +72,8 @@ def update(name: str, change: PluginChange):
         raise HTTPException(404, "未找到插件")
     try:
         set_enabled(name, change.enabled)
+        if name == "life" and not change.enabled:
+            group_glance.discard()
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return settings()
