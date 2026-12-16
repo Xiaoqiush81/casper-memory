@@ -393,8 +393,20 @@ class Link:
             max(0, round((time.time() - job["arrived"]) * 1000))
         )
 
+        def record_phase(value):
+            with database() as db:
+                return (
+                    valid(db)
+                    and db.execute(
+                        "UPDATE bot_deliveries SET phase=? WHERE session=? AND remote=? AND state='running'",
+                        (value, sid, remote),
+                    ).rowcount
+                )
+
         async def notify(phase):
             if not trace.should_report(phase):
+                return
+            if guest and phase in ("command", "changed") and not record_phase(phase):
                 return
             trace.data["phase"] = phase
             if cfg["progress"]:
@@ -433,18 +445,8 @@ class Link:
                         return "skipped", {}
                     trace.notify = notify
 
-                def phase(value):
-                    with database() as db:
-                        return (
-                            valid(db)
-                            and db.execute(
-                                "UPDATE bot_deliveries SET phase=? WHERE session=? AND remote=? AND state='running'",
-                                (value, sid, remote),
-                            ).rowcount
-                        )
-
                 turn = await guest_chat.guest_turn(
-                    row, "dm:" + remote, text, "好友", progress=phase
+                    row, "dm:" + remote, text, "好友", progress=record_phase
                 )
                 if turn is None:
                     return "skipped", {}

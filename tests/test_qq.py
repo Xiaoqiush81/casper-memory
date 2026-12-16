@@ -1565,7 +1565,9 @@ def test_multi_project_delegation_uses_codex_and_same_contact_memory(
         workspace="el",
         extra_workspaces=["el-seed"],
         model="chat-model",
+        reasoning_effort="low",
         worker_model="build-model",
+        worker_reasoning_effort="xhigh",
     )
     for invalid in (
         {"extra_workspaces": ["../other"]},
@@ -1582,6 +1584,7 @@ def test_multi_project_delegation_uses_codex_and_same_contact_memory(
 
     def run(self, prompt, **options):
         seen.append(options["model"])
+        assert options["reasoning_effort"] == ("xhigh" if options["collaboration"] else "low")
         if options["collaboration"]:
             assert self.workdir == main and options["extra_dirs"] == (seed,)
             assert all(checkouts.lock(path).locked() for path in (main, seed))

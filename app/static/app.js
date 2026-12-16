@@ -6,7 +6,7 @@ import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=118";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=122";
-import { initProviderPanel } from "./provider_panel.js?v=79";
+import { initProviderPanel } from "./provider_panel.js?v=125";
 import { initTheme } from "./theme.js?v=82";
 import { initPersonality } from "./personality.js?v=79";
 import { importChatGPT } from "./zip_import.js?v=28";

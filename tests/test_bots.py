@@ -298,6 +298,7 @@ def test_shared_person(bot, monkeypatch, tmp_path):
     def run(self, prompt, **kw):
         assert kw["isolated"] and kw["collaboration"] and self.workdir == project
         assert kw["extra_dirs"] == (seed,) and kw["model"] == "build-model"
+        assert kw["reasoning_effort"] == "high"
         seen.append(prompt)
         return CodexResult("检查结束")
 
@@ -315,6 +316,8 @@ def test_shared_person(bot, monkeypatch, tmp_path):
             workspace="el",
             extra_workspaces=["el-seed"],
             worker_model="build-model",
+            worker_reasoning_effort="high",
+            reasoning_effort="low",
             shared=True,
             enabled=True,
             daily=2,
@@ -324,6 +327,7 @@ def test_shared_person(bot, monkeypatch, tmp_path):
         person = people.save(config)["id"]
         saved = people.people()["people"][0]
         assert saved["accounts"] == config.accounts
+        assert saved["reasoning_effort"] == "low" and saved["worker_reasoning_effort"] == "high"
         assert saved["extra_workspaces"] == ["el-seed"] and saved["worker_model"] == "build-model"
         await bot.receive(Incoming("22222", "22222", "7", "/委派 检查"))
         await drain(bot)
@@ -338,6 +342,11 @@ def test_shared_person(bot, monkeypatch, tmp_path):
             assert "检查结束" in contacts.task_result(db, sid, rules)
             db.execute("UPDATE person_accounts SET shared=0")
             assert "检查结束" not in contacts.task_result(db, sid, rules)
+        items = people.history(person)["items"]
+        assert [i["channel"] for i in items] == ["telegram", "telegram"]
+        assert [i["body"] for i in items] == ["/委派 检查", "检查结束"]
+        assert people.history(person, items[-1]["id"])["items"] == items[:1]
+        assert not people.history("unknown")["items"]
         await other.receive(Incoming("33333", "33333", "8", "/委派 检查"))
         job = next(j for j in qq_jobs.jobs() if j["key"].startswith("bot-"))
         qq_jobs.cancel(job["key"])
@@ -485,5 +494,22 @@ def test_album_one_turn(bot, monkeypatch):
         await bot.receive(event, cursor)
         await drain(bot)
         assert len(seen) == 1 and len(set(seen[0])) == 2
+
+    asyncio.run(check())
+
+
+def test_progress_milestones():
+    async def check():
+        trace = turn_metrics.Metrics(0)
+        trace.data["phase"] = "running"
+        assert not trace.should_report("command")
+        trace.start -= 16
+        assert trace.should_report("command")
+        trace.data["phase"] = "command"
+        assert not trace.should_report("command")
+        assert trace.should_report("changed")
+        trace.data["phase"] = "changed"
+        assert not trace.should_report("changed")
+        assert not trace.should_report("command")
 
     asyncio.run(check())

@@ -6,6 +6,8 @@ let savedToken = localStorage.getItem(tokenKey);
 let session = { token: (bootToken || savedToken || "").trim() };
 export const $ = (selector) => document.querySelector(selector);
 
+export const effortNames = { none: "无", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大", ultra: "超强（Ultra）", persistent: "持续（Persistent）" };
+
 export async function api(path, options = {}) {
   const { responseType, onDelta, ...requestOptions } = options;
   const headers = new Headers(options.headers);

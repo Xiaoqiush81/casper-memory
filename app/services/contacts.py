@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..db import database
+from ..models import CodexEffort
 from .channel_events import Origin
 from .activity import Activity, recent_web_greeting
 from .context_budget import estimate_tokens, reference_budget
@@ -31,6 +32,8 @@ class Policy(BaseModel):
     daily: int = Field(default=30, ge=0, le=500)
     workspace: str = Field(default="", max_length=48)
     extra_workspaces: list[str] = Field(default_factory=list)
+    reasoning_effort: CodexEffort = ""
+    worker_reasoning_effort: CodexEffort = ""
     worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     media: bool = False

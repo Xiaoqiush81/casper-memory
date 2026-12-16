@@ -855,7 +855,10 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqEdit details > label { margin-block:10px; }
 #qqHistory summary { padding:10px 0; cursor:pointer; white-space:pre-wrap; }
 #qqHistory textarea { width:100%; margin:8px 0; font-size:16px; }
-#qqHistory p { margin:0; white-space:pre-wrap; }
+#qqHistory p, .personHistory p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.personHistory { max-height:40dvh; overflow:auto; overscroll-behavior:contain; }
+.personHistory article { padding-block:10px; border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent); }
+.botForm details > summary { padding:10px 0; cursor:pointer; }
 
 #qqLookForm input:not([type=checkbox]) { max-width:100%; min-height:44px; padding:8px 12px; border-radius:14px; }
 #qqLooks { display:grid; gap:10px; }

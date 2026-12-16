@@ -1,4 +1,4 @@
-import { api } from "./ui.js";
+import { api, effortNames } from "./ui.js";
 import { enhanceChoices } from "./choices.js?v=77";
 
 export function el(tag, text, className) {
@@ -16,7 +16,7 @@ export function button(text, fn) {
 
 let catalog;
 function models() {
-  catalog ??= api("/api/codex-settings").then(data => data.models)
+  catalog ??= api("/api/codex-settings")
     .catch(error => { catalog = null; throw error; });
   return catalog;
 }
@@ -33,21 +33,13 @@ export function collaboration(host, saved, projects, group = false) {
     select.value = initial || "";
     label.append(select);
     host.append(label);
-    models().then(items => {
-      if (!items.length) throw new Error("empty catalog");
-      const current = select.value;
-      const options = items.map(({name, id}) => new Option(name || id, id));
-      if (current && !items.some(m => m.id === current)) options.push(new Option(current, current));
-      select.replaceChildren(new Option(fallback, ""), ...options);
-      select.value = current;
-      select.dispatchEvent(new Event("change"));
-    }).catch(() => { catalog = null; hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
     return select;
   }
   const chat = picker("聊天模型", saved.model, "跟随本机 Codex");
+  const chatEffort = picker("聊天推理强度", saved.reasoning_effort, "跟随本机");
   const selected = [saved.workspace, ...(saved.extra_workspaces || [])].filter(Boolean);
   const boxes = [];
-  let worker;
+  let worker, workerEffort;
   if (!group) {
     host.append(el("strong","允许委派的项目"),el("small","可多选，第一项是工作目录。全不选就只能聊天。"));
     for (const name of new Set([...selected, ...projects])) {
@@ -62,12 +54,41 @@ export function collaboration(host, saved, projects, group = false) {
     }
     if (!boxes.length) host.append(el("small","本机协作目录里还没有项目。"));
     worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
-    host.append(el("small","好友私聊用 /委派 加任务内容，可在所选副本里运行命令。用 /任务 查看进展。只给信任的人开放，限制写入范围不会隔离所有读取。"));
+    workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
+    host.append(el("small","好友私聊发 /委派 加任务内容即可开工。开启进度通知后会收到阶段消息，结束后可发 /任务 回看结果。副本能改代码、跑测试，不会提交或推送。只给信任的人开放，限制写入范围不会隔离所有读取。"));
   }
   host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
   enhanceChoices(host);
+  models().then(data => {
+    if (!data.models.length) throw new Error("empty catalog");
+    const fill = (select, choices, fallback, keepUnknown) => {
+      const current = select.value;
+      if (current && keepUnknown && !choices.some(o => o.value === current))
+        choices.push(new Option(current, current));
+      select.replaceChildren(new Option(fallback, ""), ...choices);
+      select.value = choices.some(o => o.value === current) ? current : "";
+      select.dispatchEvent(new Event("change"));
+    };
+    for (const select of [chat, worker].filter(Boolean)) {
+      fill(select, data.models.map(m => new Option(m.name || m.id, m.id)), select.options[0].text, true);
+    }
+    const render = () => {
+      const chatId = chat.value || data.model;
+      const effort = (select, id, fallback) => {
+        const levels = data.models.find(m => m.id === id)?.reasoning_efforts;
+        fill(select, (levels || []).map(v => new Option(effortNames[v] || v, v)), fallback, !levels);
+      };
+      effort(chatEffort, chatId, chatId === data.model ? "跟随本机" : "模型默认");
+      if (worker) effort(workerEffort, worker.value || chatId,
+        !worker.value || worker.value === chatId ? "跟随聊天" : "模型默认");
+    };
+    chat.addEventListener("change", render);
+    worker?.addEventListener("change", render);
+    render();
+  }).catch(() => { catalog = null; hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
   return () => {
     const [workspace = "", ...extra_workspaces] = boxes.filter(b => b.checked).map(b => b.value);
-    return { model: chat.value, worker_model: worker?.value || "", workspace, extra_workspaces };
+    return { model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
+      worker_reasoning_effort: workerEffort?.value || "", workspace, extra_workspaces };
   };
 }

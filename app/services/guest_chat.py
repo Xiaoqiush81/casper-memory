@@ -92,7 +92,12 @@ async def guest_turn(
         and delegated(text)
         and bool(rules.workspace)
     )
-    model = (rules.worker_model if task else "") or rules.model or cfg.model
+    model = rules.model or cfg.model
+    effort = rules.reasoning_effort or (cfg.reasoning_effort if model == cfg.model else "")
+    if task:
+        worker_model = rules.worker_model or model
+        effort = rules.worker_reasoning_effort or (effort if worker_model == model else "")
+        model = worker_model
     directories = []
     if task:
         available = workspaces()
@@ -110,7 +115,7 @@ async def guest_turn(
             context = enrich(db, row, rules, mid, turns, context, quote)
     prompt, stats = guest_prompt(context, turns)
     if trace := turn_metrics.current.get():
-        trace.data.update(stats, model=model, worker=bool(task))
+        trace.data.update(stats, model=model, reasoning_effort=effort, worker=bool(task))
         trace.stamp("ready")
     if task and progress and not progress("waiting"):
         return None
@@ -138,7 +143,7 @@ async def guest_turn(
             prompt,
             sandbox="workspace-write" if task else "read-only",
             model=model,
-            reasoning_effort=cfg.reasoning_effort,
+            reasoning_effort=effort,
             isolated=True,
             collaboration=bool(task),
             extra_dirs=tuple(directories[1:]),

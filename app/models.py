@@ -130,11 +130,12 @@ class ChatEngineUpdate(BaseModel):
     engine: Literal["api", "codex"]
 
 
+CodexEffort = Literal["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+
+
 class CodexSettingsUpdate(BaseModel):
     model: str = Field(default="", max_length=160)
-    reasoning_effort: str = Field(
-        default="", pattern="^(|none|minimal|low|medium|high|xhigh|max|ultra)$"
-    )
+    reasoning_effort: CodexEffort = ""
 
 
 class ThemeTokens(BaseModel):

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import HAS_QQ
 from .bots import routes
 from .db import database
+from .models import CodexEffort
 from .services import checkouts, contacts
 
 router = APIRouter(prefix="/api/channels/people")
@@ -28,6 +29,8 @@ class Person(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
     workspace: str = ""
     extra_workspaces: list[str] = Field(default_factory=list)
+    reasoning_effort: CodexEffort = ""
+    worker_reasoning_effort: CodexEffort = ""
     worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     model: str = ""
 
@@ -81,6 +84,29 @@ def people():
             "people": list(result.values()),
             "workspaces": list(contacts.workspaces()),
         }
+
+
+@router.get("/{person}/history")
+def history(person: str, before: int = 0):
+    """Owner-only inspection. Sharing between model contexts stays independent."""
+    with database() as db:
+        rows = db.execute(
+            """SELECT h.id,h.created,h.speaker,h.body,s.account FROM person_accounts a
+            JOIN channel_sessions s ON s.id=a.session JOIN channel_policy p ON p.session=s.id
+            JOIN channel_history h ON h.session=s.id
+            WHERE a.person=? AND s.scene='friend' AND (?=0 OR h.id<?)
+            AND json_extract(p.options,'$.remember')
+            AND h.created>=unixepoch()-86400*json_extract(p.options,'$.days')
+            ORDER BY h.id DESC LIMIT 51""", (person, before, before)
+        ).fetchall()
+    return {
+        "items": [
+            {**{k: r[k] for k in ("id", "created", "speaker", "body")},
+             "channel": r["account"].split(":")[0] if ":" in r["account"] else "qq"}
+            for r in reversed(rows[:50])
+        ],
+        "more": len(rows) > 50,
+    }
 
 
 @router.put("")

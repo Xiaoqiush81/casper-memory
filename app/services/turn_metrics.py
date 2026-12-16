@@ -24,8 +24,11 @@ class Metrics:
         if phase in ("command", "changed", "review"):
             if monotonic() - self.start + self.data["ms"]["queue"] / 1000 < 15:
                 return False
-            if phase != "review" and self.data.get("phase") != "running":
-                return False
+            previous = self.data.get("phase")
+            if phase == "command":
+                return previous == "running"
+            if phase == "changed":
+                return previous in ("running", "command")
         return True
 
     def stamp(self, label):
@@ -48,7 +51,7 @@ def stamp(label):
 PROGRESS = {
     "waiting": "收到，正在等前一个任务结束。",
     "running": "开始处理这项委派了，做完告诉你结果。",
-    "command": "已经跑完第一步检查，还在处理。",
+    "command": "第一条命令跑完了，还在继续处理。",
     "changed": "已经写入了改动，最终结果等验证完再说。",
     "review": "执行结束了，正在核对结果。",
     "failed": "这次委派中断了，结果还没确认。请先核对再重试。",

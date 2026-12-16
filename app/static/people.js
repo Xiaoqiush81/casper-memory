@@ -1,8 +1,41 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=122";
+import {el,button,collaboration} from "./channel_ui.js?v=125";
 
 const base="/api/channels/people";
 const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};
+
+function historyPanel(id) {
+  const box=el("details"), list=el("div",null,"personHistory");
+  const older=button("更早的记录",()=>load(older.value));
+  box.append(el("summary","查看各平台的私聊记录"),list,older);
+  async function load(before="") {
+    older.disabled=true;
+    older.hidden=true;
+    const status=el("small","正在读取…");
+    list.prepend(status);
+    try {
+      const data=await api(base+"/"+id+"/history?before="+(before||0),{cache:"no-store"});
+      if(!list.contains(status))return;
+      status.replaceWith(...data.items.map(row=>{
+        const entry=el("article");
+        const channel={telegram:"Telegram",discord:"Discord",qq:"QQ"}[row.channel] || row.channel;
+        entry.append(el("small",channel+" · "+row.speaker+" · "+new Date(row.created*1000).toLocaleString()),
+          el("p",row.body));
+        return entry;
+      }));
+      if(!list.childElementCount)list.append(el("small","没有保留的私聊记录。只显示开启记录后、小家收发且仍在保留期内的消息。"));
+      older.value=data.items[0]?.id || "";
+      older.hidden=!data.more;
+      if(!before)list.scrollTop=list.scrollHeight;
+    }catch(error){status.textContent=error.message;}
+    finally{older.disabled=false;}
+  }
+  box.ontoggle=()=>{
+    list.replaceChildren();
+    if(box.open)load();
+  };
+  return box;
+}
 
 function person(host,data,item={}){
   const box=el("details",null,"qqCard"), form=el("form",null,"botForm");
@@ -18,6 +51,7 @@ function person(host,data,item={}){
     form.append(label);
     return node;
   }
+  if(item.id)form.append(historyPanel(item.id));
   const alias=field("称呼",item.alias), bio=field("介绍给爸爸（选填）",item.note);
   alias.required=true;
   form.append(el("small","只填同一个人的数字账号，不填用户名。已有 QQ 好友会沿用记录，并更新下面的通用设置。"));
@@ -31,6 +65,7 @@ function person(host,data,item={}){
   const enabled=field("允许私聊",!!item.enabled,"checkbox");
   const remember=field("保留聊天记录",item.remember??true,"checkbox");
   const shared=field("让这些账号共用最近的私聊记录",!!item.shared,"checkbox");
+  form.append(el("small","这里可以查看各平台保留的记录。共用开关只决定爸爸回复时能否参考其他平台的私聊。"));
   const days=field("保留天数",item.days??30,"number");
   Object.assign(days,{min:1,max:365,required:true});
   const daily=field("各平台合计每天最多回应（0 不限）",item.daily??30,"number");

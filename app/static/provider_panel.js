@@ -1,6 +1,6 @@
 import { panel, loadSection } from "./panels.js?v=79";
 import { enhanceChoices } from "./choices.js?v=77";
-import { $, api, toast } from "./ui.js";
+import { $, api, toast, effortNames } from "./ui.js";
 import { initBilling } from "./billing.js?v=79";
 
 const PRICE_FIELDS = ["#providerInputPrice", "#providerCachedPrice", "#providerOutputPrice"];
@@ -198,7 +198,6 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     codexModel.value = codexSettings.model;
     const codexEffort = document.createElement("select");
     codexEffort.ariaLabel = "Codex 推理强度";
-    const effortNames = { none: "无", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大", ultra: "超强（Ultra）" };
     const renderCodexEfforts = () => {
       const selectedModel = codexSettings.models.find((model) => model.id === codexModel.value);
       const efforts = selectedModel?.reasoning_efforts || ["low", "medium", "high", "xhigh", "max"];
