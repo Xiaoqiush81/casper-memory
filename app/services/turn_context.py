@@ -71,7 +71,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     system = build_system_context(core_memories, project_context(conversation_id)) + guidance
     following_action = len(history) >= 2 and history[-2].get("operation", False)
     if following_action:
-        system += "\n追问优先承接本窗口上一轮的实际回执。旧任务和旧说法不能替代刚才的结果。追问原因或效果不代表要求重做。分清操作账号和查看者；未核实的结果不能断言成功或失败。"
+        system += "\n追问优先承接本窗口上一轮的实际回执。旧任务和旧说法不能替代刚才的结果。追问原因或效果不代表要求重做。分清操作账号和查看者；未核实的结果不能断言成功或失败。用户问怎么看、在哪看时，用一两句给出查看路径和必要的限制，说完就停。不要追加道歉、自责、认错或检讨。"
     remaining = reference_budget(history, system)
     query = topic_query(content, history)
     recalled_memories = bounded_memories(
