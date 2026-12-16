@@ -1,6 +1,7 @@
 """Owner chat → Qzone. Bind recipients and attachments locally, never from model IDs."""
 
 import asyncio
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -33,7 +34,9 @@ def recipients(readers, names, text):
 
 
 class Publish(Arguments):
-    content: str = Field(min_length=1, max_length=2000)
+    content: str = Field(default="", max_length=2000)
+    scope: Literal["default", "owner", "friends", "public", "include", "exclude"] = "default"
+    save_default: bool = False
     readers: list[str] = Field(default_factory=list)
     image: bool = False
 
@@ -43,16 +46,36 @@ def offer(text, images, active, files=(), *, chat=None):
     if not qq.enabled() or not binding.account:
         return
     with database() as db:
-        if not qq_controls.read(binding.account, db).space:
+        options = qq_controls.read(binding.account, db)
+        if not options.space:
             return
         readers = eligible_readers(db, binding)
+        friends = eligible_readers(db, binding, exclude=True)
 
     async def execute(request_id, args):
         names = args.get("readers", [])
-        peers = recipients(readers, names, text)
         attach = args.get("image", False)
-        body = args.get("content")
-        if peers is None:
+        body = args.get("content", "").strip()
+        scope = args.get("scope", "default")
+        if args.get("save_default"):
+            if scope not in qq_controls.AUDIENCES or body or names or attach:
+                return "请单独指定默认可见范围，不附带正文。这次未修改、未发布。"
+            with database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = qq_controls.read(binding.account, db)
+                if not active(db) or not current.space or qq.owner() != binding:
+                    return "授权已变化，未修改。"
+                current.audience = scope
+                db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES (?,?)",
+                           ("qq.controls:" + binding.account, current.model_dump_json()))
+            return f"说说默认范围已保存为{qq_controls.AUDIENCES[scope]}可见，适用于聊天和自主发布。这次没发说说。"
+        if not body:
+            return "缺少说说正文，未发布。"
+        if scope == "default":
+            scope = "include" if names else ("owner" if options.audience == "auto" else options.audience)
+        listed = scope in ("include", "exclude")
+        peers = recipients(friends if scope == "exclude" else readers, names, text) if listed else ()
+        if peers is None or listed != bool(names):
             return (
                 "没能确定可见范围，未发布。可以写「只给我看」或指定已允许的好友备注。"
             )
@@ -74,9 +97,10 @@ def offer(text, images, active, files=(), *, chat=None):
         def authorized(db):
             return (
                 active(db)
-                and qq_controls.read(binding.account, db).space
+                and (current := qq_controls.read(binding.account, db)).space
                 and qq.owner() == binding
-                and recipients(eligible_readers(db, binding), names, text) == peers
+                and current.audience == options.audience
+                and (not listed or recipients(eligible_readers(db, binding, exclude=scope == "exclude"), names, text) == peers)
             )
 
         try:
@@ -84,7 +108,8 @@ def offer(text, images, active, files=(), *, chat=None):
                 "chat:" + request_id,
                 binding.account,
                 body.strip(),
-                peers,
+                (binding.peer,) if scope == "owner" else peers,
+                scope="include" if scope == "owner" else scope,
                 images=files,
                 authorize=authorized,
             )
@@ -92,15 +117,19 @@ def offer(text, images, active, files=(), *, chat=None):
             return str(error.detail)
         if result["state"] == "unknown":
             return "QQ 空间发布结果未确认，请先在小号核对，别重复发。"
-        scope = "仅小猪" if peers == (binding.peer,) else f"指定的 {len(peers)} 位好友"
+        scope = (f"排除指定的 {len(peers)} 位好友后其余人" if scope == "exclude" else
+                 "仅小猪" if scope == "owner" or peers == (binding.peer,) else
+                 qq_controls.AUDIENCES.get(scope, f"指定的 {len(peers)} 位好友"))
         return f"QQ 已受理说说「{body.strip()[:100]}」，发布账号是 QQ 小号，提交范围为{scope}可见。实际可见范围还没核实。读者需打开小号的空间查看，暂时看不到也不能断定发布失败。"
 
     return Action(
         "space.publish",
-        "content 填最终正文。明确让你发说说但没给正文时，自己写一句原创随笔直接发，不用追问，不泄露聊天内容。"
-        "readers 可省略，默认仅小猪主号可见。要求仅小号自己看时跳过。指定可见范围时逐个填写本轮原文中的好友备注，主号用“我”。"
-        "要求公开或范围不清就跳过。明确要带本轮图片才设 image 为 true。不夹带隐私。",
+        "要更改今后默认范围时只传 save_default=true 和 scope，不发帖。只在用户明确设置时保存。"
+        "发布时 content 填最终正文，没给正文就自行原创。默认省略 scope。单条指定范围不改默认。"
+        "public 所有人，friends 全部好友，owner 只给小猪，include 仅名单，exclude 排除名单。"
+        "后两种 readers 逐个填本轮提到的好友备注，主号用我。排除名单可用已启用的好友，指定读者需勾选说说读者。名单不明确或仅小号自己看时跳过。"
+        "明确要带本轮图片才设 image=true。不夹带隐私。",
         execute,
-        "发表 QQ 空间说说",
+        f"发表 QQ 空间说说或设置以后默认可见范围，当前默认{qq_controls.AUDIENCES[options.audience]}可见",
         parameters=Publish,
     )

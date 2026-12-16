@@ -58,10 +58,10 @@ class ReplyStyle:
         # Accept short, separate chat paragraphs when the model omitted the marker.
         # Never cut on punctuation or reinterpret structured text as chat.
         if self.bubbles > 1 and len(blocks) == 1 and len(blocks[0]) <= 240:
-            parts = re.split(r"\r?\n[ \t]*\r?\n", blocks[0])
+            parts = re.split(r"[ \t]*\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*| {2,}\r?\n", blocks[0])
             if 1 < len(parts) <= 4 and all(
                 2 <= len(part) <= 80 and re.search(r"[a-zA-Z0-9一-鿿]", part)
-                and not re.search(r"[\n\r`~|<>#]|https?://|^\s*(?:[-*+>]|\d+[.)、])", part)
+                and not re.search(r"[\n\r|<>#]|`{3,}|~{3,}|https?://|^\s*(?:[-*+>]|\d+[.)、])", part)
                 for part in parts
             ):
                 blocks = parts

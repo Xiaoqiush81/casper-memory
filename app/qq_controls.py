@@ -1,5 +1,7 @@
 """Device-independent choices for the bound QQ account."""
 
+from typing import Literal
+
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,10 +10,14 @@ from .db import database
 router = APIRouter(prefix="/api/channels/qq")
 
 
+AUDIENCES = {"auto": "聊天仅小猪，自主发布可加已授权好友", "owner": "小猪主号", "friends": "QQ 好友", "public": "所有人"}
+
+
 class Controls(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     progress: bool = True
     space: bool = True
+    audience: Literal["auto", "owner", "friends", "public"] = "auto"
     profile: bool = True
     stickers: bool = True
     messaging: bool = True

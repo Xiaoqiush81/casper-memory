@@ -220,7 +220,7 @@ def test_space_friend_scope_and_uncertain_write(scoped):
 
 @pytest.mark.parametrize(
     "case",
-    ["off", "empty", "extra", "owner", "friend", "skip", "unknown", "revoked", "invalid", "switched"],
+    ["off", "empty", "extra", "owner", "friend", "skip", "unknown", "revoked", "invalid", "switched", "public", "friends"],
 )
 def test_autonomous_space(scoped, monkeypatch, case):
     from types import SimpleNamespace
@@ -251,11 +251,15 @@ def test_autonomous_space(scoped, monkeypatch, case):
         )
 
     configure(case != "off")
+    if case in ("public", "friends"):
+        from app import qq_controls
+        qq_controls.save(qq_controls.Controls(audience=case))
     calls = []
 
     async def generate(settings, history, system):
         calls.append(history)
-        assert "10004" not in str(history) and "模拟" in str(history)
+        assert "10004" not in str(history)
+        assert ("模拟" in str(history)) == (case not in ("public", "friends"))
         if case == "revoked":
             configure(False)
         if case == "switched":
@@ -291,7 +295,9 @@ def test_autonomous_space(scoped, monkeypatch, case):
         asyncio.run(activity.consider(binding))
     asyncio.run(activity.consider(binding))
     assert len(calls) == int(case != "off")
-    if case in ("empty", "owner", "friend", "extra"):
+    if case in ("public", "friends"):
+        assert sent == [("send_qzone_msg", {"content":"测试", "ugc_right":1 if case=="public" else 4})]
+    elif case in ("empty", "owner", "friend", "extra"):
         assert sent == [
             (
                 "send_qzone_msg",
@@ -1200,3 +1206,34 @@ def test_space_skip_does_not_invent_failure_or_revive_old_task(owner_chat, monke
     assert turn.message["content"] == "上条没发出去，空间里看不到。"
     assert not runtime.recent_history(chat)[-1].get("operation")
     assert not sent
+
+
+def test_scope_preference_and_single_post_override(owner_chat):
+    from app.plugins import actions
+    from app import qq_controls
+    from app.services import contacts
+    import json
+    from uuid import uuid4
+
+    binding, sent, _ = owner_chat
+    contacts.upsert(binding.account, contacts.NewContact(
+        alias="小蓝", scene="friend", peer="10008", enabled=True, space_reader=True))
+
+    def run(**args):
+        offered = actions.offers("空间 小蓝", [], lambda db: True)
+        call = {"action":"call", "name":"space.publish", "args":args}
+        return asyncio.run(actions.dispatch(offered, str(uuid4()), json.dumps(call))).text
+
+    assert "已保存" in run(save_default=True, scope="public")
+    assert not sent and qq_controls.read(binding.account).audience == "public"
+    assert "未发布" in run(scope="exclude", content="未指定")
+    assert "未发布" in run(scope="friends", readers=["小蓝"], content="矛盾")
+    assert "未发布" in run(save_default=True, scope="friends", content="意外")
+    assert not sent
+    for scope, code, names in [("friends",4,[]), ("include",16,["小蓝"]), ("exclude",128,["小蓝"]),
+                                ("owner",16,[]), ("default",1,[])]:
+        assert "已受理" in run(scope=scope, readers=names, content="晚安")
+        payload = sent[-1][1]
+        assert payload["ugc_right"] == code
+        assert payload.get("target_uins") == ([10008] if names else [10002] if code == 16 else None)
+    assert qq_controls.read(binding.account).audience == "public"

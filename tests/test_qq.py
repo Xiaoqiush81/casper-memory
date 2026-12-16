@@ -1397,6 +1397,15 @@ def test_daily_opportunities_and_skip_anchor(binding, monkeypatch):
 
 
 def test_qq_plain_bubbles(binding, monkeypatch):
+    from app import qq_delivery
+    from types import SimpleNamespace
+
+    pauses = []
+
+    async def pause(seconds):
+        pauses.append((len(sent), seconds))
+
+    monkeypatch.setattr(qq_delivery, "asyncio", SimpleNamespace(sleep=pause))
     body = "🐷 **还没实际挂到账户上**。୯(*´ω｀*)୬\n[[BUBBLE]]\n[小家](https://example.org)\n```python\nn = 2 ** 8\n```"
 
     async def reply(*args, **kwargs):
@@ -1414,6 +1423,7 @@ def test_qq_plain_bubbles(binding, monkeypatch):
         "🐷 还没实际挂到账户上。୯(*´ω｀*)୬",
         "小家 https://example.org\nn = 2 ** 8",
     ]
+    assert pauses == [(1, 0.35)]
     assert "**还没" in recent_history(binding.chat)[-1]["content"]
 
 def test_text_ack_survives_attachment_timeout(binding, monkeypatch):

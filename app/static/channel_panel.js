@@ -570,6 +570,7 @@ async function loadPreferences() {
       if(field) field[field.type==="checkbox"?"checked":"value"]=value;
     }
     controls.querySelector("fieldset").disabled=false;
+    controls.elements.audience.dispatchEvent(new Event("change"));
   } catch(error) {feedback(error.message);}
 }
 if(controls) {

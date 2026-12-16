@@ -1,5 +1,6 @@
 """OneBot delivery: check the account and acknowledge only what made it onto the wire."""
 
+import asyncio
 import re
 import time
 
@@ -91,6 +92,8 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
     if files:
         trace.data.update(files=len(files), files_confirmed=0)
     for part in () if only_sticker else bubbles(turn.message):
+        if confirmed:
+            await asyncio.sleep(0.35)
         ack = await send_part(client, binding, qq_text(part), authorize=still_sending)
         if ack is None:
             return False

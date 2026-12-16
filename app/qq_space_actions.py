@@ -61,24 +61,27 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
         return {"state": state}
 
 
-def eligible_readers(db, binding):
+def eligible_readers(db, binding, *, exclude=False):
     readers = {0: (binding.peer, "小猪")}
     for friend in db.execute(
         """SELECT s.*,p.options FROM channel_sessions s JOIN channel_policy p ON s.id=p.session
            WHERE s.account=? AND s.scene='friend' AND s.enabled AND s.peer<>?""",
         (binding.account, binding.peer),
     ):
-        if contacts.policy(friend).space_reader:
+        if exclude or contacts.policy(friend).space_reader:
             readers[friend["id"]] = (friend["peer"], friend["alias"])
     return readers
 
 
-async def publish_post(request_id, account, content, readers, *, images=(), authorize=None):
-    # Never allow the bridge to infer an audience or publish to the bot alone.
-    if not readers or any(not peer or peer == account or not peer.isdecimal() for peer in readers):
-        raise HTTPException(409, "说说缺少有效读者，未发送")
-    params = {"content": content, "ugc_right": 16,
-              "target_uins": [int(peer) for peer in dict.fromkeys(readers)]}
+async def publish_post(request_id, account, content, readers, *, scope="include", images=(), authorize=None):
+    rights = {"public": 1, "friends": 4, "include": 16, "exclude": 128}
+    if scope not in rights or bool(readers) != (scope in ("include", "exclude")):
+        raise HTTPException(409, "可见范围与名单不匹配，未发送")
+    params = {"content": content, "ugc_right": rights[scope]}
+    if readers:
+        if any(not peer or peer == account or not peer.isdecimal() for peer in readers):
+            raise HTTPException(409, "说说缺少有效读者，未发送")
+        params["target_uins"] = [int(peer) for peer in dict.fromkeys(readers)]
     if images:
         params["images"] = images
     return await submit(request_id, 0, account, "send_qzone_msg", params, authorize=authorize)

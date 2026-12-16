@@ -375,3 +375,10 @@ def test_quiet_activity_has_its_own_clock_and_never_contacts_anyone(chat, quiet_
     quiet_rooms.discard(sid, "2")
     with database() as db:
         assert not quiet_rooms.take_topic(db)
+
+
+def test_chat_with_backtick_emoticon_and_hard_break():
+    style = ReplyStyle(4)
+    for first in ("好呀 (´･ω･\x60)", "看一下 \x60demo.py\x60"):
+        for sep in ("  \n", "\n\n"):
+            assert style.parse(first + sep + "等你呀")[1] == [len(first)]
