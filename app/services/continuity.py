@@ -2,8 +2,13 @@
 from ..db import database
 from .context_budget import ContextPart
 from .recall import (
-    RECEIPT, expand_sources, history_context, history_scope, recent_user_rows,
-    related_recent, search_history,
+    RECEIPT,
+    expand_sources,
+    history_context,
+    history_scope,
+    recent_user_rows,
+    related_recent,
+    search_history,
 )
 
 
@@ -17,9 +22,9 @@ def choices(db, chat):
         WHERE {scope} AND anchor IS NOT NULL
         ORDER BY s.account IS NOT NULL DESC,c.updated_at DESC
     """, dict(params, chat=chat))
-    return [dict(id=r["id"], title=r["title"][:60], anchor=r["anchor"],
-                 platform=(r["account"].partition(":")[0] if ":" in r["account"] else "qq")
-                 if r["account"] else "home") for r in rows]
+    return [{"id": r["id"], "title": r["title"][:60], "anchor": r["anchor"],
+                 "platform": (r["account"].partition(":")[0] if ":" in r["account"] else "qq")
+                 if r["account"] else "home"} for r in rows]
 
 
 def selection(chat, anchor=None):

@@ -10,7 +10,6 @@ from .context_budget import bounded_excerpts
 from .memory import fts_expression, fts_terms
 from .semantic import semantic_match
 
-
 SHORT_QUERY = 14
 CONTINUE = {"继续", "继续吧", "接着聊", "接着说", "然后呢"}
 
@@ -90,8 +89,12 @@ def history_scope(db, chat, before=None, *, channels=False):
     allowed = shared_scope(same_project=current["history_only"])
     params = {"project": current["project_id"]}
     web = f"({allowed}) AND NOT EXISTS (SELECT 1 FROM channel_sessions cs WHERE cs.chat=c.id)"
+    is_channel = db.execute("SELECT 1 FROM channel_sessions WHERE chat=?", (chat,)).fetchone()
+    owners = owner_chats(db) if is_channel or channels else []
+    if is_channel and chat not in owners:
+        return "0", {}
     if channels and allowed != "0" and not current["history_only"]:
-        params["owners"] = json.dumps(owner_chats(db))
+        params["owners"] = json.dumps(owners)
         web = f"({web}) OR (c.id IN (SELECT value FROM json_each(:owners)) AND NOT EXISTS " \
               "(SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only))"
     return f"c.id != :chat AND ({web})", params
@@ -247,7 +250,10 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                 item["content"] = _excerpt(item["content"], term, matched)
                 candidates.append(item)
             strong = [r for r in candidates if term in r["content"] or
+                      (expr and "的" in term and len(focus) >= 4 and focus[:4] in r["content"]) or
                       sum(p in r["content"] for p in pairs) >= min(5, max(3, len(pairs)))]
+            if not earliest and expr:
+                strong.sort(key=lambda r: params["phrase"] not in r["content"])
             hits = _distinct(strong, {query, *known}, None if before else set(), 3)
             if not hits and candidates:
                 # Only rerank small visible excerpts; never embed an entire archive on request.

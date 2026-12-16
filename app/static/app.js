@@ -1,4 +1,4 @@
-import { initPluginPanel } from "./plugin_panel.js?v=120";
+import { initPluginPanel } from "./plugin_panel.js?v=130";
 import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
 import { initLibrary } from "./library.js?v=95";

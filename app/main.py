@@ -17,10 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import HAS_QQ
-from .services import contacts
-from .services.conversation_history import is_channel_chat
-from .people import router as people_router
-from .plugin_routes import router as plugin_router
+from .bots import routes as bots
 from .config import ROOT, get_settings
 from .db import database, initialize
 from .memory_routes import router as memory_router
@@ -35,18 +32,23 @@ from .models import (
     SubjectStateUpdate,
     ThemeDocument,
 )
+from .people import router as people_router
+from .plugin_routes import router as plugin_router
 from .plugins import proactive
 from .provider_routes import display_model, provider_error
 from .provider_routes import router as provider_router
 from .push_routes import deliver
 from .push_routes import router as push_router
+from .services import contacts
 from .services.attachments import attachment_path, get_attachment, save_attachment
 from .services.chat_engine import active_chat_settings
+from .services.continuity import selection
 from .services.conversation_history import (
     append_user_message,
     change_message,
     conversation_page,
     delete_conversation_record,
+    is_channel_chat,
     message_page,
     pending_messages,
     runtime_counts,
@@ -69,11 +71,9 @@ from .services.projects import (
     update_project as update_project_record,
 )
 from .services.recall import reply_sources
-from .services.continuity import selection
 from .services.runtime import run_turn, writing_chat
 from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
-from .bots import routes as bots
 from .services.theme import save_theme, theme_payload
 
 

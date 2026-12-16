@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from ..plugins import add_context_parts
 from .attachments import relevant_text
 from .billing import check_budget
-from .continuity import exchange, handoff_text, lookup_history
 from .context_budget import (
     ContextPart,
     ContextParts,
@@ -15,6 +14,7 @@ from .context_budget import (
     estimate_tokens,
     reference_budget,
 )
+from .continuity import exchange, handoff_text, lookup_history
 from .memory import (
     core_memory_context,
     load_core_memories,
@@ -24,9 +24,9 @@ from .memory import (
 from .memory_extraction import CHAT_MEMORY
 from .projects import project_context
 from .recall import (
-    retrieval_queries,
     history_context,
     opening_history,
+    retrieval_queries,
     search_history,
 )
 from .subject import subject_context
@@ -58,8 +58,8 @@ def build_system_context(core_memories: list[dict], project_instructions: str) -
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
         "历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
-        "操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
-        "追问不代表重做。问怎么看时简短说明查看路径和限制，说完就停，不追加道歉、自责或检讨。",
+        ("操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
+        "追问不代表重做。问怎么看时简短说明查看路径和限制，说完就停，不追加道歉、自责或检讨。"),
         CHAT_MEMORY,
         core_memory_context(core_memories),
         project_instructions,
@@ -121,7 +121,10 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     # Don't let an inferred topic drown out the latest decision on “继续”.
     context_stats["plugins"] = add_context_parts(
         parts, conversation_id, cursor, history_query, displaced,
-        current={**history[-1], "resume_timeline": resume},
+        current={**history[-1], "resume_timeline": resume,
+                 "cross": {s for part in parts.reports if part["label"] == "跨窗" for s in part["sources"]},
+                 "included": {m["id"] for m in history} |
+                             {s for part in parts.reports for s in part.get("sources", [])}},
     )
     references = parts.render()
     cost = estimate_tokens(references)

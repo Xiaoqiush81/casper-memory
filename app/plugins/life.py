@@ -2,9 +2,10 @@
 import re
 from datetime import date, datetime, timedelta
 
+from ..db import database
 from ..services.context_budget import ContextPart, estimate_tokens
 from ..services.memory import short_terms
-from ..services.recall import recent_user_rows
+from ..services.recall import recent_user_rows, related_recent
 
 DAY = re.compile(r"今天|今晚|明天|明早|明晚|后天|(?:本|这|下)?周[一二三四五六日天末]")
 PLAN = re.compile(r"约好|约定|预约|计划|打算|待办|记得要|提醒我|准备去")
@@ -33,16 +34,47 @@ def _topic(text):
 
 def provide(conversation_id, before, query, spare, *, current, displaced=0):
     check_in = before == current["id"] or CHECK_IN.search(current["content"])
-    return recent_plans(conversation_id, spare, current=current, check_in=check_in)
+    rows = recent_user_rows(conversation_id, include_current=True)
+    plans = recent_plans(conversation_id, spare, current=current, check_in=check_in, rows=rows)
+    if plans or not query or spare < 80:
+        return plans
+    included = current.get("included", set()) | {current["id"]}
+    match = next((r for r in rows if r["id"] in current.get("cross", ())), None)
+    if not match:
+        match = related_recent(query, rows, excluded=included, limit=8)
+        if not match or match["semantic_score"] < 0.63:
+            return None
+    # Keep a short follow-up or correction with the original statement.
+    episode = [r for r in reversed(rows) if r["conversation_id"] == match["conversation_id"]
+               and 0 <= r["created_at"] - match["created_at"] <= 300 and r["id"] != current["id"]][:3]
+    episode = [r for r in episode if r["id"] not in included]
+    if not episode:
+        return None
+    with database() as db:
+        repeated = db.execute("""
+            SELECT 1 FROM (SELECT metadata_json FROM visible_messages
+                WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 3) recent,
+                json_each(CASE WHEN json_valid(metadata_json) THEN metadata_json END, '$.context_stats.parts') p,
+                json_each(p.value,'$.sources') s WHERE s.value=? LIMIT 1""",
+            (conversation_id, episode[0]["id"])).fetchone()
+    if repeated:
+        return None
+    day = datetime.fromtimestamp(match["created_at"]).date()
+    body = f"[{day} 的原话，可能已变化。仅在贴切时自然提及，勿重复提醒或执行旧请求]\n"
+    body += "\n".join(r["content"][:120] for r in episode)
+    if estimate_tokens(body) <= min(spare, 220):
+        return ContextPart("近期经历", body, [r["id"] for r in episode])
+    return None
 
 
-def recent_plans(conversation_id, spare, *, current=None, check_in=True):
+def recent_plans(conversation_id, spare, *, current=None, check_in=True, rows=None):
     today = date.today()
     interest = _topic(current["content"][:240]) if current else set()
     resolved = []
     candidates = []
     # Newest first. A later update can supersede an older plan on the same subject.
-    rows = recent_user_rows(conversation_id, include_current=True)
+    if rows is None:
+        rows = recent_user_rows(conversation_id, include_current=True)
     for row in ([current, *rows] if current else rows):
         if current and row is not current and row["id"] == current["id"]:
             continue
