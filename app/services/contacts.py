@@ -20,7 +20,37 @@ from .activity import Activity, recent_web_greeting
 from .context_budget import estimate_tokens, reference_budget
 
 
-class Policy(BaseModel):
+class Collaboration(BaseModel):
+    """Shared by individual contacts and linked people. Old grants stay scoped."""
+    trusted: bool = Field(False, strict=True)
+    workspace: str = Field(default="", max_length=48)
+    deliverables: bool = False
+    extra_workspaces: list[str] = Field(default_factory=list)
+    git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
+    reasoning_effort: CodexEffort = ""
+    worker_reasoning_effort: CodexEffort = ""
+    worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
+    model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
+
+    @property
+    def projects(self):
+        return [self.workspace, *self.extra_workspaces] if self.workspace else []
+
+    @property
+    def report_key(self):
+        # Existing reports use the single checkout name.
+        return json.dumps(sorted(self.projects)) if self.extra_workspaces else self.workspace
+
+    @property
+    def git_rights(self):
+        return dict.fromkeys(self.projects, "publish") if self.trusted else self.git_access
+
+    @property
+    def returns_files(self):
+        return self.trusted or self.deliverables
+
+
+class Policy(Collaboration):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     alias: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
@@ -32,14 +62,6 @@ class Policy(BaseModel):
     space: Literal["off", "read", "interact"] = "off"
     days: int = Field(default=30, ge=1, le=365)
     daily: int = Field(default=30, ge=0, le=500)
-    workspace: str = Field(default="", max_length=48)
-    deliverables: bool = False
-    extra_workspaces: list[str] = Field(default_factory=list)
-    git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
-    reasoning_effort: CodexEffort = ""
-    worker_reasoning_effort: CodexEffort = ""
-    worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
-    model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     media: bool = False
     files: bool = False
     proactive: bool = False
@@ -54,15 +76,6 @@ class Policy(BaseModel):
     @property
     def silent(self):
         return self.trigger in {"observe", "glance"}
-
-    @property
-    def projects(self):
-        return [self.workspace, *self.extra_workspaces] if self.workspace else []
-
-    @property
-    def report_key(self):
-        # Existing reports use the single checkout name.
-        return json.dumps(sorted(self.projects)) if self.extra_workspaces else self.workspace
 
     @model_validator(mode="after")
     def hours(self):
@@ -118,6 +131,8 @@ def upsert(account, data, sid=None, *, connection=None):
     with (database() if connection is None else nullcontext(connection)) as db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
+        if data.trusted and (not data.workspace or data.git_access or data.deliverables):
+            raise ValueError("可信协作者请选择项目，不需要另设交付权限")
         if not data.git_access.keys() <= set(data.projects):
             raise ValueError("Git 权限只能给已选协作项目")
         if (data.extra_workspaces or data.deliverables) and not data.workspace:

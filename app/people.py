@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import HAS_QQ
 from .bots import routes
 from .db import database
-from .models import CodexEffort
 from .services import channel_tasks, checkouts, contacts
 from .services.channels import capabilities, platform
 
@@ -24,7 +23,7 @@ class AttachmentAccess(BaseModel):
     files: bool = False
 
 
-class Person(BaseModel):
+class Person(contacts.Collaboration):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id: str = ""
     alias: str = Field(min_length=1, max_length=40)
@@ -36,14 +35,6 @@ class Person(BaseModel):
     shared: bool = False
     daily: int = Field(default=30, ge=0, le=500)
     days: int = Field(default=30, ge=1, le=365)
-    workspace: str = ""
-    deliverables: bool = False
-    extra_workspaces: list[str] = Field(default_factory=list)
-    git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
-    reasoning_effort: CodexEffort = ""
-    worker_reasoning_effort: CodexEffort = ""
-    worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
-    model: str = ""
 
 
 def endpoints(db):

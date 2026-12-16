@@ -479,16 +479,8 @@ class Link:
                     row, key, text, "群成员 " + event.sender, **guest_files
                 )
             elif guest:
-                rules = contacts.policy(row)
-                delegate = contacts.delegated(text)
-                if delegate and not rules.workspace:
-                    await send("还没为这个账号指定协作项目。")
-                    return "skipped", {}
-                if delegate or "publish" in rules.git_access.values():
-                    trace.notify = notify
-
                 turn = await guest_chat.guest_turn(
-                    row, "dm:" + remote, text, "好友", progress=record_phase, **guest_files
+                    row, "dm:" + remote, text, "好友", progress=record_phase, notify=notify, **guest_files
                 )
                 if turn is None:
                     return "skipped", {}
@@ -572,7 +564,7 @@ class Link:
             if not guest:
                 return bool(cfg["media"])
             row = contacts.settings(db, self.account, "friend", peer)
-            return row and row["id"] == sid and contacts.policy(row).deliverables
+            return row and row["id"] == sid and contacts.policy(row).returns_files
 
         for item in files:
             await self.send(peer, "", False, can_upload, attachment=item)

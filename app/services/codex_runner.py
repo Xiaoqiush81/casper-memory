@@ -46,6 +46,7 @@ class CodexRunner:
         collaboration: bool = False,
         extra_dirs: tuple[Path, ...] = (),
         images: list[bytes] | None = None,
+        output_schema: dict | None = None,
     ) -> CodexResult:
         executable = shutil.which(self.executable)
         if executable is None:
@@ -68,6 +69,10 @@ class CodexRunner:
                 "--output-last-message",
                 str(output_path),
             ]
+            if output_schema is not None:
+                schema_file = output_path.with_name("response.json")
+                schema_file.write_text(json.dumps(output_schema), encoding="utf-8")
+                command.extend(["--output-schema", str(schema_file)])
             if sandbox == "workspace-write" and not isolated:
                 for path in self.write_dirs:
                     command.extend(["--add-dir", str(path)])

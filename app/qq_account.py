@@ -107,7 +107,7 @@ def upload_target(owner, sid, image, task=False):
             raise HTTPException(404, "该联系人不可用")
         rules = policy(settings(db, owner.account, row["scene"], row["peer"]))
     if task:
-        if row["scene"] != "friend" or not rules.workspace or not rules.deliverables:
+        if row["scene"] != "friend" or not rules.workspace or not rules.returns_files:
             raise HTTPException(403, "未允许向该好友交付任务文件")
     elif row["chat"] != owner.chat and not (rules.media if image else rules.files):
         raise HTTPException(403, "请先开启该类型的附件权限")

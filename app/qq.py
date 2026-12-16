@@ -468,13 +468,6 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     return
                 speaker = "定时提醒" if idle else ("群成员" if binding.scene == "group" else "好友")
                 if binding.guest or isolated_file:
-                    if (
-                        not isolated_file
-                        and speaker == "好友"
-                        and policy.workspace
-                        and (contacts.delegated(incoming[1]) or "publish" in policy.git_access.values())
-                    ):
-                        trace.notify = notify
                     turn = await guest_chat.guest_turn(
                         row,
                         mid,
@@ -484,7 +477,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         isolated_file=isolated_file,
                         excerpts=excerpts,
                         quote=quote,
-                        progress=progress,
+                        progress=progress, notify=notify,
                     )
                 else:
                     from .plugins.proactive import channel_check_in, save_check_in

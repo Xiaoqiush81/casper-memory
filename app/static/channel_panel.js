@@ -1,9 +1,9 @@
-import { el, button, collaboration } from "./channel_ui.js?v=133";
+import { el, button, collaboration } from "./channel_ui.js?v=138";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=134";
+import { showBots } from "./bots.js?v=138";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -148,7 +148,12 @@ function edit(person, kind) {
   fields.peer.parentElement.hidden = !!person;
   const host = $("#qqWorkspace");
   host.hidden = owner;
-  readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group", capabilities.guest_outputs && capabilities.max_files);
+  if (person?.linked) {
+    readCollaboration = null;
+    host.replaceChildren(button("在人物管理里设置身份、项目和模型", () => select("TG/DC")));
+  } else {
+    readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group", capabilities.guest_outputs && capabilities.max_files);
+  }
   for (const field of [fields.sync_card,fields.ambient,fields.trigger || fields.all]) {
     if(field) field.closest("label").hidden=kind!=="group";
   }
@@ -251,13 +256,17 @@ form.onsubmit = async event => {
   if (input.space) values.space=scene==="friend"?input.space.value:"off";
   values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
-  if (readCollaboration) Object.assign(values, readCollaboration());
-  if (values.workspace && values.enabled) {
+  if (readCollaboration) {
+    const permissions = readCollaboration();
+    if (!permissions) return;
+    Object.assign(values, permissions);
+  }
+  if (readCollaboration && values.workspace && values.enabled) {
     const names = [values.workspace, ...values.extra_workspaces];
     const previous = editing?.options;
     const allowed = [previous?.workspace, ...(previous?.extra_workspaces || [])];
-    if ((!editing?.enabled || names.some(name => !allowed.includes(name))) &&
-        !confirm("允许这位好友用 /委派 在以下项目运行开发命令？\\n" + names.join("、"))) return;
+    if ((!editing?.enabled || (values.trusted && !previous?.trusted) || names.some(name => !allowed.includes(name))) &&
+        !confirm("确认对这位好友开放所选协作权限？\\n" + names.join("、"))) return;
   }
   if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
   const submit = form.querySelector(".primary");
@@ -356,7 +365,7 @@ function contacts(data) {
       if(c.options.trigger==="observe" && c.observation) card.append(el("small",
         "观察累计 "+c.observation.seen+" 条 · 符合参与条件 "+c.observation.interested+" 条"));
       if (c.scene==="friend" && c.enabled) card.append(el("small", c.options.workspace
-        ? "可委派 · " + [c.options.workspace, ...(c.options.extra_workspaces || [])].join("、") : "仅聊天，未开放电脑任务"));
+        ? (c.options.trusted ? "可信协作者 · " : "原授权 · ") + [c.options.workspace, ...(c.options.extra_workspaces || [])].join("、") : "仅聊天，未开放电脑任务"));
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);

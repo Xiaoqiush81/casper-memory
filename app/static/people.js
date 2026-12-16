@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=133";
+import {el,button,collaboration} from "./channel_ui.js?v=138";
 
 const base="/api/channels/people";
 
@@ -104,7 +104,9 @@ function person(host,data,item={}){
     const accounts=Object.fromEntries(peers.filter(([,n])=>n.value).map(([k,n])=>[k,n.value]));
     if(!Object.keys(accounts).length){note.textContent="至少需要一个好友账号。";return;}
     const permissions=readCollaboration();
-    if((permissions.workspace||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"))return;
+    if(!permissions)return;
+    if((permissions.workspace||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"
+      + (permissions.trusted ? "\n全部关联账号可使用本机 Git 身份推送和回传成果。" : "")))return;
     save.disabled=true;
     try{
       await api(base,{method:"PUT",body:JSON.stringify({id:item.id||"",alias:alias.value,note:bio.value,

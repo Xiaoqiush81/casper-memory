@@ -465,6 +465,43 @@ def test_guest_attachment_permissions(bot, monkeypatch, kind):
     asyncio.run(check())
 
 
+def test_role_is_shared_across_three_private_accounts(bot, monkeypatch, tmp_path):
+    from app import channel_routes, people, qq
+
+    monkeypatch.setattr(qq, "owner", lambda: qq.Binding("10001", "10002", "owner"))
+    root = tmp_path / "copies"
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
+    (root / "el" / ".git").mkdir(parents=True)
+    other = Link("discord", "77777", Fake())
+    routes.links["discord"] = other
+    other.ready("77777", "demo")
+
+    async def bind():
+        await pair(bot)
+        await pair(other)
+
+    asyncio.run(bind())
+    accounts = {"qq":"10003", "telegram":"22222", "discord":"33333"}
+    config = people.Person(alias="模拟", accounts=accounts, enabled=True, trusted=True, workspace="el")
+    person = people.save(config)["id"]
+    with database() as db:
+        row = contacts.settings(db, "10001", "friend", "10003")
+    assert next(c for c in channel_routes.snapshot()["contacts"] if c["id"] == row["id"])["linked"]
+    channel_routes.edit_contact(row["id"], contacts.Policy(alias="模拟", enabled=True, media=True))
+    for trusted in (True, False):
+        if not trusted:
+            people.save(config.model_copy(update={"id":person, "trusted":False, "workspace":""}))
+        with database() as db:
+            for kind, (account, _) in people.endpoints(db).items():
+                peer = contacts.settings(db, account, "friend", accounts[kind])
+                rules = contacts.policy(peer)
+                assert rules.trusted == rules.returns_files == trusted
+                assert rules.git_rights == ({"el":"publish"} if trusted else {})
+                if kind == "qq":
+                    assert rules.media
+
+
 def test_shared_person(bot, monkeypatch, tmp_path):
     from fastapi import HTTPException
 
@@ -700,7 +737,8 @@ def test_progress_milestones():
     asyncio.run(check())
 
 
-def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
+@pytest.mark.parametrize("trusted", [False, True])
+def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch, trusted):
     import threading
 
     from app import people
@@ -726,16 +764,16 @@ def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
 
     def run(self, prompt, **kwargs):
         if not kwargs["collaboration"]:
-            assert "[[WORK]]" in prompt
-            return CodexResult("[[WORK]]")
-        assert kwargs["isolated"] and "GIT:" in prompt
+            assert "work" in kwargs["output_schema"]["properties"]
+            return CodexResult('{"work":true,"reply":""}')
+        assert kwargs["isolated"] and "git" in kwargs["output_schema"]["properties"]
         assert prompt.count("把上次的结果提交并推送") == 1
         started.set()
         assert release.wait(15)
         assert all((root / n / "new.txt").exists() for n in names)
-        return CodexResult("测试通过\nGIT: " + json.dumps({
-            n: {"action":"push","title": "test", "files": ["new.txt"]} for n in names
-        }))
+        return CodexResult(json.dumps({"reply":"测试通过", "git":[
+            dict(project=n, action="push", branch="", title="test", files=["new.txt"]) for n in names
+        ]}))
 
     monkeypatch.setattr(CodexRunner, "run", run)
 
@@ -743,7 +781,7 @@ def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
         await pair(bot)
         people.save(people.Person(alias="协作者", accounts={"telegram":"22222"},
             enabled=True, workspace="el", extra_workspaces=["el-seed"],
-            git_access={n:"publish" for n in names}, daily=1))
+            trusted=trusted, git_access={} if trusted else {n:"publish" for n in names}, daily=1))
         await bot.receive(Incoming("22222", "22222", "1", "把上次的结果提交并推送"))
         try:
             assert await asyncio.to_thread(started.wait, 10)
@@ -778,9 +816,9 @@ def test_git_policy_stops_unapproved_files_and_revocation(tmp_path, monkeypatch)
     before = git_delivery.snapshot(tmp_path)
     heads = {"el":(tmp_path,before)}
     (tmp_path/"test").write_text("data")
-    raw = json.dumps({"el":{"action":"push","title":"fix","files":["test"]}})
+    raw = [git_delivery.Operation(project="el", action="push", branch="", title="fix", files=["test"])]
     assert "未开放" in git_delivery.publish(raw, {"el":"commit"}, heads, lambda: True)
-    raw = raw.replace('"push"', '"commit"')
+    raw[0].action = "commit"
     assert "授权" in git_delivery.publish(raw, {"el":"commit"}, heads, lambda: False)
     assert git(tmp_path,"rev-parse","HEAD").decode().strip() == before
     (tmp_path/"other").write_text("other")
@@ -803,7 +841,8 @@ def test_selected_branch_and_later_push(tmp_path, monkeypatch):
 
     def run(access, **entry):
         heads = {"el": (path, git_delivery.snapshot(path))}
-        return git_delivery.publish(json.dumps({"el": entry}), {"el": access}, heads, lambda: True)
+        op = git_delivery.Operation(**{"project":"el","branch":"","title":"","files":[],**entry})
+        return git_delivery.publish([op], {"el": access}, heads, lambda: True)
 
     base = git_delivery.snapshot(path)
     (path / "a").write_text("ok")
@@ -836,13 +875,16 @@ def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, 
     uploads, folders = [], []
 
     def run(self, prompt, **options):
+        if not options["collaboration"]:
+            assert "work" in options["output_schema"]["properties"]
+            return CodexResult('{"work":true,"reply":""}')
         if options["extra_dirs"]:
             folder, = options["extra_dirs"]
             folders.append(folder)
             assert folder != project and str(folder) in prompt
             (folder / "报告.md").write_text("test", encoding="utf8")
             (folder / "data.csv").write_bytes(b"1,2")
-        return CodexResult("检查完毕")
+        return CodexResult('{"reply":"检查完毕","git":[]}' if options["output_schema"] else "检查完毕")
 
     async def upload(peer, item):
         with attachment_stream(item) as stream:
@@ -861,14 +903,16 @@ def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, 
         await link.receive(Incoming("22222", "22222", "2", "/委派 发报告"))
         await drain(link)
         assert not folders and not uploads
-        people.save(data.model_copy(update={"id": person, "deliverables": True}))
+        monkeypatch.setattr(guest_chat.git_delivery, "snapshot", lambda path: "base")
+        people.save(data.model_copy(update={"id": person, "trusted": True}))
+        assert people.people()["people"][0]["trusted"]
         assert people.people()["capabilities"][kind] == (await routes.status())[-1]["capabilities"]
-        await link.receive(Incoming("22222", "22222", "3", "/委派 发报告"))
+        await link.receive(Incoming("22222", "22222", "3", "请检查项目并发报告"))
         await drain(link)
         latest = next(b["latest"] for b in await routes.status() if b["kind"] == kind)
         assert latest["state"] == ("unknown" if interrupt else "sent")
         assert latest["files"] == 2 and latest["files_confirmed"] == (1 if interrupt else 2)
-        await link.receive(Incoming("22222", "22222", "3", "/委派 发报告"))
+        await link.receive(Incoming("22222", "22222", "3", "请检查项目并发报告"))
         await drain(link)
         assert len(folders) == 1 and not folders[0].exists()
         assert sorted(uploads) == [("22222", "data.csv", b"1,2"), ("22222", "报告.md", b"test")]

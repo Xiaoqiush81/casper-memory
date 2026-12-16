@@ -533,13 +533,20 @@ def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
     )
     with pytest.raises(ValueError):
         contacts.upsert(binding.account, person.model_copy(update={"scene": "group"}))
+    for change in [{"scene":"group"}, {"workspace":""}, {"deliverables":True}]:
+        with pytest.raises(ValueError):
+            contacts.upsert(binding.account, person.model_copy(update={"trusted":True, **change}))
     contacts.upsert(binding.account, person)
     with database() as db:
         row = contacts.settings(db, binding.account, "friend", "10009")
+        original = contacts.policy(row)
+        assert not original.trusted and not original.returns_files and not original.git_rights
     runs = []
 
     def run(self, prompt, **options):
         runs.append((self.workdir, options["sandbox"], options["collaboration"]))
+        if not options["collaboration"]:
+            return CodexResult('{"work":false,"reply":"请说具体任务"}')
         return CodexResult("完成")
 
     monkeypatch.setattr(CodexRunner, "run", run)
@@ -1612,6 +1619,7 @@ def test_multi_project_delegation_uses_codex_and_same_contact_memory(
             assert "用松绿色" in prompt and str(seed) in prompt
         else:
             assert not options["extra_dirs"] and options["sandbox"] == "read-only"
+            return CodexResult('{"work":false,"reply":"收到"}')
         return CodexResult("已验证")
 
     monkeypatch.setattr(CodexRunner, "run", run)
@@ -1656,7 +1664,8 @@ def test_unregister_guest(binding, monkeypatch, scene):
         api.remove_contact(sid)
 
 
-def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, monkeypatch):
+@pytest.mark.parametrize("trusted", [False, True])
+def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, monkeypatch, trusted):
     from fastapi import HTTPException
     from app import qq_account
     from app.services import contacts
@@ -1667,7 +1676,9 @@ def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, m
     monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "other"))
     monkeypatch.setattr(qq, "owner", lambda: binding)
     cfg = contacts.NewContact(alias="好友", scene="friend", peer="10009", enabled=True,
-                              workspace="el", deliverables=True)
+                              workspace="el", trusted=trusted, deliverables=not trusted)
+    if trusted:
+        monkeypatch.setattr(guest_chat.git_delivery, "snapshot", lambda path: "base")
     sid = contacts.upsert(binding.account, cfg)
     with pytest.raises(HTTPException):
         qq_account.upload_target(binding, sid, False)
@@ -1676,9 +1687,13 @@ def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, m
     uploads = []
 
     def run(self, prompt, **options):
+        if not options["collaboration"]:
+            assert "work" in options["output_schema"]["properties"]
+            return CodexResult('{"work":true,"reply":""}')
         folder, = options["extra_dirs"]
         (folder / "结果.txt").write_bytes(b"passed")
-        return CodexResult("测试通过")
+        assert bool(options["output_schema"]) == trusted
+        return CodexResult('{"reply":"测试通过","git":[]}' if trusted else "测试通过")
 
     def request(req):
         if req.url.path == "/upload_private_file":
@@ -1691,13 +1706,13 @@ def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, m
 
     async def check():
         async with local_client([]) as client:
-            await qq.handle(target, ("91", "/委派 发报告"), client)
+            await qq.handle(target, ("91", "请检查项目并发报告"), client)
 
     asyncio.run(check())
     assert len(uploads) == 1 and uploads[0]["user_id"] == 10009 and uploads[0]["name"] == "结果.txt"
     with database() as db:
         details = json.loads(db.execute("SELECT details FROM qq_events WHERE event_id='91'").fetchone()[0])
         assert details["files"] == details["files_confirmed"] == 1
-    contacts.upsert(binding.account, cfg.model_copy(update={"deliverables": False}), sid)
+    contacts.upsert(binding.account, cfg.model_copy(update={"deliverables": False, "trusted":False}), sid)
     with pytest.raises(HTTPException):
         qq_account.upload_target(binding, sid, False, task=True)

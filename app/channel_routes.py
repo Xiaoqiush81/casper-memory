@@ -130,7 +130,9 @@ def snapshot():
             (binding.account,),
         ).fetchone()[0]
         contacts = db.execute(
-            """SELECT s.*,coalesce(p.options,'{}') options,g.seen,g.interested FROM channel_sessions s
+            """SELECT s.*,coalesce(p.options,'{}') options,g.seen,g.interested,
+                                 EXISTS(SELECT 1 FROM person_accounts WHERE session=s.id) linked
+                                 FROM channel_sessions s
                                  LEFT JOIN channel_policy p ON p.session=s.id
                                  LEFT JOIN group_observation g ON g.session=s.id WHERE account=? ORDER BY s.id""",
             (binding.account,),
@@ -176,6 +178,7 @@ def snapshot():
                 "note": r["note"],
                 "enabled": bool(r["enabled"]),
                 "owner": r["chat"] == binding.chat,
+                "linked": bool(r["linked"]),
                 "observation": {"seen": r["seen"] or 0, "interested": r["interested"] or 0},
                 "usage": {k: v for k, v in totals.get(r["chat"], {}).items() if k != "chat"},
                 "suffix": r["peer"][-4:],
@@ -289,7 +292,14 @@ def add_contact(payload: directory.NewContact):
 @router.put("/contacts/{sid}")
 def edit_contact(sid: int, payload: directory.Policy):
     try:
-        directory.upsert(guest(sid)["account"], payload, sid)
+        row = guest(sid)
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM person_accounts WHERE session=?", (sid,)).fetchone():
+                current = directory.settings(db, row["account"], row["scene"], row["peer"])
+                shared = directory.policy(current).model_dump(include=set(directory.Collaboration.model_fields))
+                payload = payload.model_copy(update=shared)
+            directory.upsert(row["account"], payload, sid, connection=db)
         group_glance.discard(sid)
         return {"id": sid}
     except ValueError as exc:

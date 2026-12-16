@@ -38,10 +38,23 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
   const chat = picker("聊天模型", saved.model, "跟随本机 Codex");
   const chatEffort = picker("聊天推理强度", saved.reasoning_effort, "跟随本机");
   const selected = [saved.workspace, ...(saved.extra_workspaces || [])].filter(Boolean);
-  const boxes = [], permissions = new Map();
-  let worker, workerEffort, outputs;
+  const boxes = [];
+  let role, worker, workerEffort;
   if (!group) {
-    host.append(el("strong","允许委派的项目"),el("small","可多选，第一项是工作目录。全不选就只能聊天。"));
+    role = picker("好友身份", "", "普通好友");
+    role.add(new Option("可信协作者", "trusted"));
+    if (selected.length && !saved.trusted) role.add(new Option("保留原授权", "legacy"));
+    role.value = saved.trusted ? "trusted" : selected.length ? "legacy" : "";
+    const scope = el("div", null, "collaboration");
+    const legacy = el("small");
+    const rights = {commit:"本地提交",push:"协作分支",publish:"主线和新分支"};
+    legacy.textContent = "沿用原权限，不自动升级。" + selected.map(name =>
+      name + " · " + (rights[saved.git_access?.[name]] || "只改代码")).join("，")
+      + (saved.deliverables ? "。可回传文件。" : "。不回传文件。");
+    const all = button("全选当前项目", () => {
+      for (const box of boxes) box.checked = projects.includes(box.value);
+    });
+    scope.append(el("strong","工作范围"), all);
     for (const name of new Set([...selected, ...projects])) {
       const label = el("label", name + (projects.includes(name) ? "" : "（已移走，请取消）"));
       const box = el("input");
@@ -50,35 +63,23 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
       box.checked = selected.includes(name);
       boxes.push(box);
       label.prepend(box);
-      host.append(label);
-      const access = picker(name + " · Git", "", "只改代码");
-      access.add(new Option("允许提交", "commit"));
-      access.add(new Option("仅推送协作分支", "push"));
-      access.add(new Option("允许推送主线和新分支", "publish"));
-      access.value = saved.git_access?.[name] || "";
-      const row = access.closest("label");
-      row.hidden = !box.checked;
-      box.onchange = () => {
-        row.hidden = !box.checked;
-        if (!box.checked) {
-          access.value = "";
-          access.dispatchEvent(new Event("change"));
-        }
-      };
-      permissions.set(name, access);
+      scope.append(label);
     }
-    if (!boxes.length) host.append(el("small","本机协作目录里还没有项目。"));
-    if (boxes.length && outputLimit) {
-      const label = el("label", "允许把任务成果发回发起委派的私聊");
-      outputs = el("input");
-      outputs.type = "checkbox";
-      outputs.checked = !!saved.deliverables;
-      label.append(outputs);
-      host.append(label, el("small", "选中项目后生效。好友可要求发报告、图片或 ZIP，最多 " + outputLimit + " 个，合计 16 MB。不会同步到其他账号。"));
-    }
+    all.hidden = !projects.length;
+    scope.append(el("small", projects.length
+      ? "可运行本机命令、改代码、提交、用本机 Git 身份推送主线和新分支" + (outputLimit ? "、回传成果" : "") + "。只给信任的人开放，项目范围不能隔离所有文件读取。"
+      : "本机还没有可选的协作项目。"));
+    host.append(scope, legacy);
     worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
     workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
-    host.append(el("small","私聊发 /委派 加任务即可开工。开放主线推送后，好友也可以直接说「把刚才的改动提交并推送」。模型会按要求交付，默认走主线，指定新分支后留在该分支。推送使用本机 Git 身份，包含分支上之前的提交。随时发 /任务 查进度，不占轮数。只给信任的人开放，限制写入范围不会隔离所有读取。"));
+    const help = el("small","私聊可以直接说任务，也能用 /委派 指定开工。发 /任务 查进度。");
+    host.append(help);
+    role.onchange = () => {
+      scope.hidden = role.value !== "trusted";
+      legacy.hidden = role.value !== "legacy";
+      worker.closest("label").hidden = workerEffort.closest("label").hidden = help.hidden = !role.value;
+    };
+    role.onchange();
   }
   host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
   enhanceChoices(host);
@@ -110,10 +111,16 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
     render();
   }).catch(() => { catalog = null; hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
   return () => {
-    const [workspace = "", ...extra_workspaces] = boxes.filter(b => b.checked).map(b => b.value);
-    const git_access = Object.fromEntries([...permissions].filter(([name,node]) =>
-      node.value && (workspace === name || extra_workspaces.includes(name))).map(([name,node]) => [name,node.value]));
-    return { git_access, deliverables: !!workspace && !!outputs?.checked, model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
+    const trusted = role?.value === "trusted", legacy = role?.value === "legacy";
+    const names = trusted ? boxes.filter(b => b.checked).map(b => b.value) : legacy ? selected : [];
+    if (trusted && !names.length) {
+      hint.textContent = "请先给可信协作者选择项目。";
+      hint.scrollIntoView({block:"nearest"});
+      return null;
+    }
+    const [workspace = "", ...extra_workspaces] = names;
+    return { trusted, git_access: legacy ? saved.git_access || {} : {}, deliverables: legacy && !!saved.deliverables,
+      model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
       worker_reasoning_effort: workerEffort?.value || "", workspace, extra_workspaces };
   };
 }
