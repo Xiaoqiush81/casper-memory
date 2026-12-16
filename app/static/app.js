@@ -228,7 +228,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=141")).openChannels(); }
+  try { (await import("./channel_panel.js?v=142")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);

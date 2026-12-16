@@ -7,8 +7,8 @@ import threading
 import time
 from contextlib import contextmanager
 
-from .turn_metrics import current, stamp
 from .codex_runner import CodexResult
+from .turn_metrics import current, stamp
 
 
 class _Connection:
@@ -80,20 +80,30 @@ def app_server(timeout, *, search=False, cwd=None, executable="codex", tools=Fal
 
 
 def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
+    from ..plugins.actions import lookups
+
     github = getattr(runner, "github", None) if mode == "workspace-write" else None
+    tools = {tool.name: tool for tool in lookups.get() or ()}
+    if github:
+        tools["github"] = github
     with app_server(runner.timeout, search=mode != "disabled", cwd=runner.workdir,
-                    executable=runner.executable, tools=bool(github)) as rpc:
+                    executable=runner.executable, tools=bool(tools)) as rpc:
         params = {
             "ephemeral": True, "model": settings.model or None, "cwd": str(runner.workdir),
             "approvalPolicy": "never", "sandbox": "workspace-write" if mode == "workspace-write" else "read-only",
         }
         if mode == "workspace-write" and runner.write_dirs:
             params["config"] = {"sandbox_workspace_write.writable_roots": list(map(str, runner.write_dirs))}
-        if github:
-            params["dynamicTools"] = [github.spec()]
+        if tools:
+            params["dynamicTools"] = [tool.spec() for tool in tools.values()]
         thread = rpc.request(2, "thread/start", params)["thread"]["id"]
-        if github:
-            rpc.tool = lambda call: github.handle(call, thread)
+        if tools:
+            def handle(call):
+                tool = tools.get(call.get("tool"))
+                if not tool:
+                    return {"success": False, "contentItems": []}
+                return tool.handle(call, thread)
+            rpc.tool = handle
         stamp("ready")
         inputs = [{"type":"text","text":prompt}, *({"type":"localImage","path":path} for path in images)]
         rpc.request(3, "turn/start", {"threadId": thread, "input": inputs,
@@ -107,10 +117,10 @@ def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
             if data.get("threadId") != thread:
                 continue
             item = data.get("item", {})
-            if method == "item/completed" and github and item.get("type") in ("commandExecution", "fileChange"):
-                if (trace := current.get()) and trace.notify:
-                    phase = "changed" if item["type"] == "fileChange" else "command"
-                    asyncio.run_coroutine_threadsafe(trace.progress(phase), trace.loop)
+            if (method == "item/completed" and github and item.get("type") in ("commandExecution", "fileChange")
+                    and (trace := current.get()) and trace.notify):
+                phase = "changed" if item["type"] == "fileChange" else "command"
+                asyncio.run_coroutine_threadsafe(trace.progress(phase), trace.loop)
             if method == "item/started" and item.get("type") == "agentMessage":
                 visible = item["id"] if item.get("phase") != "commentary" else None
             elif method == "item/agentMessage/delta" and visible and data.get("itemId") == visible:

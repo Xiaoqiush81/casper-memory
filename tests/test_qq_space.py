@@ -1237,3 +1237,165 @@ def test_scope_preference_and_single_post_override(owner_chat):
         assert payload["ugc_right"] == code
         assert payload.get("target_uins") == ([10008] if names else [10002] if code == 16 else None)
     assert qq_controls.read(binding.account).audience == "public"
+
+
+@pytest.mark.parametrize("channel", ["home", "qq", "telegram", "discord"])
+def test_owner_browse_then_reply(owner_chat, scoped, monkeypatch, channel):
+    """One ordinary turn can query an arbitrary post and respond to a specific comment."""
+    from app.services import runtime
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    binding, sent, _ = owner_chat
+    _, _, data = scoped
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    data["get_qzone_msg_list"]["msglist"].append({"tid": "second", "content": "外部文字"})
+    data["get_qzone_msg_detail"]["tid"] = "second"
+    data["get_qzone_msg_detail"]["comments"].append({
+        "comment_id": "comment-2", "uin": 10008, "content": "目标评论",
+    })
+    answers = iter([
+        {"tools": ["space.read"]},
+        {"action": "call", "name": "space.read", "args": {"target": "小号"}},
+        {"action": "call", "name": "space.read", "args": {"post": "p2"}},
+        {"action": "call", "name": "space.interact",
+         "args": {"post": "p2", "verb": "回复", "comment": "c5", "content": "好呀"}},
+    ])
+
+    async def decide(settings, history, system, **kwargs):
+        out = next(answers)
+        if "tools" in out:
+            assert "space.read" in system and "set_qzone" not in system and "参数结构" not in system
+        elif out["name"] == "space.interact":
+            assert "目标评论" in str(history) and "目标评论" not in system
+            assert "private-link" not in str(history) and "10008" not in str(history)
+        return SupervisedReply(ProviderReply(json.dumps(out), "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    result = asyncio.run(runtime.run_turn(binding.chat, "回一下第二条动态的第二个评论", channel,
+                                          action_active=lambda db: True, worker_mode="disabled"))
+    assert "已受理" in result.message["content"]
+    assert sent == [("comment_qzone", {"target_uin": 10001, "tid": "second", "content": "好呀",
+                                      "comment_id": "comment-2", "comment_uin": 10008})]
+
+
+def test_space_directory_and_public_references(owner_chat, scoped, monkeypatch):
+    from app.plugins import actions
+
+    _, sent, data = scoped
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    data["get_friend_list"] = [{"user_id": 10010, "nickname": "陌生测试"}]
+    feed = {"cell_common": {"feed_id": "original"}, "hidden": "secret"}
+    data["get_qzone_public_feeds"] = {"feeds": [feed], "has_more": True, "next_cursor": "secret"}
+    row = {"id": "old", "replys": [{"id": "one"}]}
+    data["get_qzone_public_feed_detail"] = {"feed": {"cell_comment": {"comments": [row]}}}
+    tools = actions.offers("看看", [], lambda db: True)
+
+    def run(key, **args):
+        payload = json.dumps({"action": "call", "name": "space." + key, "args": args})
+        return asyncio.run(actions.dispatch(tools, "same", payload)).text
+
+    name = next(iter(json.loads(run("read", view="好友"))["好友"]))
+    assert "10010" not in name
+    assert "已受理" in run("publish", content="好", scope="include", readers=[name])
+    assert sent[-1][1]["target_uins"] == [10010]
+    page = run("read", view="推荐")
+    assert "secret" not in page
+    post = json.loads(page)["最近推荐"][0]["post"]
+    comment = json.loads(run("read", post=post))["评论"][0]
+    args = {"verb": "点赞", "post": post, "comment": comment["comment"], "reply": comment["回复"][0]["reply"]}
+    assert "已受理" in run("interact", **args)
+    assert sent[-1] == ("set_qzone_public_comment_like", {
+        "feed": feed, "comment": row, "reply": row["replys"][0], "enable": True})
+    assert "已" in run("interact", **args)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_space_autonomous_browsing(owner_chat, scoped, monkeypatch, full):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app import channel_routes, qq_space_activity
+    from app.db import database
+    from app.services import contacts
+
+    binding, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    channel_routes.owner_activity(contacts.Policy(alias="主号", auto_space=True, start=0, end=24))
+    now = datetime.now()
+    if full:
+        with database() as db:
+            db.execute("INSERT INTO qq_space_actions(account,request_id,action,state) VALUES(?,?,?,?)",
+                   (binding.account, f"auto:{now.date()}:1", "send_qzone_msg", "accepted"))
+    answers = iter([
+        '{"tools":["space.read"]}',
+        '{"action":"call","name":"space.read","args":{"target":"小号"}}',
+        '{"action":"call","name":"space.interact","args":{"post":"p1","verb":"点赞"}}' if full else
+        '{"action":"call","name":"space.publish","args":{"content":"日出"}}',
+    ])
+
+    async def generate(settings, history, system):
+        return SimpleNamespace(content=next(answers), provider="demo", model="demo",
+                               input_tokens=1, output_tokens=1, cached_input_tokens=0)
+
+    monkeypatch.setattr(qq_space_activity, "generate_reply", generate)
+    monkeypatch.setattr(qq_space_activity, "active_chat_settings", lambda: SimpleNamespace(provider="codex-cli"))
+    monkeypatch.setattr(qq_space_activity, "record_usage", lambda *a, **k: None)
+    asyncio.run(qq_space_activity.consider(binding))
+    if not full:
+        assert sent == [("send_qzone_msg", {"content":"日出", "ugc_right":16, "target_uins":[10002]})]
+        return
+    assert sent == [("like_qzone", {"target_uin": 10001, "tid": "opaque", "abstime": 1})]
+    with database() as db:
+        stats = qq_space_activity.usage(db, binding.account, now)
+        assert stats["writes"] == stats["interactions"] == 1
+
+
+def test_native_space_query_is_temporary_and_can_revoke(owner_chat, monkeypatch):
+    from app.plugins import actions
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    enabled = True
+    tools = actions.offers("", [], lambda db: enabled)
+    assert not actions.lookups.get()
+    assert "comment_id" not in actions.catalog(tools)
+
+    async def compose(guide, evidence):
+        nonlocal enabled
+        tool, = actions.lookups.get()
+        assert tool.spec()["name"] == "space_read"
+        args = {"threadId": "t", "tool": "space_read", "arguments": {"target": "小号"}}
+        assert not tool.handle(args, "other")["success"]
+        result = await asyncio.to_thread(tool.handle, args, "t")
+        assert result["success"] and "p1" in result["contentItems"][0]["text"]
+        enabled = False
+        return '{"action":"call","name":"space.interact","args":{"verb":"点赞","post":"p1"}}'
+
+    result = asyncio.run(actions.resolve(tools, {"space.read": tools["space.read"]}, "t", compose, native=True))
+    assert not actions.lookups.get()
+    assert "授权" in result.text and not owner_chat[1]
+
+
+def test_manage_own_and_cross_post_mismatch(owner_chat, scoped, monkeypatch):
+    from app.plugins import actions
+
+    _, sent, data = scoped
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account,space")
+    tools = actions.offers("", [], lambda db: True)
+    data["get_qzone_msg_list"]["msglist"].append({"tid": "older"})
+
+    def run(tool, rid, **args):
+        payload = json.dumps({"action": "call", "name": tool, "args": args})
+        return asyncio.run(actions.dispatch(tools, rid, payload)).text
+
+    run("space.read", "r", target="小号")
+    run("space.read", "r", post="p1")
+    assert "不匹配" in run("space.interact", "r", verb="回复", post="p2", comment="c3", content="试验")
+    assert not sent
+    assert "受理" in run("space.interact", "s", verb="改可见", post="p2", scope="owner")
+    assert sent[-1] == ("set_qzone_msg_right", {"tid": "older", "ugc_right": 16, "target_uins": [10002]})
+    assert "受理" in run("space.interact", "d", verb="删除说说", post="p2")
+    assert sent[-1] == ("delete_qzone_msg", {"tid": "older"})
+    assert "受理" in run("space.interact", "p", verb="改资料", name="小屋")
+    assert sent[-1] == ("set_qzone_profile", {"name": "小屋"})

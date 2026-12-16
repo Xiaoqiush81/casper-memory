@@ -358,7 +358,7 @@ function contacts(data) {
       card.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
-    if (c.owner && c.options.auto_space) card.append(el("small","自主发空间 · 已开启"));
+    if (c.owner && c.options.auto_space) card.append(el("small","自主空间活动 · 已开启"));
     if (c.owner) card.append(el("small",c.options.proactive?"私聊问候 · 已开启":"私聊问候 · 已关闭"),
       button("私聊问候与空间设置",()=>edit(c,c.scene)));
     if (!c.owner) {
@@ -439,9 +439,9 @@ async function refresh(full=false) {
     const status=$("#qqSpaceStatus");
     if(status) {
       const owner=data.contacts.find(c=>c.owner);
-      const today={pending:"决定中或已中断",skipped:"今天选择不发",failed:"未完成，请核对",unknown:"发布结果待核对",
-        accepted:"QQ 已受理，可见范围请在 QQ 核对",confirmed:"已核对历史发布"}[data.space_today];
-      status.textContent="自主说说 · "+(owner?.options.auto_space?"已开启":"已关闭")+
+      const today={pending:"决定中或已中断",skipped:"上次没有发帖或互动",failed:"未完成，请核对",unknown:"上次操作待核对",
+        accepted:"QQ 已受理上次操作",confirmed:"已核对历史发布"}[data.space_today];
+      status.textContent="自主空间活动 · "+(owner?.options.auto_space?"已开启":"已关闭")+
         (today?" · "+today:"")+" · 在主号的私聊问候与空间设置里调整";
     }
     if(data.queued || data.busy || $("#qqJobs")?.hidden===false) jobs();
@@ -556,8 +556,9 @@ function rhythm(data) {
   const o=ownerContact?.options;
   $("#qqSchedule").disabled=!o;
   const hours=o?.start===0 && o?.end===24?"全天":(o?.start??9)+" 点到 "+(o?.end??21)+" 点";
-  $("#qqRhythm").textContent=o ? hours+" · "+(o.proactive?"空闲 "+o.idle+" 分钟后可以问候"+(o.wait_reply?"，等我回复":"，不用等我回复"):"私聊问候已关")+" · 说说"+(o.auto_space?"已开":"已关"):"主号未绑定";
-  $("#qqSpaceCount").textContent="今天考虑了 "+(data.space_usage?.attempts||0)+" 次，提交了 "+(data.space_usage?.writes||0)+" 条";
+  $("#qqRhythm").textContent=o ? hours+" · "+(o.proactive?"空闲 "+o.idle+" 分钟后可以问候"+(o.wait_reply?"，等我回复":"，不用等我回复"):"私聊问候已关")+" · 空间活动"+(o.auto_space?"已开":"已关"):"主号未绑定";
+  const usage=data.space_usage||{};
+  $("#qqSpaceCount").textContent="今天活动 "+(usage.attempts||0)+" 次 · 互动 "+(usage.interactions||0)+" 次 · 发帖 "+(usage.writes||0)+" 条";
 }
 async function loadPreferences() {
   if(preferences) return;
@@ -583,7 +584,6 @@ if(controls) {
     for(const node of controls.elements) {
       if(node.name) value[node.name]=node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value.trim();
     }
-    if(value.posts>value.decisions) return feedback("每天发布条数不能多于考虑次数。");
     const fields=controls.querySelector("fieldset");
     fields.disabled=true;
     try {

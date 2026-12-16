@@ -73,15 +73,20 @@ def eligible_readers(db, binding, *, exclude=False):
     return readers
 
 
-async def publish_post(request_id, account, content, readers, *, scope="include", images=(), authorize=None):
+def visibility(scope, readers, account):
     rights = {"public": 1, "friends": 4, "include": 16, "exclude": 128}
     if scope not in rights or bool(readers) != (scope in ("include", "exclude")):
         raise HTTPException(409, "可见范围与名单不匹配，未发送")
-    params = {"content": content, "ugc_right": rights[scope]}
+    params = {"ugc_right": rights[scope]}
     if readers:
         if any(not peer or peer == account or not peer.isdecimal() for peer in readers):
             raise HTTPException(409, "说说缺少有效读者，未发送")
         params["target_uins"] = [int(peer) for peer in dict.fromkeys(readers)]
+    return params
+
+
+async def publish_post(request_id, account, content, readers, *, scope="include", images=(), authorize=None):
+    params = {"content": content, **visibility(scope, readers, account)}
     if images:
         params["images"] = images
     return await submit(request_id, 0, account, "send_qzone_msg", params, authorize=authorize)

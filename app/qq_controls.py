@@ -28,8 +28,8 @@ class Controls(BaseModel):
     choose_look: bool = False
     illustrate: bool = False
     inspiration: str = Field(default="", max_length=240)
-    decisions: int = Field(default=3, ge=1, le=12)
-    posts: int = Field(default=1, ge=1, le=12)
+    decisions: int = Field(default=3, ge=0, le=48)
+    posts: int = Field(default=1, ge=0, le=48)
     gap: int = Field(default=240, ge=30, le=1440)
 
 
@@ -54,10 +54,6 @@ def current():
 def save(options: Controls):
     from .qq import owner
 
-    if options.posts > options.decisions:
-        from fastapi import HTTPException
-
-        raise HTTPException(400, "发布条数不能超过考虑次数")
     with database() as db:
         db.execute(
             "INSERT OR REPLACE INTO runtime_preferences VALUES (?,?)",

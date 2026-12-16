@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v141" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v142" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -186,9 +186,9 @@
             <label><input name="sync_card" type="checkbox">应用小号昵称方案时，同步本群名片</label>
             <small id="qqTriggerHint">择机参与会考虑 @、点名和向大家提问的消息，模型可以选择安静。仅统计不会调用模型。两种静默模式即使被 @ 也不会回复。</small>
             <small id="qqGlanceHint" hidden>在「插件管理 → 自主活动」开启静默活动后，轮流看一个群最近一小时的新文字，最多 20 条。无需开启问候。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
-            <label>好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
-            <label hidden><input type="checkbox" name="space_reader">允许将这位好友选为说说读者（自主发布和聊天指令）</label>
-            <small id="qqSpaceHint">空间与聊天分别授权。只在打开动态或你明确要求时读取。允许互动后，可以从聊天或面板点赞和评论。</small>
+            <label>面板里的好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
+            <label hidden><input type="checkbox" name="space_reader">加入自主发布的常用读者</label>
+            <small id="qqSpaceHint">这里调整面板快捷入口。Casper 可用小号的 QQ 通讯录看动态和互动。不会因此开放好友聊天或派工。</small>
             <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
             <small>0 表示不限。按本机自然日统计尝试次数，含失败。主号只计主动问候，好友和群聊合计该会话的回复与问候。</small>
             <div id="qqWorkspace" class="collaboration"></div>
@@ -200,8 +200,8 @@
             <details><summary>主动联系与安静时段</summary>
               <label><input name="proactive" type="checkbox">空闲后主动问候</label>
               <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
-              <label hidden><input name="auto_space" type="checkbox">Casper 自主发空间</label>
-              <small id="qqAutoHint" hidden>在下方时段内自己决定要不要发，可以不发。可见范围在「偏好」里设置。直接发布，无需审核，不依赖私聊问候。</small>
+              <label hidden><input name="auto_space" type="checkbox">Casper 自主逛空间、互动和发说说</label>
+              <small id="qqAutoHint" hidden>在选定时段内，Casper 可以只看看、点赞、回复或直接发说说。独立于私聊问候。次数与可见范围在「偏好」里设置。</small>
               <label hidden><input name="propose_space" type="checkbox">允许用一次主动问候机会写空间草稿</label>
               <small id="qqDraftHint" hidden>需要开启主动联系。最多保留 1 条，7 天后过期，关闭会清除。只在空间页审核，不自动发布。</small>
               <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
@@ -221,10 +221,10 @@
               <div class="qqCard">
                 <strong>什么时候找我</strong>
                 <div id="qqRhythm"></div>
-                <button type="button" id="qqSchedule" class="ghost">调整问候和发空间的时间</button>
+                <button type="button" id="qqSchedule" class="ghost">调整问候和逛空间的时间</button>
               </div>
               <details class="qqCard" open>
-                <summary>主动发空间</summary>
+                <summary>自主逛空间和发布</summary>
                 <small id="qqSpaceCount"></small>
                 <label>说说默认可见范围<select name="audience" aria-label="说说默认可见范围">
                   <option value="auto">聊天只给我，主动时可加指定好友</option>
@@ -236,17 +236,17 @@
                 <label><input name="illustrate" type="checkbox">允许用 Codex 给说说生成风景画（消耗生图额度）</label>
                 <label>可以分享的灵感<input name="inspiration" maxlength="240" placeholder="比如，最近喜欢月亮和海"></label>
                 <small>可留空。这里只放能分享的内容，不自动翻私聊找素材。</small>
-                <label>每天最多考虑几次<input type="number" name="decisions" min="1" max="12" required></label>
-                <label>每天最多发几条<input type="number" name="posts" min="1" max="12" required></label>
-                <label>两次考虑至少隔几分钟<input type="number" name="gap" min="30" max="1440" required></label>
-                <small>可以选择不发。拿不准是否已经发出时，当天暂停，避免重复。</small>
+                <label>每天最多活动几次<input type="number" name="decisions" min="0" max="48" required></label>
+                <label>每天最多发几条说说<input type="number" name="posts" min="0" max="48" required></label>
+                <label>两次活动至少隔几分钟<input type="number" name="gap" min="30" max="1440" required></label>
+                <small>次数和条数填 0 表示不限，仍遵守间隔和时段。发满后还可以浏览和互动。</small>
               </details>
               <details class="qqCard">
                 <summary>聊天和委派</summary>
                 <label><input name="messaging" type="checkbox">允许转发消息、单张图片或文本文件</label>
                 <small>在小家或主号私聊说「给小蓝发消息：明天见」。只发给已启用、备注唯一的联系人，附件还要有收发权限。</small>
-                <label><input name="social" type="checkbox">允许通过聊天查看空间或互动</label>
-                <small>例如「看看你的空间」「点赞小蓝的空间最新一条说说」。查看和互动仍按每位好友的权限执行。</small>
+                <label><input name="social" type="checkbox">允许 Casper 浏览、互动和管理 QQ 空间</label>
+                <small>适用于小家、已绑定主号和自主活动。可查好友、看评论、回复、管理说说及使用空友爱看。由 QQ 决定实际可访问范围。</small>
                 <label><input name="progress" type="checkbox">委派时发简短进度</label>
                 <small>只报告排队、开始、核对结果等实际进展，不发工作日志。</small>
                 <label><input name="space" type="checkbox">允许我在小家或主号私聊里叫 Casper 发空间</label>
@@ -312,8 +312,8 @@
           <small id="qqSpaceStatus"></small>
           <details class="qqCard">
             <summary>从小家或主号私聊发说说</summary>
-            <p>试试「帮我发空间，只给我看：今天放晴了」或「把这张图片配个文案发到空间」。明确要求发布时直接发送，可附一张本轮图片。</p>
-            <small>可说「以后默认好友可见」「这条公开」「只给我和小蓝看」或「这条不给小蓝看」。指定读者需要启用并勾选说说读者，排除名单可用已启用好友的唯一备注。</small>
+            <p>试试「帮我发空间，只给我看：今天放晴了」或「把这张图片配个文案发到空间」。明确要求发布时直接发送，可指定本轮的多张图片。</p>
+            <small>可说「以后默认好友可见」「这条公开」「只给我和小蓝看」或「这条不给小蓝看」。可以直接用 QQ 好友备注，无需先登记聊天。</small>
           </details>
           <div class="qqCard" id="qqProposal" hidden></div>
           <details class="qqCard" id="qqSpaceDraft">
@@ -695,6 +695,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=141" type="module"></script>
+    <script src="/assets/app.js?v=142" type="module"></script>
   </body>
 </html>

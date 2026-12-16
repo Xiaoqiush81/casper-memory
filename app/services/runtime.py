@@ -8,14 +8,14 @@ from typing import Any
 
 from ..db import database
 from ..plugins import actions
-from . import exports, checkouts, stickers, turn_metrics
+from . import checkouts, exports, stickers, turn_metrics
 from .animation import vision_asset
 from .attachments import get_attachment
 from .billing import check_budget, record_usage
+from .channels import DELIVERY
 from .chat_engine import active_chat_settings
 from .codex_worker import CodexWorker, configured_worker_mode, owner_write_dirs
 from .context_budget import followup_history
-from .providers import generate_reply
 from .conversation_history import (
     append_user_message,
     pending_messages,
@@ -24,7 +24,7 @@ from .conversation_history import (
 )
 from .memory_extraction import split_candidate
 from .orchestration import capability_prompt, generate_supervised_reply
-from .channels import DELIVERY
+from .providers import generate_reply
 from .turn_context import action_context, prepare_context
 
 
@@ -178,7 +178,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             "普通闲聊无需操作电脑。任务完成后简述实际结果，失败或未验证要说明。"
         )
     if action_active and not explicit:
-        capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。用户明确要求实际操作才调用相应工具，不用道歉、揽责或口头承诺代替执行。"
+        capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。自行判断是否需要先查资料、再操作，不用道歉、揽责或口头承诺代替执行。"
     exporting = allow_media and delivery.exports and not explicit
     menu = stickers.choices() if exporting else {}
     if exporting:
@@ -250,15 +250,20 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         if selected:
             turn_metrics.stamp("selected")
             # Only the names cross from the full chat. Compose outbound data without recall or workers.
-            check_budget(settings)
-            isolated = action_context(history, images, actions.guidance(selected))
-            with _stage("准备操作"):
+            async def compose(instructions, evidence):
+                check_budget(settings)
+                isolated = action_context(history, images, instructions)
+                if evidence:
+                    isolated.history[:] = followup_history(isolated.history, instructions, evidence)
                 composed = await generate_supervised_reply(
                     settings, isolated.history, isolated.system, worker_mode="disabled",
                     worker=worker, explicit=False, on_reply=_track_reply, lookup=None,
                 )
                 turn_metrics.stamp("dispatch")
-                receipt = await actions.dispatch(selected, user_id, composed.reply.content)
+                return composed.reply.content
+
+            with _stage("准备操作"):
+                receipt = await actions.resolve(offered, selected, user_id, compose, native=settings.provider == "codex-cli")
                 turn_metrics.stamp("receipt")
         if receipt and allow_media:
             tool_media = receipt.attachments

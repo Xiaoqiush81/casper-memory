@@ -3,17 +3,16 @@
 import asyncio
 import json
 from contextlib import closing
-from typing import Literal
-from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException, UploadFile
 from pydantic import Field, model_validator
 
-from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
+from .. import qq, qq_account, qq_controls
 from ..db import database
 from ..qq_delivery import send_text
 from ..services.attachments import attachment_path
 from .actions import Action, Arguments, Result
+from .space_tools import Space
 
 
 class Preview(Arguments):
@@ -47,21 +46,6 @@ class Message(Target):
 
 class Card(Target):
     name: str = Field(min_length=1, max_length=24)
-
-
-class Interaction(Target):
-    post: Literal["最新"]
-    verb: Literal["点赞", "取消赞", "评论", "回复"]
-    comment: Literal["第一条"] | None = None
-    content: str = Field(default="", min_length=1, max_length=1000)
-
-    @model_validator(mode="after")
-    def check_fields(self):
-        if (self.verb in ("评论", "回复")) != bool(self.content):
-            raise ValueError("只有评论和回复需要正文")
-        if (self.verb == "回复") != bool(self.comment):
-            raise ValueError("回复请指定第一条评论")
-        return self
 
 
 def contact(db, binding, name):
@@ -109,13 +93,6 @@ def offer(text, images, active, files=(), *, chat=None):
     result = []
     with database() as db:
         options = qq_controls.read(binding.account, db)
-        # Snapshot only addresses named this turn. IDs never enter the model prompt.
-        aliases = db.execute(
-            "SELECT DISTINCT alias FROM channel_sessions WHERE account=? AND enabled AND alias<>'' AND instr(?,alias)",
-            (binding.account, text),
-        )
-        targets = {name: contact(db, binding, name) for (name,) in aliases}
-        targets["我"] = contact(db, binding, "我")
         previous = (
             previous_preview(db, chat, binding.account) if chat and not images else None
         )
@@ -158,7 +135,7 @@ def offer(text, images, active, files=(), *, chat=None):
         )
 
     def register(
-        name, setting, description, instruction, handler, parameters, *, write=True
+        name, setting, description, instruction, handler, parameters
     ):
         if not getattr(options, setting):
             return
@@ -167,12 +144,11 @@ def offer(text, images, active, files=(), *, chat=None):
             args = args.copy()
             alias = args.pop("target", None)
             target = None
-            if (
-                alias is not None
-                and not (setting == "social" and alias == "小号")
-                and (not isinstance(alias, str) or not (target := targets.get(alias)))
-            ):
-                return "找不到唯一且已启用的联系人，请核对备注。"
+            if alias is not None:
+                with database() as db:
+                    target = contact(db, binding, alias)
+                if not target:
+                    return "找不到唯一且已启用的联系人，请核对备注。"
 
             def authorized(db):
                 return (
@@ -194,8 +170,7 @@ def offer(text, images, active, files=(), *, chat=None):
                 if not authorized(db):
                     return "权限已变化，未执行。"
                 if (
-                    write
-                    and not db.execute(
+                    not db.execute(
                         "INSERT OR IGNORE INTO action_receipts(request_id,action) VALUES (?,?)",
                         (request_id, name),
                     ).rowcount
@@ -278,7 +253,7 @@ def offer(text, images, active, files=(), *, chat=None):
         profile,
         Profile,
     )
-    address = "target 填本轮原文中的准确备注，主号用“我”。"
+    address = "target 填准确备注，主号用“我”。"
     register(
         "group.card",
         "profile",
@@ -336,26 +311,8 @@ def offer(text, images, active, files=(), *, chat=None):
             Target if single else FileSelection,
         )
 
-    async def read(args, authorize, target, rid):
-        return await space_action(None, args, authorize, target, rid)
-
-    async def interact(args, authorize, target, rid):
-        verb = args.pop("verb")
-        args.pop("post")
-        args.pop("comment", None)
-        return await space_action(verb, args, authorize, target, rid)
-
-    space = address + "自己的 QQ 空间用“小号”。"
-    register("space.read", "social", "查看 QQ 空间", space, read, Target, write=False)
-    register(
-        "space.interact",
-        "social",
-        "QQ 空间最新动态点赞、取消赞、评论或回复",
-        space
-        + "只支持明确指定 post=最新，verb 选点赞、取消赞、评论、回复。评论或回复需 content 正文，回复仅限明确指定 comment=第一条。",
-        interact,
-        Interaction,
-    )
+    if options.social:
+        result.extend(Space(binding, active, images).tools())
     return result
 
 
@@ -368,46 +325,3 @@ async def card(args, authorize, target, rid):
             client, qq.owner().account, target[0], name.strip(), authorize=authorize
         )
     return "群名片已核对。" if changed else "名片未更改，请核对权限和修改间隔。"
-
-
-async def space_action(verb, args, authorize, target, rid):
-    sid = target[0] if target else 0
-    if target and target[1] != "friend":
-        return "群聊没有个人空间。"
-    data = await qq_space.read("msg_list", sid, pos=0, num=qq_space.PAGE)
-    with database() as db:
-        if not authorize(db):
-            return "授权发生变化，已取消。"
-    posts = qq_space.rows(data, "msglist")
-    if not posts:
-        return "没看到可读的说说。"
-    if not verb:
-        return "最近的说说\n" + "\n".join(
-            str(i + 1) + " · " + (qq_space.text(p, "content")[:180] or "图片动态")
-            for i, p in enumerate(posts[:3])
-        )
-    post = posts[0]
-    reply = None
-    if verb == "回复":
-        detail = await qq_space.read(
-            "msg_detail", sid, tid=post["tid"], pos=0, num=qq_space.PAGE
-        )
-        comments = qq_space.rows(detail, "comments")
-        if not comments or not (reply := qq_space.comment_key(comments[0])):
-            return "还没有可以回复的评论。"
-    action = {"点赞": "like", "取消赞": "unlike"}.get(verb, "comment")
-    item = qq_space_actions.Interaction(
-        request_id=uuid5(NAMESPACE_URL, rid),
-        sid=sid,
-        page=0,
-        post=qq_space.key(post, sid),
-        action=action,
-        reply=reply,
-        **args,
-    )
-    result = await qq_space_actions.interaction(item, authorize=authorize)
-    return (
-        "QQ 已受理空间互动。"
-        if result["state"] == "accepted"
-        else "空间互动结果待核对。"
-    )
