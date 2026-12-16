@@ -46,6 +46,7 @@ def action_context(history, images, instructions):
     current, stats = bounded_history(history[-7:], instructions)
     for item in current:
         item.pop("id", None)
+        item.pop("operation", None)
     if images:
         current[-1]["images"] = images
     stats.update(images_sent=len(images), parts=[], plugins={})
@@ -68,13 +69,16 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     system = build_system_context(core_memories, project_context(conversation_id)) + guidance
+    following_action = len(history) >= 2 and history[-2].get("operation", False)
+    if following_action:
+        system += "\n追问优先承接本窗口上一轮的实际回执。旧任务和旧说法不能替代刚才的结果。追问原因或效果不代表要求重做。分清操作账号和查看者；未核实的结果不能断言成功或失败。"
     remaining = reference_budget(history, system)
     query = topic_query(content, history)
     recalled_memories = bounded_memories(
         retrieve_active_memories(query, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    cross_excerpts = search_history(query, conversation_id, known=known)
+    cross_excerpts = [] if following_action else search_history(query, conversation_id, known=known)
     opening = []
     if len(history) == 1 and not (recalled_memories or cross_excerpts):
         opening = opening_history(conversation_id, known)
@@ -114,7 +118,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     displaced = stats["history_chars_available"] - stats["history_chars_sent"]
     # Don't let an inferred topic drown out the latest decision on “继续”.
     context_stats["plugins"] = add_context_parts(
-        parts, conversation_id, cursor, query if topic_query(content) else "", displaced, current=history[-1],
+        parts, conversation_id, cursor, query if topic_query(content) else "", displaced,
+        current={**history[-1], "following_action": following_action},
     )
     references = parts.render()
     cost = estimate_tokens(references)
@@ -122,6 +127,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     stats["reference_tokens"] = cost
     for item in history:
         del item["id"]
+        item.pop("operation", None)
     context_stats.update(stats)
     if references:
         history[-1]["content"] = references + history[-1]["content"]

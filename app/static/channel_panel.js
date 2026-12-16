@@ -1,5 +1,5 @@
 import { el, button, collaboration } from "./channel_ui.js?v=127";
-import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=122";
+import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
@@ -423,7 +423,7 @@ async function refresh(full=false) {
     if(status) {
       const owner=data.contacts.find(c=>c.owner);
       const today={pending:"决定中或已中断",skipped:"今天选择不发",failed:"未完成，请核对",unknown:"发布结果待核对",
-        accepted:"QQ 已受理，可见范围请在 QQ 核对",confirmed:"已核对私密发布"}[data.space_today];
+        accepted:"QQ 已受理，可见范围请在 QQ 核对",confirmed:"已核对历史发布"}[data.space_today];
       status.textContent="自主说说 · "+(owner?.options.auto_space?"已开启":"已关闭")+
         (today?" · "+today:"")+" · 在主号的私聊问候与空间设置里调整";
     }

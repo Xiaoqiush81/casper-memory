@@ -16,7 +16,7 @@ from .actions import Action, Arguments
 def recipients(readers, names, text):
     if not isinstance(names, list):
         return None
-    peers = []
+    peers = [] if names else [readers[0][0]]
     for name in names:
         if not isinstance(name, str) or not name.strip():
             return None
@@ -34,7 +34,7 @@ def recipients(readers, names, text):
 
 class Publish(Arguments):
     content: str = Field(min_length=1, max_length=2000)
-    readers: list[str]
+    readers: list[str] = Field(default_factory=list)
     image: bool = False
 
 
@@ -48,7 +48,7 @@ def offer(text, images, active, files=(), *, chat=None):
         readers = eligible_readers(db, binding)
 
     async def execute(request_id, args):
-        names = args.get("readers")
+        names = args.get("readers", [])
         peers = recipients(readers, names, text)
         attach = args.get("image", False)
         body = args.get("content")
@@ -92,21 +92,13 @@ def offer(text, images, active, files=(), *, chat=None):
             return str(error.detail)
         if result["state"] == "unknown":
             return "QQ 空间发布结果未确认，请先在小号核对，别重复发。"
-        if result["state"] == "confirmed":
-            return "已在小号空间核对到这条私密说说，仅自己可见。"
-        scope = (
-            "仅小号自己"
-            if not peers
-            else "仅小猪"
-            if peers == (binding.peer,)
-            else f"指定的 {len(peers)} 位好友"
-        )
-        return f"QQ 已受理这条说说，提交范围为{scope}可见。实际可见范围还没核实。"
+        scope = "仅小猪" if peers == (binding.peer,) else f"指定的 {len(peers)} 位好友"
+        return f"QQ 已受理说说「{body.strip()[:100]}」，发布账号是 QQ 小号，提交范围为{scope}可见。实际可见范围还没核实。读者需打开小号的空间查看，暂时看不到也不能断定发布失败。"
 
     return Action(
         "space.publish",
-        "content 填最终正文，readers 填可见名单。"
-        "默认仅小号自己看 []。指定可见范围时逐个填写本轮原文中的好友备注，主号用“我”。"
+        "content 填最终正文。明确让你发说说但没给正文时，自己写一句原创随笔直接发，不用追问，不泄露聊天内容。"
+        "readers 可省略，默认仅小猪主号可见。要求仅小号自己看时跳过。指定可见范围时逐个填写本轮原文中的好友备注，主号用“我”。"
         "要求公开或范围不清就跳过。明确要带本轮图片才设 image 为 true。不夹带隐私。",
         execute,
         "发表 QQ 空间说说",

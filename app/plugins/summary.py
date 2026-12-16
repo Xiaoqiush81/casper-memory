@@ -36,6 +36,9 @@ def provide(conversation_id: str, before: str, query: str, spare: int, *, displa
         if estimate_tokens(snippet) <= spare:
             return ContextPart("早期原话", snippet, [item["id"] for item in matches])
         matches.pop()
+    # After a tool receipt, don't fill empty retrieval slots with unrelated old milestones.
+    if current and current.get("following_action"):
+        return None
     return _timeline(conversation_id, before, query, spare)
 
 

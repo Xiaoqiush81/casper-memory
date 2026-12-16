@@ -155,19 +155,20 @@ def scoped(tmp_path, monkeypatch, protocol):
     return sid, sent, data
 
 
-def test_space_private_post_readback_and_no_replay(scoped):
+def test_space_owner_post_and_no_replay(scoped):
     from uuid import uuid4
 
     from app import qq_space_actions as actions
 
     _, sent, data = scoped
     rid = uuid4()
-    assert asyncio.run(actions.publish(rid, "test", None)) == {"state": "confirmed"}
+    assert asyncio.run(actions.publish(rid, "owner", "test", None)) == {"state": "accepted"}
     with pytest.raises(HTTPException):
-        asyncio.run(actions.publish(rid, "test", None))
-    assert sent == [("send_qzone_msg", {"ugc_right": 64, "content": "test"})]
-    data["get_qzone_msg_list"]["msglist"][0]["is_private"] = False
-    assert asyncio.run(actions.publish(uuid4(), "test", None)) == {"state": "accepted"}
+        asyncio.run(actions.publish(rid, "owner", "test", None))
+    assert sent == [("send_qzone_msg", {"ugc_right": 16, "target_uins": [10002], "content": "test"})]
+    with pytest.raises(HTTPException):
+        asyncio.run(actions.publish_post(uuid4(), "10001", "test", ()))
+    assert len(sent) == 1
 
 
 def test_space_friend_scope_and_uncertain_write(scoped):
@@ -218,7 +219,7 @@ def test_space_friend_scope_and_uncertain_write(scoped):
 
 @pytest.mark.parametrize(
     "case",
-    ["off", "private", "owner", "friend", "skip", "unknown", "revoked", "invalid", "switched"],
+    ["off", "empty", "extra", "owner", "friend", "skip", "unknown", "revoked", "invalid", "switched"],
 )
 def test_autonomous_space(scoped, monkeypatch, case):
     from types import SimpleNamespace
@@ -259,7 +260,8 @@ def test_autonomous_space(scoped, monkeypatch, case):
         if case == "switched":
             data["get_login_info"]["user_id"] = 10007
         readers = {
-            "private": [],
+            "empty": [],
+            "extra": [friend],
             "friend": [friend, 0, friend],
             "unknown": [9999],
             "invalid": ["0"],
@@ -288,16 +290,14 @@ def test_autonomous_space(scoped, monkeypatch, case):
         asyncio.run(activity.consider(binding))
     asyncio.run(activity.consider(binding))
     assert len(calls) == int(case != "off")
-    if case == "private":
-        assert sent == [("send_qzone_msg", {"content": "测试", "ugc_right": 64})]
-    elif case in ("owner", "friend"):
+    if case in ("empty", "owner", "friend", "extra"):
         assert sent == [
             (
                 "send_qzone_msg",
                 {
                     "content": "测试",
                     "ugc_right": 16,
-                    "target_uins": [10002] if case == "owner" else [10004, 10002],
+                    "target_uins": [10002] if case in ("empty", "owner") else [10004, 10002],
                 },
             )
         ]
@@ -420,13 +420,13 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
 
     asyncio.run(incoming())
     assert len(sent) == len(decisions) == 2 and len(replies) == 1
-    assert "仅自己可见" in replies[0]
+    assert "仅小猪" in replies[0]
     assert qq.owner_quote(binding, "123") == "把刚刚那个笑话发空间"
     assert qq.owner_quote(binding, "42") == replies[0]
     assert (
         qq.owner_quote(qq.Binding(binding.account, "99999", binding.chat), "42") is None
     )
-    assert sent[-1] == ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 64})
+    assert sent[-1] == ("send_qzone_msg", {"content": "今天放晴了", "ugc_right": 16, "target_uins": [10002]})
 
 
 def test_home_image_and_channel_isolation(owner_chat, monkeypatch):
@@ -919,7 +919,7 @@ def test_no_keyword_needed_for_delivery(owner_chat, monkeypatch):
     responses = iter(
         [
             '{"tools":["space.publish"]}',
-            '{"action":"call","name":"space.publish","args":{"content":"云散啦","readers":[]}}',
+            '{"action":"call","name":"space.publish","args":{"content":"云散啦"}}',
             "整理好了。\nFILE: 小记.txt\n云散啦\nEND_FILE",
         ]
     )
@@ -929,7 +929,7 @@ def test_no_keyword_needed_for_delivery(owner_chat, monkeypatch):
 
     monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
     asyncio.run(runtime.run_turn(home, "在我的小天地记一笔，云散啦"))
-    assert sent == [("send_qzone_msg", {"content": "云散啦", "ugc_right": 64})]
+    assert sent == [("send_qzone_msg", {"content": "云散啦", "ugc_right": 16, "target_uins": [10002]})]
     turn = asyncio.run(runtime.run_turn(home, "再留一份能带走的"))
     assert turn.message["attachments"][0]["name"] == "小记.txt"
     assert len(sent) == 1
@@ -967,7 +967,7 @@ def test_action_gets_chat_voice_without_losing_evidence(owner_chat, monkeypatch)
     assert turn.message["breaks"] == [len(spoken)] and turn.caption == "放晴啦"
     assert turn.usage["output_tokens"] == 9
     saved = runtime.recent_history(chat)[-1]["content"]
-    assert spoken in saved and "仅小猪" in saved and "还没核实" in saved
+    assert spoken in saved and "仅小猪" in saved and "还没核实" in saved and "小号的空间" in saved
 
 
 @pytest.mark.parametrize("output", [None, '{"tools":["space.publish"]}', "[[BUBBLE]]"])
@@ -1169,3 +1169,33 @@ def test_forward_selected_files(owner_chat, monkeypatch, tmp_path):
     assert "已受理 1 个" in call("batch", [3, 1, 2])
     assert "已处理" in call("batch", [3, 1, 2])
     assert sent == ["3.txt", "1.txt"]
+
+def test_space_skip_does_not_invent_failure_or_revive_old_task(owner_chat, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+    from app.plugins import summary
+
+    _, sent, _ = owner_chat
+    chat = create_conversation("发说说")["id"]
+    replies = iter(['{"tools":["space.publish"]}', '{"action":"skip"}',
+                    '{"tools":["space.publish"]}', '{"action":"skip","reply":"上条没发出去，空间里看不到。"}'])
+
+    async def decide(settings, history, system, **kwargs):
+        assert all("operation" not in item for item in history)
+        return SupervisedReply(ProviderReply(next(replies), "demo", "demo"))
+
+    async def narrate(*a, **kw):
+        pytest.fail("no tool ran, do not narrate a guessed cause")
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
+    monkeypatch.setattr(runtime, "generate_reply", narrate)
+    result = asyncio.run(runtime.run_turn(chat, "发个说说"))
+    assert not sent and "没有执行" in result.message["content"]
+    monkeypatch.setattr(summary, "_timeline", lambda *a: pytest.fail("old task injected"))
+    turn = asyncio.run(runtime.run_turn(chat, "那我怎么看嘛"))
+    assert not turn.context_stats["cross_window_chars_sent"]
+    assert turn.message["content"] == "上条没发出去，空间里看不到。"
+    assert not runtime.recent_history(chat)[-1].get("operation")
+    assert not sent

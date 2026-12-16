@@ -253,6 +253,10 @@ def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]
         rows = connection.execute(
             """
             SELECT id, role,
+                   CASE WHEN role='assistant' AND json_valid(metadata_json) THEN
+                     json_extract(metadata_json, '$.operation_result') IS NOT NULL
+                     OR json_extract(metadata_json, '$.context_stats.action_receipt')=1
+                   END AS operation,
                    CASE WHEN role='assistant' AND json_extract(
                      CASE WHEN json_valid(metadata_json) THEN metadata_json END,
                      '$.context_stats.action_receipt') = 1
@@ -275,4 +279,5 @@ def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]
         anchor = rows[1]["previous_start"]
         size = next((i + 1 for i, row in enumerate(rows) if row["id"] == anchor), limit - 5)
         rows = rows[:size]
-    return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in reversed(rows)]
+    return [{"id": row["id"], "role": row["role"], "content": row["content"],
+             **({"operation": True} if row["operation"] else {})} for row in reversed(rows)]

@@ -49,25 +49,10 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
             ).rowcount:
                 raise HTTPException(409, "这次操作已经提交，请在 QQ 核对，勿重复发送")
         try:
-            result = qq.result(await client.post("/" + action, json=params))
+            qq.result(await client.post("/" + action, json=params))
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return {"state": "unknown"}
         state = "accepted"
-        if (
-            params.get("ugc_right") == 64
-            and action == "send_qzone_msg"
-            and isinstance(result, dict)
-            and result.get("tid")
-        ):
-            try:
-                page = await read("msg_list", pos=0, num=PAGE)
-                if any(
-                    m.get("tid") == result["tid"] and m.get("is_private") is True
-                    for m in rows(page, "msglist")
-                ):
-                    state = "confirmed"
-            except HTTPException:
-                pass
         with database() as db:
             db.execute(
                 "UPDATE qq_space_actions SET state=? WHERE account=? AND request_id=?",
@@ -88,11 +73,12 @@ def eligible_readers(db, binding):
     return readers
 
 
-async def publish_post(request_id, account, content, readers=(), *, images=(), authorize=None):
-    # Never let the bridge choose its public default.
-    params = {"content": content, "ugc_right": 64}
-    if readers:
-        params.update(ugc_right=16, target_uins=[int(peer) for peer in dict.fromkeys(readers)])
+async def publish_post(request_id, account, content, readers, *, images=(), authorize=None):
+    # Never allow the bridge to infer an audience or publish to the bot alone.
+    if not readers or any(not peer or peer == account or not peer.isdecimal() for peer in readers):
+        raise HTTPException(409, "说说缺少有效读者，未发送")
+    params = {"content": content, "ugc_right": 16,
+              "target_uins": [int(peer) for peer in dict.fromkeys(readers)]}
     if images:
         params["images"] = images
     return await submit(request_id, 0, account, "send_qzone_msg", params, authorize=authorize)
@@ -101,6 +87,7 @@ async def publish_post(request_id, account, content, readers=(), *, images=(), a
 @router.post("/publish")
 async def publish(
     request_id: Annotated[UUID, Form()],
+    audience: Annotated[Literal["owner"], Form()],
     content: str = Form(min_length=1, max_length=2000),
     image: UploadFile | None = None,
 ):
@@ -116,7 +103,9 @@ async def publish(
             images.append(encoded_image(body))
         except ValueError as exc:
             raise HTTPException(400, "图片格式无效") from exc
-    return await publish_post(request_id, target(0), content.strip(), images=images)
+    binding = qq.owner()
+    return await publish_post(request_id, binding.account, content.strip(), (binding.peer,),
+                              images=images, authorize=lambda db: qq.owner() == binding)
 
 
 @router.post("/interact")

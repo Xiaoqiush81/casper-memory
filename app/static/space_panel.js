@@ -27,14 +27,14 @@ who?.addEventListener("change",()=>{
   if (!who.closest("section").hidden && who.closest("dialog").open) showSpace();
 });
 
-const labels={like:"点赞",unlike:"取消点赞",comment:"发表评论",publish:"发布私密说说"};
+const labels={like:"点赞",unlike:"取消点赞",comment:"发表评论",publish:"发布给小猪"};
 async function send(control, path, body, preview) {
   if (control.disabled || !confirm(preview)) return false;
   control.disabled=true;
   result.textContent="提交中，请勿重复操作…";
   try {
     const data=await api(base+"/space/"+path,{method:"POST",body});
-    result.textContent=({confirmed:"已回读，确认是私密说说",accepted:"协议已接收，请在 QQ 核对结果",
+    result.textContent=({accepted:"协议已接收，请在 QQ 核对结果",
       unknown:"结果未知，请先在 QQ 核对。小家不会自动重发。 "})[data.state];
     return data.state!=="unknown";
   } catch(e) {
@@ -90,9 +90,10 @@ if (draft) {
     const body=new FormData();
     body.set("request_id",crypto.randomUUID());
     body.set("content",content);
+    body.set("audience","owner");
     if(file.files.length) body.set("image",file.files[0]);
     text.disabled=file.disabled=true;
-    if(await send(publish,"publish",body,"发布到已绑定小号的空间？仅自己可见。"+
+    if(await send(publish,"publish",body,"发布到小号空间，只给小猪主号看？"+
         (file.files.length?"包含预览图 1 张。":"")+"\n\n"+content)){
       if (editingRevision) {
         const revision=editingRevision;

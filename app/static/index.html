@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v128" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v129" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -193,7 +193,7 @@
               <label><input name="proactive" type="checkbox">空闲后主动问候</label>
               <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
               <label hidden><input name="auto_space" type="checkbox">Casper 自主发空间</label>
-              <small id="qqAutoHint" hidden>在下方时段内自己决定要不要发，可以不发、仅自己看，或指定小猪和已勾选且启用的好友看。直接发布，无需审核，不依赖私聊问候。</small>
+              <small id="qqAutoHint" hidden>在下方时段内自己决定要不要发，可以不发。发布时小猪主号始终可见，也可选已勾选且启用的好友一起看。直接发布，无需审核，不依赖私聊问候。</small>
               <label hidden><input name="propose_space" type="checkbox">允许用一次主动问候机会写空间草稿</label>
               <small id="qqDraftHint" hidden>需要开启主动联系。最多保留 1 条，7 天后过期，关闭会清除。只在空间页审核，不自动发布。</small>
               <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
@@ -298,16 +298,16 @@
           <details class="qqCard">
             <summary>从小家或主号私聊发说说</summary>
             <p>试试「帮我发空间，只给我看：今天放晴了」或「把这张图片配个文案发到空间」。明确要求发布时直接发送，可附一张本轮图片。</p>
-            <small>默认仅小号自己可见。想指定读者，在正文前写「只给我和好友备注看」。好友需要先启用并勾选说说读者。这个功能独立于自主发布。</small>
+            <small>默认只给小猪主号看。想指定读者，在正文前写「只给我和好友备注看」。好友需要先启用并勾选说说读者。这个功能独立于自主发布。</small>
           </details>
           <div class="qqCard" id="qqProposal" hidden></div>
           <details class="qqCard" id="qqSpaceDraft">
-            <summary>写说说 · 仅自己可见</summary>
+            <summary>写说说 · 给小猪看</summary>
             <textarea rows="3" maxlength="2000" aria-label="说说正文" placeholder="今天想记点什么？"></textarea>
             <label class="file-picker"><input type="file" accept="image/png,image/jpeg,image/webp"><span>选择配图</span><small>可选 · 最多 5 MB</small></label>
             <img alt="待发布图片" hidden>
             <button type="button" class="primary">预览并确认</button>
-            <small>草稿仅保留在当前页面。发布到小号空间，只有小号自己可见。</small>
+            <small>草稿仅保留在当前页面。发布到小号空间，读者是小猪的主号。</small>
           </details>
           <small>图片只显示张数，评论中的回复可能不完整。评论和点赞可能被其他人看到。</small>
           <small role="status" id="qqSpaceResult"></small>
@@ -665,6 +665,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=128" type="module"></script>
+    <script src="/assets/app.js?v=129" type="module"></script>
   </body>
 </html>
