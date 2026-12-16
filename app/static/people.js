@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button} from "./channel_ui.js";
+import {el,button,collaboration} from "./channel_ui.js?v=122";
 
 const base="/api/channels/people";
 const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};
@@ -35,13 +35,10 @@ function person(host,data,item={}){
   Object.assign(days,{min:1,max:365,required:true});
   const daily=field("各平台合计每天最多回应（0 不限）",item.daily??30,"number");
   Object.assign(daily,{min:0,max:500,required:true});
-  const model=field("模型 ID（留空跟随默认）",item.model);
-  const project=el("select"), label=el("label","允许委派的项目");
-  project.append(new Option("不允许电脑任务",""),...data.workspaces.map(name=>new Option(name,name)));
-  project.value=item.workspace||"";
-  label.append(project);
+  const controls=el("div",null,"collaboration");
+  const readCollaboration=collaboration(controls,item,data.workspaces);
   const save=el("button","保存人物","ghost");
-  form.append(label,el("small","好友只能在指定协作副本里用 /委派 做开发，用 /任务 查进度或最近的结果。不会得到主号的私人记忆或社交权限。"),note,save);
+  form.append(controls,note,save);
   if(item.offline){
     save.disabled=true;
     note.textContent="关联平台未绑定，请先恢复主号绑定。";
@@ -54,12 +51,13 @@ function person(host,data,item={}){
     e.preventDefault();
     const accounts=Object.fromEntries(peers.filter(([,n])=>n.value).map(([k,n])=>[k,n.value]));
     if(!Object.keys(accounts).length){note.textContent="至少需要一个好友账号。";return;}
-    if((project.value||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"))return;
+    const permissions=readCollaboration();
+    if((permissions.workspace||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"))return;
     save.disabled=true;
     try{
       await api(base,{method:"PUT",body:JSON.stringify({id:item.id||"",alias:alias.value,note:bio.value,
         accounts,enabled:enabled.checked,remember:remember.checked,shared:shared.checked,
-        days:+days.value,daily:+daily.value,model:model.value,workspace:project.value})});
+        days:+days.value,daily:+daily.value,...permissions})});
       await showPeople(host,"人物已保存");
     }catch(error){note.textContent=error.message;save.disabled=false;}
   };

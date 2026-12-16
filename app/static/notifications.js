@@ -17,7 +17,7 @@ export function initNotifications({ $, api, toast, openNotificationChat, syncCha
       if (event.source === worker.controller && event.data?.release) {
         const ready = Number(event.data.release.slice(1)) > Number(page.slice(1));
         release.toggleAttribute("data-ready", ready);
-        release.textContent = ready ? "刷新更新" : "检查更新";
+        (release.querySelector?.("span") || release).textContent = ready ? "刷新更新" : "检查更新";
       }
       if (event.data?.updatedChat) syncChats(event.data.updatedChat);
       if (event.data?.chat) openNotificationChat(event.data.chat).catch(error => toast(error.message));

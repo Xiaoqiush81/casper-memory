@@ -1,12 +1,18 @@
-import { el, button } from "./channel_ui.js";
-import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=110";
+import { el, button, collaboration } from "./channel_ui.js?v=122";
+import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=122";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=118";
+import { showBots } from "./bots.js?v=122";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
+for (const input of sheet.querySelectorAll(".file-picker input")) {
+  const caption = input.parentElement.querySelector("small");
+  const empty = caption.textContent;
+  if (input.form) input.addEventListener("change", () => { caption.textContent = input.files[0]?.name || empty; });
+  input.form?.addEventListener("reset", () => { caption.textContent = empty; });
+}
 const labels = { draft:"留下草稿", skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
 const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
 const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "暂无";
@@ -109,7 +115,7 @@ async function events(before=0) {
   } catch (e) { if (!request.signal.aborted) feedback(e.message); }
 }
 const form = $("#qqEdit"), history = $("#qqHistory");
-let editing, scene;
+let editing, scene, projects = [], readCollaboration;
 function edit(person, kind) {
   editing = person;
   scene = kind;
@@ -120,7 +126,7 @@ function edit(person, kind) {
   form.reset();
   const fields = form.elements;
   const owner=!!person?.owner;
-  for (const key of ["alias","note","enabled","media","files","remember","days","model"]) {
+  for (const key of ["alias","note","enabled","media","files","remember","days"]) {
     fields[key].parentElement.hidden=owner;
     fields[key].disabled=owner;
   }
@@ -138,13 +144,14 @@ function edit(person, kind) {
   }
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
-  $("#qqWorkspace").hidden = $("#qqWorkspaceHint").hidden = kind==="group" || owner;
-  fields.workspace.disabled = kind==="group" || owner;
+  const host = $("#qqWorkspace");
+  host.hidden = owner;
+  readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group");
   for (const field of [fields.sync_card,fields.ambient,fields.trigger || fields.all]) {
     if(field) field.closest("label").hidden=kind!=="group";
   }
   $("#qqTriggerHint").hidden=kind!=="group";
-  $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "添加") + (kind==="group" ? "群聊" : "好友");
+  $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "登记") + (kind==="group" ? "群聊" : "好友");
   const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
     ...person,...person?.options,all:person?.options.trigger==="all"};
   for (const key of Object.keys(values)) {
@@ -153,7 +160,7 @@ function edit(person, kind) {
     if (input.type==="checkbox") input.checked = !!values[key];
     else input.value = values[key];
   }
-  for(const field of [fields.workspace,fields.trigger,fields.space]) field?.dispatchEvent(new Event("change"));
+  for(const field of [fields.trigger,fields.space]) field?.dispatchEvent(new Event("change"));
   form.hidden = false;
   form.scrollIntoView({block:"start"});
 }
@@ -194,7 +201,7 @@ if (directory) directory.ontoggle=async()=>{
         form.elements.peer.value=p.peer;
         form.elements.alias.value=p.alias;
         form.elements.enabled.checked=false;
-        form.elements.workspace.value="";
+        readCollaboration = collaboration($("#qqWorkspace"), {}, projects, scene === "group");
         closeDirectory();
       })));
       if (!matches.length) results.textContent="没有匹配的未添加对象";
@@ -211,7 +218,7 @@ form.onsubmit = async event => {
   if (editing?.options.remember && !input.remember.checked && !confirm("关闭记忆会清除这个会话的本地记录，继续吗？")) return;
   const trigger=input.trigger?.value || (input.all?.checked?"all":"mention");
   const values = {...editing?.options,trigger:scene==="group"?trigger:"mention"};
-  for (const key of ["alias","note","model","daily","days","idle","start","end","enabled","remember","proactive","wait_reply","files","media"]) {
+  for (const key of ["alias","note","daily","days","idle","start","end","enabled","remember","proactive","wait_reply","files","media"]) {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
@@ -231,9 +238,14 @@ form.onsubmit = async event => {
   if (input.space) values.space=scene==="friend"?input.space.value:"off";
   values.sync_card=scene==="group" && input.sync_card.checked;
   values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
-  values.workspace=scene==="friend" && !editing?.owner ? input.workspace.value : "";
-  if (values.workspace && values.workspace!==editing?.options.workspace &&
-      !confirm("允许这位可信好友通过 /委派 在 "+values.workspace+" 运行本机开发命令？")) return;
+  if (readCollaboration) Object.assign(values, readCollaboration());
+  if (values.workspace && values.enabled) {
+    const names = [values.workspace, ...values.extra_workspaces];
+    const previous = editing?.options;
+    const allowed = [previous?.workspace, ...(previous?.extra_workspaces || [])];
+    if ((!editing?.enabled || names.some(name => !allowed.includes(name))) &&
+        !confirm("允许这位好友用 /委派 在以下项目运行开发命令？\\n" + names.join("、"))) return;
+  }
   if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
   const submit = form.querySelector(".primary");
   submit.disabled = true;
@@ -242,7 +254,7 @@ form.onsubmit = async event => {
     closeDirectory();
     form.hidden = true;
     await refresh(true);
-    feedback("已保存");
+    feedback(editing?.owner || values.enabled ? "已保存" : "已登记，聊天仍暂停。编辑并开启「允许小家回应」后才能接收任务。");
   } catch(e) {feedback(e.message);} finally {submit.disabled=false;}
 };
 let memoryRead;
@@ -306,7 +318,8 @@ async function showHistory(c) {
 function contacts(data) {
   const peers = $("#qqPeers"), select = filters.elements.contact;
   peers.replaceChildren();
-  form.elements.workspace.replaceChildren(new Option("禁止派工",""),...data.workspaces.map(k=>new Option(k,k)));
+  projects = data.workspaces;
+  $("#qqAdd").disabled = false;
   select.replaceChildren(new Option("全部联系人","0"));
   for (const c of data.contacts) {
     select.add(new Option(c.alias,c.id));
@@ -323,9 +336,11 @@ function contacts(data) {
     if (c.owner) card.append(el("small",c.options.proactive?"私聊问候 · 已开启":"私聊问候 · 已关闭"),
       button("私聊问候与空间设置",()=>edit(c,c.scene)));
     if (!c.owner) {
-      card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled?" · 已开启":" · 已停用")));
+      card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled ? (c.options.trigger==="observe" ? " · 只观察，不回复" : " · 可以聊天") : " · 已暂停，小家不回复、不接任务")));
       if(c.options.trigger==="observe" && c.observation) card.append(el("small",
         "观察累计 "+c.observation.seen+" 条 · 符合参与条件 "+c.observation.interested+" 条"));
+      if (c.scene==="friend" && c.enabled) card.append(el("small", c.options.workspace
+        ? "可委派 · " + [c.options.workspace, ...(c.options.extra_workspaces || [])].join("、") : "仅聊天，未开放电脑任务"));
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);

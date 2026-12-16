@@ -861,7 +861,29 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqLooks img { object-fit:cover; border-radius:50%; }
 #channelSheet #qqFeedback:not(:empty) { position:sticky; bottom:0; padding:12px; background:var(--panel,Canvas); border-radius:16px; }
 
-#qqLookForm input[type=file] { width:75%; }
+
 #qqAccount { padding:12px 14px; background:color-mix(in srgb,var(--panel,Canvas) 72%,transparent); border-radius:18px; }
 #qqAccount p { margin:0; }
-#qqWorkspace .choice-field { width:65%; }
+#channelSheet .collaboration { display:grid; gap:10px; min-width:0; }
+#channelSheet .collaboration .choice-field { width:65%; }
+#channelSheet .collaboration label:has(> input[type=checkbox]) {
+  justify-content:flex-start; gap:12px; padding:10px 14px; border-radius:16px;
+  background:var(--panel-soft); overflow-wrap:anywhere; cursor:pointer;
+}
+#channelSheet .collaboration label:has(input:checked) { background:color-mix(in srgb,var(--accent) 23%,var(--panel-soft)); }
+#channelSheet .file-picker {
+  position:relative; display:flex; gap:12px; align-items:center; min-height:46px; padding:10px 16px;
+  border-radius:18px; background:var(--panel-soft); border:1px solid var(--line); cursor:pointer;
+}
+#channelSheet .file-picker input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.file-picker:focus-within { outline:2px solid var(--teal); }
+.file-picker span { flex:none; }
+.file-picker small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+[data-aero] #importButton > .lens { opacity:.56; filter:brightness(1.1) saturate(1.25); }
+[data-aero] #settingsSheet #importButton { background:linear-gradient(145deg,#f8ffffb0,#a1e6ff63 58%,#fff9),var(--tint); }
+[data-aero] #settingsSheet #releaseStatus {
+  min-height:40px; padding:0 14px; border-radius:999px; border-color:#ffffff80;
+  color:var(--text); background:var(--glass),var(--tint); box-shadow:var(--rim);
+}
+[data-aero] #settingsSheet #releaseStatus[data-ready] { background:var(--gel),var(--tint); font-weight:600; }
+[data-aero] #releaseStatus > .lens { opacity:.72; }

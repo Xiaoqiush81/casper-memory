@@ -5,7 +5,7 @@ import { initLibrary } from "./library.js?v=95";
 import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=118";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
-import { initNotifications } from "./notifications.js?v=77";
+import { initNotifications } from "./notifications.js?v=122";
 import { initProviderPanel } from "./provider_panel.js?v=79";
 import { initTheme } from "./theme.js?v=82";
 import { initPersonality } from "./personality.js?v=79";
@@ -226,7 +226,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=121")).openChannels(); }
+  try { (await import("./channel_panel.js?v=122")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);
@@ -417,7 +417,7 @@ document.addEventListener("visibilitychange", () => syncChats());
 window.addEventListener("online", () => syncChats());
 initNotifications({ $, api, toast, openNotificationChat, syncChats });
 // Decoration failures must not interrupt chat startup or notification navigation.
-import("./effects.js?v=95").then(module => module.initEffects()).catch(error => {
+import("./effects.js?v=122").then(module => module.initEffects()).catch(error => {
   console.warn("装饰效果不可用", error);
   $("#effectHint").textContent = "效果组件未载入，暂用静态背景。";
   document.querySelectorAll(".environment input").forEach(input => input.disabled = true);

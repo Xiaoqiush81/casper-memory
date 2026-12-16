@@ -72,12 +72,15 @@ if (draft) {
   file.onchange=()=>{
     if (image.src) URL.revokeObjectURL(image.src);
     image.hidden=true;
+    const caption = file.parentElement.querySelector("small");
+    caption.textContent = "可选 · 最多 5 MB";
     if (!file.files.length) return;
     if (file.files[0].size>5*1024*1024) {
       file.value="";
       result.textContent="图片不能超过 5 MB";
       return;
     }
+    caption.textContent = file.files[0].name;
     image.src=URL.createObjectURL(file.files[0]);
     image.hidden=false;
   };

@@ -5,7 +5,7 @@ const panelControls = [
   ".dialog-head :is(.plain,.icon-button)", ".panel-tabs",
   ":is(#settingsSheet,#chatSheet) .sheet-items > :is(button,label)",
   ".choice-field:not(#chatSheet *)", ".primary", ".theme-actions > :is(label,button)",
-  "#pluginOptions > label", ".billing-card .ghost", "#cancelMemoryEdit", "#pushTest", "#removeMessage",
+  "#releaseStatus", ".file-picker", "#pluginOptions > label", ".billing-card .ghost", "#cancelMemoryEdit", "#pushTest", "#removeMessage",
   ":is(.provider-actions,.personality-actions,.css-toolbar,.provider-card-config) > :is(button,label.file-button)",
 ].join(",");
 const libraryControls = ".library-head button, .chat-search";
