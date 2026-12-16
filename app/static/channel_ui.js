@@ -21,6 +21,104 @@ function models() {
   return catalog;
 }
 
+const repos = "/api/channels/people/repositories";
+
+function projectPicker(scope, selected, projects, boxes, outputLimit) {
+  const list = el("div", null, "projectList"), status = el("small");
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "搜索仓库名或作者";
+  search.setAttribute("aria-label", search.placeholder);
+  search.hidden = true;
+  search.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
+  const all = button("全选本机项目", () => {
+    const visible = boxes.filter(b => !b.parentElement.hidden && !b.disabled);
+    const check = visible.some(b => !b.checked);
+    for (const box of visible) box.checked = check;
+    update();
+  });
+  function update() {
+    const query = search.value.trim().toLowerCase();
+    let count = 0, newCount = 0, visible = 0, checked = 0;
+    for (const box of boxes) {
+      const label = box.parentElement;
+      label.hidden = !label.textContent.toLowerCase().includes(query);
+      if (!box.disabled && !label.hidden) {
+        visible++;
+        if (box.checked) checked++;
+      }
+      if (box.checked) {
+        count++;
+        if (!projects.includes(box.value) && !box.disabled) newCount++;
+      }
+    }
+    status.textContent = (query && !visible ? "没有匹配的仓库，" : "") + "已选 " + count + " 项" + (newCount ? "，保存时下载 " + newCount + " 个新副本" : "");
+    all.hidden = !visible;
+    all.textContent = (checked === visible ? "取消全选" : "全选") +
+      (query ? "搜索结果" : search.hidden ? "本机项目" : "当前项目");
+  }
+  search.oninput = update;
+  list.onchange = update;
+  function add(name, repo) {
+    let box = boxes.find(b => b.value === name);
+    if (!box) {
+      const label = el("label");
+      box = el("input");
+      box.type = "checkbox";
+      box.value = name;
+      box.checked = selected.includes(name);
+      boxes.push(box);
+      label.append(box, el("span"));
+      list.append(label);
+    }
+    const local = projects.includes(name);
+    box.disabled = !local && !repo;
+    if (box.disabled) box.checked = false;
+    const title = box.nextElementSibling;
+    title.textContent = repo?.full_name || name.replace("@", "/");
+    if (repo) title.append(el("small", [repo.private ? "私有" : "公开",
+      repo.archived ? "已归档" : repo.push ? "可推送" : "无推送权", local ? "已有副本" : "待下载"].join(" · ")));
+    else if (!local) title.append(el("small", "副本已移走"));
+  }
+  for (const name of new Set([...selected, ...projects])) add(name);
+  const load = button("从 GitHub 选择仓库", async () => {
+    load.disabled = true;
+    load.textContent = "正在读取 GitHub…";
+    try {
+      const rows = await api(repos);
+      for (const row of rows) add(row.workspace, row);
+      load.hidden = true;
+      search.hidden = false;
+      update();
+      if (!rows.length) status.textContent += "，GitHub 没有返回仓库";
+    } catch (error) {
+      status.textContent = error.message;
+      load.textContent = "重试读取 GitHub";
+      load.disabled = false;
+    }
+  });
+  scope.append(el("strong","工作范围"), load, search, all, status, list,
+    el("small", "可运行本机命令、修改和提交代码" + (outputLimit ? "、回传成果" : "") +
+    "。可写仓库还能推送主线和新分支。副本不会自动同步。只给信任的人开放，项目范围不能隔离所有文件读取。"));
+  update();
+}
+
+// Prepare only confirmed selections, before either contact endpoint changes permissions.
+export async function prepareProjects(values, projects, submit) {
+  if (!values.trusted) return;
+  const label = submit.textContent;
+  try {
+    for (const name of [values.workspace, ...values.extra_workspaces]) {
+      if (projects.includes(name)) continue;
+      submit.textContent = "正在下载 " + name.replace("@", "/").slice(0, 24);
+      await api(repos + "/" + encodeURIComponent(name), {method:"POST"});
+      projects.push(name);
+    }
+  } finally {
+    submit.textContent = label;
+  }
+}
+
 // QQ and linked people edit the same per-contact Codex settings.
 export function collaboration(host, saved, projects, group = false, outputLimit = 0) {
   const hint = el("small");
@@ -51,24 +149,7 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
     legacy.textContent = "沿用原权限，不自动升级。" + selected.map(name =>
       name + " · " + (rights[saved.git_access?.[name]] || "只改代码")).join("，")
       + (saved.deliverables ? "。可回传文件。" : "。不回传文件。");
-    const all = button("全选当前项目", () => {
-      for (const box of boxes) box.checked = projects.includes(box.value);
-    });
-    scope.append(el("strong","工作范围"), all);
-    for (const name of new Set([...selected, ...projects])) {
-      const label = el("label", name + (projects.includes(name) ? "" : "（已移走，请取消）"));
-      const box = el("input");
-      box.type = "checkbox";
-      box.value = name;
-      box.checked = selected.includes(name);
-      boxes.push(box);
-      label.prepend(box);
-      scope.append(label);
-    }
-    all.hidden = !projects.length;
-    scope.append(el("small", projects.length
-      ? "可运行本机命令、改代码、提交、用本机 Git 身份推送主线和新分支" + (outputLimit ? "、回传成果" : "") + "。只给信任的人开放，项目范围不能隔离所有文件读取。"
-      : "本机还没有可选的协作项目。"));
+    projectPicker(scope, selected, projects, boxes, outputLimit);
     host.append(scope, legacy);
     worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
     workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");

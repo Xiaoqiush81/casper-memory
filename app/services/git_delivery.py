@@ -44,6 +44,9 @@ def current_branch(path):
 
 
 def remote(name):
+    # GitHub imports use owner@repo. Never take a push URL from a writable copy.
+    if re.fullmatch(r"[A-Za-z0-9-]{1,39}@(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}", name):
+        return "https://github.com/" + name.replace("@", "/") + ".git"
     target = checkouts.destination(name)
     if target:
         url = git(target, "remote", "get-url", "--push", "origin").decode().strip()
@@ -52,20 +55,23 @@ def remote(name):
     raise ValueError("原项目没有可用的 GitHub 地址")
 
 
-def push(path, url, sha, branch):
+def github_env():
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     if proxy := os.getenv("CASPER_GIT_PROXY"):
         env["HTTPS_PROXY"] = proxy
-    git(
-        path,
-        "-c",
-        "http.version=HTTP/1.1",
-        "push",
-        "--no-follow-tags",
-        url,
-        f"{sha}:refs/heads/{branch}",
-        env=env,
-    )
+    return env
+
+
+def github_git(path, *args, timeout=30):
+    # Keep preconfigured local projects on their existing Git credential helper.
+    helper = ()
+    if args[0] == "clone" or "@" in path.name:
+        helper = ("-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential")
+    git(path, "-c", "http.version=HTTP/1.1", *helper, *args, env=github_env(), timeout=timeout)
+
+
+def push(path, url, sha, branch):
+    github_git(path, "push", "--no-follow-tags", url, f"{sha}:refs/heads/{branch}")
 
 
 def publish(operations: list[Operation], allowed, heads, valid):

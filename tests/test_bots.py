@@ -473,6 +473,7 @@ def test_role_is_shared_across_three_private_accounts(bot, monkeypatch, tmp_path
     monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
     monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
     (root / "el" / ".git").mkdir(parents=True)
+    (root / "team@el" / ".git").mkdir(parents=True)
     other = Link("discord", "77777", Fake())
     routes.links["discord"] = other
     other.ready("77777", "demo")
@@ -483,7 +484,8 @@ def test_role_is_shared_across_three_private_accounts(bot, monkeypatch, tmp_path
 
     asyncio.run(bind())
     accounts = {"qq":"10003", "telegram":"22222", "discord":"33333"}
-    config = people.Person(alias="模拟", accounts=accounts, enabled=True, trusted=True, workspace="el")
+    config = people.Person(alias="模拟", accounts=accounts, enabled=True, trusted=True,
+                           workspace="team@el", extra_workspaces=["el"])
     person = people.save(config)["id"]
     with database() as db:
         row = contacts.settings(db, "10001", "friend", "10003")
@@ -491,13 +493,13 @@ def test_role_is_shared_across_three_private_accounts(bot, monkeypatch, tmp_path
     channel_routes.edit_contact(row["id"], contacts.Policy(alias="模拟", enabled=True, media=True))
     for trusted in (True, False):
         if not trusted:
-            people.save(config.model_copy(update={"id":person, "trusted":False, "workspace":""}))
+            people.save(config.model_copy(update={"id":person, "trusted":False, "workspace":"", "extra_workspaces":[]}))
         with database() as db:
             for kind, (account, _) in people.endpoints(db).items():
                 peer = contacts.settings(db, account, "friend", accounts[kind])
                 rules = contacts.policy(peer)
                 assert rules.trusted == rules.returns_files == trusted
-                assert rules.git_rights == ({"el":"publish"} if trusted else {})
+                assert rules.git_rights == ({"team@el":"publish", "el":"publish"} if trusted else {})
                 if kind == "qq":
                     assert rules.media
 

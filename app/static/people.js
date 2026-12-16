@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=138";
+import {el,button,collaboration,prepareProjects} from "./channel_ui.js?v=139";
 
 const base="/api/channels/people";
 
@@ -109,10 +109,13 @@ function person(host,data,item={}){
       + (permissions.trusted ? "\n全部关联账号可使用本机 Git 身份推送和回传成果。" : "")))return;
     save.disabled=true;
     try{
-      await api(base,{method:"PUT",body:JSON.stringify({id:item.id||"",alias:alias.value,note:bio.value,
+      const values={id:item.id||"",alias:alias.value,note:bio.value,
         attachments:Object.fromEntries(access.filter(([k])=>accounts[k]).map(([k,m,f])=>[k,{media:m.checked,files:f.checked}])),
         accounts,enabled:enabled.checked,remember:remember.checked,shared:shared.checked,
-        days:+days.value,daily:+daily.value,...permissions})});
+        days:+days.value,daily:+daily.value,...permissions};
+      await prepareProjects(values,data.workspaces,save);
+      if(!form.isConnected)return;
+      await api(base,{method:"PUT",body:JSON.stringify(values)});
       await showPeople(host,"人物已保存");
     }catch(error){note.textContent=error.message;save.disabled=false;}
   };

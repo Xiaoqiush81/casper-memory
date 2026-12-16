@@ -1,9 +1,9 @@
-import { el, button, collaboration } from "./channel_ui.js?v=138";
+import { el, button, collaboration, prepareProjects } from "./channel_ui.js?v=139";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=138";
+import { showBots } from "./bots.js?v=139";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -271,7 +271,10 @@ form.onsubmit = async event => {
   if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
   const submit = form.querySelector(".primary");
   submit.disabled = true;
+  const contact = editing, controls = readCollaboration;
   try {
+    await prepareProjects(values, projects, submit);
+    if (contact !== editing || controls !== readCollaboration || form.hidden) return;
     await api(editing?.owner ? base+"/owner/activity" : base+"/contacts"+(editing?"/"+editing.id:""),{method:editing?"PUT":"POST",body:JSON.stringify(values)});
     closeDirectory();
     form.hidden = true;

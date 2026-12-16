@@ -870,6 +870,11 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqAccount { padding:12px 14px; background:color-mix(in srgb,var(--panel,Canvas) 72%,transparent); border-radius:18px; }
 #qqAccount p { margin:0; }
 #channelSheet .collaboration { display:grid; gap:10px; min-width:0; }
+#channelSheet :is(#qqEdit, .botForm) button:disabled { overflow-wrap:anywhere; }
+#channelSheet .projectList { display:grid; gap:8px; min-width:0; max-height:38dvh; overflow:auto; overscroll-behavior:contain; }
+#channelSheet .projectList span { min-width:0; overflow-wrap:anywhere; }
+#channelSheet .projectList small { display:block; margin-top:3px; }
+#channelSheet .collaboration input[type=search] { width:100%; min-width:0; }
 #channelSheet .collaboration .choice-field { width:65%; }
 #channelSheet .collaboration label:has(> input[type=checkbox]) {
   justify-content:flex-start; gap:12px; padding:10px 14px; border-radius:16px;

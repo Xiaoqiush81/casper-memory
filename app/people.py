@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import HAS_QQ
 from .bots import routes
 from .db import database
-from .services import channel_tasks, checkouts, contacts
+from .services import channel_tasks, checkouts, contacts, github_repos
 from .services.channels import capabilities, platform
 
 router = APIRouter(prefix="/api/channels/people")
@@ -90,6 +90,25 @@ def people():
             "people": list(result.values()),
             "workspaces": list(contacts.workspaces()),
         }
+
+
+@router.get("/repositories")
+def repositories():
+    try:
+        return github_repos.catalog()
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise HTTPException(502, "读取仓库失败，请检查本机 gh 登录和网络。") from exc
+
+
+@router.post("/repositories/{name}")
+def prepare_repository(name: str):
+    try:
+        github_repos.prepare(name)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(502, "下载失败，请检查 GitHub 权限、网络和本机空间。") from exc
+    return {"workspace": name}
 
 
 @router.get("/tasks")

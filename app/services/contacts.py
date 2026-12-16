@@ -23,7 +23,7 @@ from .context_budget import estimate_tokens, reference_budget
 class Collaboration(BaseModel):
     """Shared by individual contacts and linked people. Old grants stay scoped."""
     trusted: bool = Field(False, strict=True)
-    workspace: str = Field(default="", max_length=48)
+    workspace: str = Field(default="", max_length=150)
     deliverables: bool = False
     extra_workspaces: list[str] = Field(default_factory=list)
     git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
@@ -104,26 +104,31 @@ class NewContact(ChannelContact):
     peer: str = Field(pattern="^[1-9][0-9]{4,11}$")
 
 
-def workspaces():
-    """Only explicit, separate local collaboration checkouts can be selected."""
+def workspace_root():
     root = os.getenv("CASPER_QQ_WORKSPACES")
-    if not root:
-        return {}
-    base = Path(root).resolve()
-    if not base.is_dir():
-        return {}
+    if root and (base := Path(root).resolve()).is_dir():
+        return base
+
+
+def separate_checkout(path):
     from ..config import ROOT
 
     owner = Path(os.getenv("CASPER_CODEX_WORKDIR") or ROOT).resolve()
+    return not any(path.is_relative_to(p) or p.is_relative_to(path) for p in (owner, ROOT))
+
+
+def workspaces():
+    """Only explicit, separate local collaboration checkouts can be selected."""
+    base = workspace_root()
+    if not base:
+        return {}
     return {
         d.name: d.resolve()
         for d in base.iterdir()
         if d.is_dir()
         and d.resolve().parent == base
         and (d / ".git").is_dir()
-        and not any(
-            d.resolve().is_relative_to(p) or p.is_relative_to(d.resolve()) for p in (owner, ROOT)
-        )
+        and separate_checkout(d.resolve())
     }
 
 

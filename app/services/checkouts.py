@@ -22,13 +22,13 @@ def destination(name):
             return target
 
 
-def git(path, *args, data=None, env=None):
+def git(path, *args, data=None, env=None, timeout=30):
     result = subprocess.run(
         ["git", "-C", str(path), *args],
         input=data,
         env=env,
         capture_output=True,
-        timeout=30,
+        timeout=timeout,
         check=True,
     )
     return result.stdout
