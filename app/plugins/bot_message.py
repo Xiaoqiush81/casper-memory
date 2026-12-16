@@ -3,6 +3,7 @@
 from pydantic import Field
 
 from ..db import database
+from ..services.channels import DELIVERY
 from .actions import Action, Arguments
 
 
@@ -39,8 +40,9 @@ def outbound(kind, link, cfg, active, files):
             or not cfg["actions"]
         ):
             return "请在渠道管理里绑定对应主号并开启跨平台操作。"
-        if attach and (not cfg["media"] or not 1 <= len(files) <= 4):
-            return "请开启附件收发并附上 1 至 4 个文件。"
+        limit = DELIVERY[kind].max_files
+        if attach and (not cfg["media"] or not 1 <= len(files) <= limit):
+            return f"请开启附件收发并附上 1 至 {limit} 个文件。"
         def destination(db):
             if not active(db):
                 return None

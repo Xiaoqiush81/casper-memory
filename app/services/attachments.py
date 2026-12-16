@@ -1,6 +1,7 @@
 """Local, content-addressed uploads. Extract text once; send only on demand."""
 import base64
 import hashlib
+from io import BytesIO
 import re
 import time
 from tempfile import NamedTemporaryFile
@@ -26,6 +27,11 @@ def image_name(content):
     if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
         return "image.webp"
     raise ValueError("仅支持 PNG、JPEG、WebP")
+
+
+def attachment_stream(item):
+    # Guest outputs live only for this delivery and never enter the owner's library.
+    return BytesIO(item["body"]) if "body" in item else attachment_path(item["id"]).open("rb")
 
 
 def attachment_path(identifier: str) -> Path:

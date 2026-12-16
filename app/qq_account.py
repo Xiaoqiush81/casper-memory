@@ -97,7 +97,7 @@ async def directory(scene: Literal["friend", "group"], response: Response):
     return result
 
 
-def upload_target(owner, sid, image):
+def upload_target(owner, sid, image, task=False):
     with database() as db:
         row = db.execute(
             "SELECT * FROM channel_sessions WHERE id=? AND account=? AND enabled",
@@ -106,7 +106,10 @@ def upload_target(owner, sid, image):
         if not row:
             raise HTTPException(404, "该联系人不可用")
         rules = policy(settings(db, owner.account, row["scene"], row["peer"]))
-    if row["chat"] != owner.chat and not (rules.media if image else rules.files):
+    if task:
+        if row["scene"] != "friend" or not rules.workspace or not rules.deliverables:
+            raise HTTPException(403, "未允许向该好友交付任务文件")
+    elif row["chat"] != owner.chat and not (rules.media if image else rules.files):
         raise HTTPException(403, "请先开启该类型的附件权限")
     return row["chat"], row["scene"], row["peer"]
 
@@ -116,7 +119,7 @@ async def upload(sid: int, file: UploadFile):
     return await upload_to(sid, file)
 
 
-async def upload_to(sid, file, *, authorize=None):
+async def upload_to(sid, file, *, authorize=None, task=False):
     owner = qq.owner()
     name = Path(file.filename or "").name
     suffix = Path(name).suffix.lower()
@@ -125,7 +128,7 @@ async def upload_to(sid, file, *, authorize=None):
     if suffix not in TYPES and not binary:
         raise HTTPException(400, "不支持的附件类型")
     image = not binary and TYPES[suffix].startswith("image/")
-    recipient = upload_target(owner, sid, image)
+    recipient = upload_target(owner, sid, image, task)
     _, scene, peer = recipient
     scope = "group" if scene == "group" else "private"
     target = {"group_id" if scene == "group" else "user_id": int(peer)}
@@ -151,7 +154,7 @@ async def upload_to(sid, file, *, authorize=None):
                     with database() as db:
                         if not authorize(db):
                             raise HTTPException(409, "发送权限已变化")
-                if upload_target(owner, sid, image) != recipient:
+                if upload_target(owner, sid, image, task) != recipient:
                     raise HTTPException(409, "联系人已变化，请重新选择")
                 qq.result(await client.post(endpoint, json=target))
     except (httpx.HTTPError, KeyError, ValueError) as exc:

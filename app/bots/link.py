@@ -11,6 +11,7 @@ from datetime import datetime
 import aiohttp
 
 from ..db import database
+from ..services.channels import DELIVERY
 from ..services import contacts, guest_chat, runtime, turn_metrics
 from ..services.conversation_history import confirm_text
 from ..services.reply_style import bubbles
@@ -386,8 +387,8 @@ class Link:
             if not guest and not cfg["media"]:
                 await send("这里暂时只接收文字。")
                 return "skipped", {}
-            if len(event.media) > 4:
-                await send("这组附件超过 4 个，请分批发给我。")
+            if len(event.media) > DELIVERY[self.kind].max_files:
+                await send(f'这组附件超过 {DELIVERY[self.kind].max_files} 个，请分批发给我。')
                 return "skipped", {}
             if guest:
                 access = contacts.policy(row)
@@ -531,8 +532,8 @@ class Link:
         guest = sid != cfg["owner_session"]
         with database() as db:
             db.execute(
-                "UPDATE bot_deliveries SET state='sending' WHERE session=? AND remote=?",
-                (sid, remote),
+                "UPDATE bot_deliveries SET state='sending',metrics=? WHERE session=? AND remote=?",
+                (json.dumps(trace.data), sid, remote),
             )
         confirmed = 0
         only_sticker = (
@@ -548,9 +549,17 @@ class Link:
             else:
                 confirmed = turn.message["content"].index(part, confirmed) + len(part)
                 confirm_text(turn.message["id"], confirmed)
-        if not guest and cfg["media"]:
+        def can_upload(db):
+            if not valid(db):
+                return False
+            if not guest:
+                return bool(cfg["media"])
+            row = contacts.settings(db, self.account, "friend", peer)
+            return row and row["id"] == sid and contacts.policy(row).deliverables
+
+        if job["scene"] == "friend" and (guest or cfg["media"]):
             for item in turn.message.get("attachments", []):
-                await self.send(peer, "", False, valid, attachment=item)
+                await self.send(peer, "", False, can_upload, attachment=item)
                 trace.stamp("first_ack")
         trace.stamp("sent")
         with database() as db:

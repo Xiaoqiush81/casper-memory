@@ -1,9 +1,9 @@
-import { el, button, collaboration } from "./channel_ui.js?v=127";
+import { el, button, collaboration } from "./channel_ui.js?v=133";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
-import { panel } from "./panels.js?v=79";
+import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=132";
+import { showBots } from "./bots.js?v=133";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -115,7 +115,7 @@ async function events(before=0) {
   } catch (e) { if (!request.signal.aborted) feedback(e.message); }
 }
 const form = $("#qqEdit"), history = $("#qqHistory");
-let editing, scene, projects = [], readCollaboration;
+let editing, scene, projects = [], capabilities, readCollaboration;
 function edit(person, kind) {
   editing = person;
   $("#qqRemove").hidden = !person || person.owner;
@@ -147,7 +147,7 @@ function edit(person, kind) {
   fields.peer.parentElement.hidden = !!person;
   const host = $("#qqWorkspace");
   host.hidden = owner;
-  readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group");
+  readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group", capabilities.guest_outputs && capabilities.max_files);
   for (const field of [fields.sync_card,fields.ambient,fields.trigger || fields.all]) {
     if(field) field.closest("label").hidden=kind!=="group";
   }
@@ -202,7 +202,7 @@ if (directory) directory.ontoggle=async()=>{
         form.elements.peer.value=p.peer;
         form.elements.alias.value=p.alias;
         form.elements.enabled.checked=false;
-        readCollaboration = collaboration($("#qqWorkspace"), {}, projects, scene === "group");
+        readCollaboration = collaboration($("#qqWorkspace"), {}, projects, scene === "group", capabilities.guest_outputs && capabilities.max_files);
         closeDirectory();
       })));
       if (!matches.length) results.textContent="没有匹配的未添加对象";
@@ -330,6 +330,7 @@ function contacts(data) {
   const peers = $("#qqPeers"), select = filters.elements.contact;
   peers.replaceChildren();
   projects = data.workspaces;
+  capabilities = data.capabilities;
   $("#qqAdd").disabled = false;
   select.replaceChildren(new Option("全部联系人","0"));
   for (const c of data.contacts) {
@@ -383,7 +384,7 @@ function contacts(data) {
         const files=Array.from(upload.files);
         upload.value="";
         if (!files.length || send.disabled) return;
-        if (files.length>4) return feedback("一次最多选 4 个附件");
+        if (files.length>capabilities.max_files) return feedback("一次最多选 "+capabilities.max_files+" 个附件");
         if (files.some(f=>!f.size || f.size>16*1024*1024)) return feedback("每个附件需非空且不超过 16 MB");
         if (!confirm("发给 "+c.alias+"（尾号 "+c.suffix+"）？\n"+files.map(f=>f.name).join("\n"))) return;
         send.disabled=true;
@@ -575,6 +576,28 @@ if(controls) {
     finally {fields.disabled=false;}
   };
 }
+const tasks = $("#ownerTasks"), results = $("#ownerResults");
+function readTasks() {
+  results.replaceChildren();
+  if (!tasks.open) return;
+  loadSection(results, "主号任务", () => api("/api/channels/people/tasks", {cache:"no-store"}), rows => {
+    if (!rows.length) results.append(el("small","已绑定的主号私聊里还没有委派。"));
+    for (const row of rows) {
+      const title = row.channel + " · " + new Date(row.arrived * 1000).toLocaleString() + " · " + row.status;
+      if (!row.result) {
+        results.append(el("p",title));
+        continue;
+      }
+      const item = el("details"), report = el("p",row.result);
+      report.style.whiteSpace = "pre-wrap";
+      item.append(el("summary",title),report);
+      results.append(item);
+    }
+  });
+}
+tasks.ontoggle = readTasks;
+$("#refreshTasks").onclick = readTasks;
+
 const hasQQ = $("#openChannels").dataset.qq !== "false";
 const tabs = hasQQ ? ["联系人","控制台","账号"] : [];
 if (hasQQ && $("#qqSpace")) {
@@ -609,6 +632,8 @@ $("#qqMore").onclick = () => events(page);
 $("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].map(input=>input.closest("article").querySelector("pre").textContent).join("\n\n"));
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
+  tasks.open = false;
+  results.replaceChildren();
   stop();
   botList?.replaceChildren();
   $("#peopleList")?.replaceChildren();

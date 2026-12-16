@@ -7,6 +7,7 @@ from fastapi import HTTPException, Response
 
 from app import qq, qq_account
 from app import qq_space as space
+from app.services.reply_style import ReplyStyle
 
 
 @pytest.fixture
@@ -834,7 +835,7 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
     scoped[2]["send_private_msg"] = {"message_id": 42}
     uploads = []
 
-    async def upload(sid, file, *, authorize):
+    async def upload(sid, file, *, authorize, task=False):
         uploads.append(file.filename)
 
     monkeypatch.setattr(qq_account, "upload_to", upload)
@@ -942,7 +943,7 @@ def test_action_gets_chat_voice_without_losing_evidence(owner_chat, monkeypatch)
     _, sent, _ = owner_chat
     chat = create_conversation("聊天")["id"]
     monkeypatch.setattr(
-        runtime, "reply_style", lambda: runtime.ReplyStyle(bubbles=3, caption=True)
+        "app.services.channels.reply_style", lambda: ReplyStyle(bubbles=3, caption=True)
     )
     spoken = "猪咪，云散啦！"
     calls = []
@@ -978,7 +979,7 @@ def test_failed_narration_does_not_repeat_post(owner_chat, monkeypatch, output):
 
     _, sent, _ = owner_chat
     chat = create_conversation("已发布")["id"]
-    monkeypatch.setattr(runtime, "reply_style", lambda: runtime.ReplyStyle(bubbles=3))
+    monkeypatch.setattr("app.services.channels.reply_style", lambda: ReplyStyle(bubbles=3))
 
     async def failed(*args):
         if output is None:

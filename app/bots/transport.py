@@ -12,7 +12,7 @@ import aiohttp
 from ..services.attachments import (
     MAX_UPLOAD_BYTES,
     TYPES,
-    attachment_path,
+    attachment_stream,
     image_name,
     save_attachment,
 )
@@ -159,7 +159,7 @@ class Telegram:
         field = "photo" if photo else "document"
         form = aiohttp.FormData()
         form.add_field("chat_id", str(peer))
-        with attachment_path(item["id"]).open("rb") as file:
+        with attachment_stream(item) as file:
             form.add_field(
                 field, file, filename=item["name"], content_type=item["media_type"]
             )
@@ -306,7 +306,7 @@ class Discord:
         import discord
 
         channel = await self.client.create_dm(discord.Object(id=int(peer)))
-        with attachment_path(item["id"]).open("rb") as stream:
+        with attachment_stream(item) as stream:
             return (
                 await channel.send(file=discord.File(stream, filename=item["name"]))
             ).id

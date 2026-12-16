@@ -1,6 +1,6 @@
-import {showPeople} from "./people.js?v=132";
+import {showPeople} from "./people.js?v=133";
 import {api} from "./ui.js";
-import {button,el} from "./channel_ui.js?v=127";
+import {button,el} from "./channel_ui.js?v=133";
 
 const base="/api/channels/bots";
 const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",expired:"消息已过期或权限有变化"};
@@ -14,7 +14,7 @@ function input(form,title,type,value){
   return node;
 }
 
-function group(card,item,save){
+function group(card,item,save,limit){
   const box=el("details",null,"qqCard");
   box.append(el("summary",item.alias?item.alias+(item.enabled?" · 已开启":" · 已暂停"):"添加群聊"));
   const form=el("form",null,"botForm");
@@ -30,7 +30,7 @@ function group(card,item,save){
   const files=input(form,"允许读群里的文本附件","checkbox",!!item.files);
   const enabled=input(form,"允许回应群内的 @","checkbox",!!item.enabled);
   const submit=el("button","保存群聊","ghost");
-  form.append(el("small","填 0 不限次数。只处理点名机器人的消息。每次最多 4 个附件，文本每份读前 3000 字。不用主号记忆，不能委派电脑任务。"),submit);
+  form.append(el("small","填 0 不限次数。只处理点名机器人的消息。每次最多 "+limit+" 个附件，文本每份读前 3000 字。不用主号记忆，不能委派电脑任务。"),submit);
   form.onsubmit=e=>{
     e.preventDefault();
     save("/group",{peer:peer.value.trim(),alias:alias.value.trim(),days:+days.value,daily:+daily.value,enabled:enabled.checked,media:media.checked,files:files.checked},submit);
@@ -47,7 +47,7 @@ function group(card,item,save){
 }
 
 function render(bot,host){
-  const tg=bot.kind==="telegram", name=tg?"Telegram":"Discord";
+  const tg=bot.kind==="telegram", name=bot.capabilities.name;
   const card=el("article",null,"qqCard"),note=el("small");
   note.setAttribute("role","status");
   const p=bot.preferences;
@@ -140,7 +140,7 @@ function render(bot,host){
     if(bot.ownerLatest && bot.latest?.audience !== "owner"){
       card.append(el("small","主号上次投递 · "+states[bot.ownerLatest]));
     }
-    for(const item of [...bot.groups,{}])group(card,item,save);
+    for(const item of [...bot.groups,{}])group(card,item,save,bot.capabilities.max_files);
     const unlink=button("解除绑定",()=>{
       if(confirm("解除主号绑定并暂停这个平台的好友和群聊？已有记录保留。"))save("/unlink",null,unlink);
     });

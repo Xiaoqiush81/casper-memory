@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..db import database
 from ..models import CodexEffort
+from . import channel_tasks
+from .channel_tasks import delegated as delegated
 from .channel_events import Origin
 from .activity import Activity, recent_web_greeting
 from .context_budget import estimate_tokens, reference_budget
@@ -31,6 +33,7 @@ class Policy(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
     daily: int = Field(default=30, ge=0, le=500)
     workspace: str = Field(default="", max_length=48)
+    deliverables: bool = False
     extra_workspaces: list[str] = Field(default_factory=list)
     git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
     reasoning_effort: CodexEffort = ""
@@ -113,7 +116,7 @@ def upsert(account, data, sid=None, *, connection=None):
             db.execute("BEGIN IMMEDIATE")
         if not data.git_access.keys() <= set(data.projects):
             raise ValueError("Git 权限只能给已选协作项目")
-        if data.extra_workspaces and not data.workspace:
+        if (data.extra_workspaces or data.deliverables) and not data.workspace:
             raise ValueError("请选择主协作项目")
         if data.workspace:
             scene = (
@@ -338,54 +341,15 @@ def enrich(db, row, rules, mid, turns, context, quote=None):
     return context
 
 
-def delegated(text):
-    return text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
-
-
 def task_result(db, sid, rules):
-    """Owners query only their bound session. Collaborators may opt into sharing."""
-    if rules is not None and not rules.workspace:
-        return "还没有指定协作项目。"
-    scope = (sid, sid if rules is not None else None)
-    running = db.execute(
-        f"""WITH ids AS ({_SHARED_SESSIONS})
-        SELECT phase,arrived FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
-        UNION ALL SELECT json_extract(e.details,'$.phase'),e.arrived FROM qq_events e
-        JOIN qq_receipts r USING(account,peer,event_id) WHERE r.state='generating'
-        AND e.chat IN (SELECT chat FROM channel_sessions WHERE id IN ids)
-        AND json_extract(e.details,'$.phase') IS NOT NULL""",
-        scope,
-    ).fetchone()
-    if running:
-        stage = {"preparing": "正在准备委派", "waiting": "正在等待工作区", "running": "正在执行", "command": "已运行命令",
-                 "changed": "已写入改动", "review": "正在核对结果", "git": "正在处理提交或推送"}
-        elapsed = max(0, int(time.time() - running[1]))
-        return f"{stage.get(running[0], '正在处理')}，已用 {elapsed // 60} 分 {elapsed % 60} 秒。结果会发回原会话。"
-    queued = db.execute(
-        f"""WITH ids AS ({_SHARED_SESSIONS})
-        SELECT json_extract(payload,'$.event.text') FROM bot_deliveries
-        WHERE session IN ids AND state='queued'
-        UNION ALL SELECT body FROM qq_inbox WHERE chat IN
-        (SELECT chat FROM channel_sessions WHERE id IN ids)""", scope
-    )
-    count = sum(delegated(r[0] or "") for r in queued)
-    if count:
-        return f"还有 {count} 项委派正在排队。"
-
     if rules is None:
-        last = db.execute("""
-            SELECT state,arrived FROM bot_deliveries WHERE session=?
-            AND (phase IS NOT NULL OR json_extract(metrics,'$.delegation'))
-            UNION ALL SELECT r.state,e.arrived FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
-            JOIN channel_sessions s ON e.chat=s.chat WHERE s.id=? AND json_extract(e.details,'$.delegation')
-            ORDER BY arrived DESC LIMIT 1""", (sid, sid)).fetchone()
-        if not last:
-            return "当前私聊没有正在处理或排队的委派。"
-        when = datetime.fromtimestamp(last["arrived"]).strftime("%m-%d %H:%M")
-        state = {"sent": "回复已发出，执行结果请看当时的回复。", "sending": "正在发送回复。",
-                 "expired": "权限已变更或任务已过期，结果未确认。",
-                 "failed": "处理或发送失败，请先核对执行结果。"}.get(last["state"], "结果待核对。")
-        return f"本次私聊最近的委派（{when}）{state}"
+        return channel_tasks.summary(channel_tasks.owner_tasks(db, sid))
+    if not rules.workspace:
+        return "还没有指定协作项目。"
+    sessions = [r[0] for r in db.execute(_SHARED_SESSIONS, (sid, sid))]
+    pending = next(channel_tasks.active(db, sessions), None)
+    if pending:
+        return pending["status"] + "。结果会发回原会话。"
     if not rules.remember:
         return "聊天记录已关闭，没有保留委派结果。"
     report = db.execute(

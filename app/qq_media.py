@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from .services.attachments import MAX_UPLOAD_BYTES, TYPES, image_name, save_attachment
+from .services.channels import DELIVERY
 
 
 def references(event, enabled_images, enabled_files):
@@ -32,7 +33,7 @@ def references(event, enabled_images, enabled_files):
                     "name": Path(str(data.get("name", ""))).name[:120],
                 }
             )
-    return refs[:5]  # Keep one overflow item so the receiver can reject incomplete batches.
+    return refs[:DELIVERY["qq"].max_files + 1]  # Keep one overflow item so the receiver can reject incomplete batches.
 
 
 def validate_source(url):

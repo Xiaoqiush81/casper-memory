@@ -71,6 +71,7 @@ from .services.projects import (
     update_project as update_project_record,
 )
 from .services.recall import reply_sources
+from .services.channels import DELIVERY
 from .services.runtime import run_turn, writing_chat
 from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
@@ -132,6 +133,7 @@ def health() -> dict[str, object]:
     return {
         "ok": True,
         "qq_installed": HAS_QQ,
+        "max_files": DELIVERY["home"].max_files,
         "provider": settings.provider,
         "model": display_model(settings.provider, settings.model),
         "counts": runtime_counts(),
@@ -266,8 +268,9 @@ async def queue_message(payload: ChatRequest):
         with writing_chat(payload.conversation_id):
             drafts = pending_messages(payload.conversation_id)
             files = {item["id"] for draft in drafts for item in draft["attachments"]}
-            if len(files.union(payload.attachment_ids)) > 4:
-                raise ValueError("一轮最多 4 个附件，请先生成当前消息")
+            limit = DELIVERY["home"].max_files
+            if len(files.union(payload.attachment_ids)) > limit:
+                raise ValueError(f"一轮最多 {limit} 个附件，请先生成当前消息")
             if sum(len(draft["content"]) + 2 for draft in drafts) + len(payload.message) > 100_000:
                 raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
             attachments = [get_attachment(key) for key in dict.fromkeys(payload.attachment_ids)]

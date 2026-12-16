@@ -12,7 +12,8 @@ from . import HAS_QQ
 from .bots import routes
 from .db import database
 from .models import CodexEffort
-from .services import checkouts, contacts
+from .services import channel_tasks, checkouts, contacts
+from .services.channels import capabilities, platform
 
 router = APIRouter(prefix="/api/channels/people")
 
@@ -36,6 +37,7 @@ class Person(BaseModel):
     daily: int = Field(default=30, ge=0, le=500)
     days: int = Field(default=30, ge=1, le=365)
     workspace: str = ""
+    deliverables: bool = False
     extra_workspaces: list[str] = Field(default_factory=list)
     git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
     reasoning_effort: CodexEffort = ""
@@ -93,9 +95,16 @@ def people():
             person["enabled"] &= bool(row["enabled"])
         return {
             "channels": list(sources),
+            "capabilities": {kind: capabilities(kind) for kind in sources},
             "people": list(result.values()),
             "workspaces": list(contacts.workspaces()),
         }
+
+
+@router.get("/tasks")
+def tasks():
+    with database() as db:
+        return channel_tasks.owner_tasks(db)
 
 
 @router.get("/{person}/history")
@@ -114,7 +123,7 @@ def history(person: str, before: int = 0):
     return {
         "items": [
             {**{k: r[k] for k in ("id", "created", "speaker", "body")},
-             "channel": r["account"].split(":")[0] if ":" in r["account"] else "qq"}
+             "channel": platform(r["account"])}
             for r in reversed(rows[:50])
         ],
         "more": len(rows) > 50,

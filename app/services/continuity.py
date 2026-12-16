@@ -1,5 +1,6 @@
 """Read a bounded handoff at a visible message, without copying a transcript."""
 from ..db import database
+from .channels import DELIVERY, HANDOFF, platform
 from .context_budget import ContextPart
 from .recall import (
     RECEIPT,
@@ -23,8 +24,8 @@ def choices(db, chat):
         ORDER BY s.account IS NOT NULL DESC,c.updated_at DESC
     """, dict(params, chat=chat))
     return [{"id": r["id"], "title": r["title"][:60], "anchor": r["anchor"],
-                 "platform": (r["account"].partition(":")[0] if ":" in r["account"] else "qq")
-                 if r["account"] else "home"} for r in rows]
+             "platform": kind, "label": DELIVERY[kind].name if r["account"] else ""}
+            for r in rows if DELIVERY[kind := platform(r["account"])].handoff]
 
 
 def selection(chat, anchor=None):
@@ -74,7 +75,7 @@ def handoff_text(items, chat):
 
 
 def lookup_history(chat, query, cursor, visible, question, *, handoff=False):
-    if query.lower() in {"@qq", "@telegram", "@discord", "@home"}:
+    if query.lower() in HANDOFF:
         rows = exchange(chat, query[1:].lower())
         if rows:
             return ContextPart("接续", handoff_text(rows, chat), [r["id"] for r in rows])

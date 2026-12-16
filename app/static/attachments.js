@@ -55,7 +55,7 @@ export function initAttachments({ state, elements }) {
     elements.send.disabled = true;
     try {
       for (const file of event.target.files) {
-        if (state.attachments.length >= 4) throw new Error("每轮最多 4 个附件");
+        if (state.attachments.length >= state.maxFiles) throw new Error(`每轮最多 ${state.maxFiles} 个附件`);
         const form = new FormData();
         form.append("file", file);
         const item = await api("/api/attachments", { method: "POST", body: form });
@@ -83,7 +83,7 @@ export function initAttachments({ state, elements }) {
       const row = document.createElement("div");
       row.className = "message-actions";
       const button = historyButton(`重新附带：${item.name}`, async () => {
-        if (state.attachments.length >= 4) throw new Error("每轮最多 4 个附件");
+        if (state.attachments.length >= state.maxFiles) throw new Error(`每轮最多 ${state.maxFiles} 个附件`);
         if (!state.attachments.some((value) => value.id === item.id)) state.attachments.push(item);
         renderAttachments();
       });

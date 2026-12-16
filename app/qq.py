@@ -16,6 +16,7 @@ from websockets.exceptions import WebSocketException
 from . import qq_media
 from .db import database
 from .services.channel_events import group_key
+from .services.channels import DELIVERY
 from .services import contacts, guest_chat, turn_metrics
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
@@ -434,8 +435,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             mark("failed")
             return
         await verify_account(client, binding.account)
-        if refs and len(refs) > 4:
-            await send_part(client, binding, "这组附件超过 4 个，请分批发给我。", authorize=generating)
+        if refs and len(refs) > DELIVERY["qq"].max_files:
+            await send_part(client, binding, f'这组附件超过 {DELIVERY["qq"].max_files} 个，请分批发给我。', authorize=generating)
             mark("failed")
             return
         files, extra = await qq_media.receive(client, binding, refs or [])

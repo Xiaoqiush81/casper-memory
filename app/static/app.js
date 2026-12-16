@@ -3,7 +3,7 @@ import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
 import { initLibrary } from "./library.js?v=95";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=128";
+import { initChat } from "./chat.js?v=133";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=122";
 import { initProviderPanel } from "./provider_panel.js?v=125";
@@ -52,6 +52,7 @@ const loadConversations = library.loadRecent;
 async function refreshHealth() {
   try {
     const health = await api("/api/health");
+    state.maxFiles = health.max_files ?? 4;
     $("#openChannels").dataset.qq = String(health.qq_installed !== false);
     elements.model.textContent = `${health.provider} · ${health.model}`;
     elements.status.textContent = `${health.counts.conversations} 段对话 · ${health.counts.memories} 条记忆`;
@@ -226,7 +227,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=132")).openChannels(); }
+  try { (await import("./channel_panel.js?v=133")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);
@@ -266,10 +267,9 @@ checkIn.onchange = async () => {
 
 const handoff = $("#handoff");
 function renderHandoff({options, selected, snapshot}) {
-  const names = {qq:"QQ", telegram:"Telegram", discord:"Discord"};
   const items = [new Option("不接续", "")];
   for (const row of options) {
-    const name = names[row.platform] || row.title;
+    const name = row.label || row.title;
     if (!row.anchor) {
       const empty = new Option(name + " · 暂无记录，先私聊机器人", "");
       empty.disabled = true;

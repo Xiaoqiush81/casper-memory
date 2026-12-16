@@ -817,3 +817,83 @@ def test_selected_branch_and_later_push(tmp_path, monkeypatch):
     assert "main" in run("publish", action="switch", branch="main")
     assert git_delivery.snapshot(path) == base
     assert not (path / "a").exists()
+
+
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, kind):
+    from app import people
+    from app.services.attachments import attachment_stream
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    project = tmp_path / "projects" / "el"
+    (project / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(project.parent))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
+    link = Link(kind, "55555", Fake())
+    routes.links[kind] = link
+    link.ready("55555", "demo")
+    uploads, folders = [], []
+
+    def run(self, prompt, **options):
+        if options["extra_dirs"]:
+            folder, = options["extra_dirs"]
+            folders.append(folder)
+            assert folder != project and str(folder) in prompt
+            (folder / "报告.md").write_text("test", encoding="utf8")
+            (folder / "data.csv").write_bytes(b"1,2")
+        return CodexResult("检查完毕")
+
+    async def upload(peer, item):
+        with attachment_stream(item) as stream:
+            uploads.append((peer, item["name"], stream.read()))
+        return 1
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    link.adapter.upload = upload
+
+    async def check():
+        await pair(link)
+        data = people.Person(alias="协作者", accounts={kind: "22222"}, enabled=True, workspace="el")
+        person = people.save(data)["id"]
+        await link.receive(Incoming("22222", "22222", "2", "/委派 发报告"))
+        await drain(link)
+        assert not folders and not uploads
+        people.save(data.model_copy(update={"id": person, "deliverables": True}))
+        assert people.people()["capabilities"][kind] == (await routes.status())[-1]["capabilities"]
+        await link.receive(Incoming("22222", "22222", "3", "/委派 发报告"))
+        await drain(link)
+        assert len(folders) == 1 and not folders[0].exists()
+        assert sorted(uploads) == [("22222", "data.csv", b"1,2"), ("22222", "报告.md", b"test")]
+        with database() as db:
+            assert not db.execute("SELECT 1 FROM attachments").fetchone()
+        assert not people.tasks()
+
+    asyncio.run(check())
+
+
+def test_bot_owner_queries_qq_while_busy_without_forwarding_history(bot, monkeypatch):
+    from app import qq
+    from app.services.conversation_history import create_conversation, recent_history
+
+    chat = create_conversation("QQ")["id"]
+    for key, value in {"ACCOUNT": "11111", "PEER": "10001", "CHAT": chat, "ENABLED": "1"}.items():
+        monkeypatch.setenv("CASPER_QQ_" + key, value)
+    assert qq.bind_owner()
+    assert qq.claim(qq.owner(), ("11111", "10001", "11"), 1730000000)
+    with database() as db:
+        db.execute("UPDATE qq_events SET details=? WHERE event_id='11'",
+                   (json.dumps({"phase": "running", "delegation": True}),))
+
+    async def check():
+        for link in (bot, Link("discord", "66666", Fake())):
+            link.ready(link.bot_id, "demo")
+            await pair(link)
+            await link.receive(Incoming("12345", "12345", "2", "/任务"))
+            assert not link.queues
+            answer = link.adapter.sent[-1][1]
+            assert "QQ" in answer and "正在执行" in answer
+            with database() as db:
+                row = contacts.settings(db, link.account, "friend", "12345")
+                assert not recent_history(row["chat"])
+
+    asyncio.run(check())

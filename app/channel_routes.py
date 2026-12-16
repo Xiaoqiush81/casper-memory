@@ -13,6 +13,7 @@ from pydantic import BaseModel, StrictBool
 from . import qq
 from .config import ROOT
 from .db import database
+from .services.channels import capabilities
 from .services import contacts as directory
 from .services.codex_worker import configured_worker_mode
 from .services.social import suggestion
@@ -156,6 +157,7 @@ def snapshot():
     return dict(
         qq.status,
         background=background_state(),
+        capabilities=capabilities("qq"),
         workspaces=sorted(directory.workspaces()),
         enabled=qq.enabled(),
         listening=qq.connection.active,

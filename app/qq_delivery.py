@@ -99,18 +99,18 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
             contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
         elif turn.message["id"]:
             confirm_text(turn.message["id"], confirmed)
-    if not sticker and not binding.guest and turn.message.get("attachments"):
+    if not sticker and turn.message.get("attachments"):
         from fastapi import UploadFile
 
         from .qq_account import upload_to
-        from .services.attachments import attachment_path
+        from .services.attachments import attachment_stream
 
         for item in turn.message["attachments"]:
-            with attachment_path(item["id"]).open("rb") as body:
+            with attachment_stream(item) as body:
                 await upload_to(
                     binding.contact()["id"],
                     UploadFile(body, filename=item["name"]),
-                    authorize=still_sending,
+                    authorize=still_sending, task=binding.guest,
                 )
             trace.stamp("first_ack")
     if sticker:

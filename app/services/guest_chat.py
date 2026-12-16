@@ -1,12 +1,16 @@
 """Isolated visitor turns and explicit collaborator work. No owner memory or tools."""
 
 import asyncio
+import shutil
 import subprocess
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
+from uuid import uuid4
 
 from ..db import database
 from . import checkouts, git_delivery, turn_metrics
+from .channels import DELIVERY, platform
+from .exports import task_outputs
 from .channel_context import guest_prompt
 from .chat_engine import active_chat_settings
 from .codex_runner import CodexRunner
@@ -132,10 +136,8 @@ async def guest_turn(
     with database() as db:
         if not isolated_file:
             context = enrich(db, row, rules, mid, turns, context, quote)
-    prompt, stats = guest_prompt(context, turns)
-    if trace := turn_metrics.current.get():
-        trace.data.update(stats, model=model, reasoning_effort=effort, worker=bool(task))
-        trace.stamp("ready")
+    trace = turn_metrics.current.get()
+    outputs = []
     if task and progress and not progress("waiting"):
         return None
     # Consistent acquisition order for overlapping multi-project jobs.
@@ -163,6 +165,26 @@ async def guest_turn(
                     heads[path.name] = (path, await asyncio.to_thread(git_delivery.snapshot, path))
             except (ValueError, OSError, subprocess.SubprocessError):
                 return SimpleNamespace(message={"content": "无法核对协作副本版本，本次未开工。请先检查副本。", "breaks": [], "id": None})
+        folder = None
+        if task:
+            channel = DELIVERY[platform(row["account"])]
+            if rules.deliverables and channel.guest_outputs:
+                # Inherit the checkout root's ACL. Windows private temp dirs exclude the worker.
+                folder = directories[0].parent / (".delivery-" + uuid4().hex)
+                folder.mkdir()
+                stack.callback(shutil.rmtree, folder)
+                context += (
+                    f"\n用户要求发送成果时，仅把本次要交付的文件直接写入空目录 {folder} 。"
+                    f"最多 {channel.max_files} 个，合计最多 16 MB。支持 UTF-8 文本(txt/md/json/csv)、"
+                    "图片(png/jpg/gif/webp)、pdf、docx、zip。编译产物打包 zip，不放目录或链接。"
+                    "系统会在回复后发回原私聊。不要声称已送达，不要透露本地路径。"
+                )
+            else:
+                context += "\n本次未开通任务附件交付，只能用文字报告。"
+        prompt, stats = guest_prompt(context, turns)
+        if trace:
+            trace.data.update(stats, model=model, reasoning_effort=effort, worker=bool(task))
+            trace.stamp("ready")
         turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,
@@ -172,7 +194,7 @@ async def guest_turn(
             reasoning_effort=effort,
             isolated=True,
             collaboration=bool(task),
-            extra_dirs=tuple(directories[1:]),
+            extra_dirs=tuple(directories[1:]) + ((folder,) if folder else ()),
             images=images,
         )
         content = result.content
@@ -192,6 +214,11 @@ async def guest_turn(
                     git_delivery.publish, manifest, rules.git_access, heads, valid
                 )
                 content = report + "\n\n" + summary.strip()
+        if folder:
+            try:
+                outputs = await asyncio.to_thread(task_outputs, folder, channel.max_files)
+            except (OSError, ValueError):
+                content += f"\n\n附件未发送。请打包成 ZIP 或检查文件格式，最多 {channel.max_files} 个，合计 16 MB。"
     if trace := turn_metrics.current.get():
         trace.stamp("generated")
         if result.usage:
@@ -216,4 +243,4 @@ async def guest_turn(
                 SELECT id,?,? FROM channel_history WHERE session=? AND event_id=?""",
                 (rules.report_key, body[:2000], sid, mid),
             )
-    return SimpleNamespace(message={"content": body, "breaks": breaks, "id": None})
+    return SimpleNamespace(message={"content": body, "breaks": breaks, "id": None, "attachments": outputs})

@@ -23,34 +23,8 @@ from .conversation_history import (
 )
 from .memory_extraction import split_candidate
 from .orchestration import capability_prompt, generate_supervised_reply
-from .reply_style import ReplyStyle, reply_style
+from .channels import DELIVERY
 from .turn_context import action_context, prepare_context
-
-
-@dataclass(frozen=True)
-class Delivery:
-    drafts: bool = False
-    local_images: bool = False
-    bubbles: bool = False
-    caption: bool = False
-    requires_ack: bool = False
-
-    def style(self):
-        if not self.bubbles and not self.caption:
-            return ReplyStyle()
-        saved = reply_style()
-        return ReplyStyle(bubbles=saved.bubbles if self.bubbles else 1,
-                          caption=self.caption and saved.caption)
-
-
-# Transport features never grant worker access. Guest sessions bypass this owner runtime.
-DELIVERY = {
-    "home": Delivery(drafts=True, bubbles=True, caption=True),
-    "qq": Delivery(local_images=True, bubbles=True, requires_ack=True),
-    "telegram": Delivery(local_images=True, bubbles=True, requires_ack=True),
-    "discord": Delivery(local_images=True, bubbles=True, requires_ack=True),
-    "piglink": Delivery(),
-}
 
 
 @dataclass
@@ -158,8 +132,8 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     elif drafts:
         raise ValueError("请先生成或删除本窗口待回复的消息")
     attachments = [get_attachment(identifier) for identifier in dict.fromkeys(attachment_ids or [])]
-    if len(attachments) > 4:
-        raise ValueError("一轮最多 4 个附件，请先移除多余消息")
+    if len(attachments) > delivery.max_files:
+        raise ValueError(f"一轮最多 {delivery.max_files} 个附件，请先移除多余消息")
     images = [item['id'] for item in attachments if item['media_type'].startswith('image/')]
     # Only authenticated home turns and verified owner transports supply authority.
     if channel == "home":
@@ -167,7 +141,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     from .contacts import delegated
     explicit = delegated(content)
     offered = {}
-    if action_active and not explicit and channel != "piglink":
+    if action_active and not explicit and delivery.actions:
         offered = actions.offers(
             content, images, action_active, attachments,
             chat=conversation_id if allow_media and not reference else None,
@@ -204,10 +178,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         )
     if action_active and not explicit:
         capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。用户明确要求实际操作才调用相应工具，不用道歉、揽责或口头承诺代替执行。"
-    exporting = allow_media and channel != "piglink" and not explicit
+    exporting = allow_media and delivery.exports and not explicit
     menu = stickers.choices() if exporting else {}
     if exporting:
-        capabilities += exports.GUIDE
+        capabilities += exports.GUIDE.format(limit=delivery.max_files)
     capabilities += stickers.prompt(menu)
     turn_metrics.stamp("context")
     with _stage("组装上下文"):
@@ -307,7 +281,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     usage_payload = turn_usage if (turn_usage["input_tokens"] or turn_usage["output_tokens"]) else None
     media = []
     if exporting and selected is None and "FILE:" in reply.content:
-        reply.content, media = await asyncio.to_thread(exports.collect, reply.content)
+        reply.content, media = await asyncio.to_thread(exports.collect, reply.content, delivery.max_files)
     with _stage("保存回复"):
         if selected is not None:
             # Neither remote data nor its narration may trigger another operation.

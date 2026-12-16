@@ -173,3 +173,42 @@ def test_symmetric_explicit_owner_read_and_revocation(chats):
     msg = append_user_message(b, "不许共享")
     with pytest.raises(ValueError):
         selection(a, msg["id"])
+
+
+def test_owner_task_feed_follows_bindings_without_copying_messages(chats):
+    import json
+    from app import people
+    from app.services import contacts
+
+    _, _, qq, tg, dc, guest = chats
+    reply = save_reply(qq, "编译成功，测试未通过", {}, [])["id"]
+    with database() as db:
+        for peer, chat, state, details in [
+            ("10001", qq, "sent", {"delegation": True, "reply_id": reply}),
+            ("10004", guest, "generating", {"phase": "git"}),
+        ]:
+            db.execute("INSERT INTO qq_receipts(account,peer,event_id,state) VALUES('11111',?,'a',?)",
+                       (peer, state))
+            db.execute("INSERT INTO qq_events(account,peer,event_id,chat,arrived,details) VALUES('11111',?,'a',?,unixepoch(),?)",
+                       (peer, chat, json.dumps(details)))
+        db.execute("INSERT INTO bot_deliveries(session,remote,state,phase) VALUES(2,'1','running','review')")
+        db.execute("INSERT INTO bot_deliveries(session,remote,state,payload) VALUES(3,'2','queued',?)",
+                   (json.dumps({"event": {"text": "/委派 测试"}}),))
+        for sid in [1, 2, 3]:
+            text = contacts.task_result(db, sid, None)
+            assert "Telegram" in text and "正在核对" in text and "Discord" in text and "排队" in text
+            assert "推送" not in text and "编译成功" not in text
+        db.execute("DELETE FROM bot_deliveries")
+        status = contacts.task_result(db, 2, None)
+        assert "QQ" in status and "回复已发出" in status and "编译成功" not in status
+    assert people.tasks()[0]["result"] == "编译成功，测试未通过"
+    assert not recent_history(tg) and not recent_history(dc)
+    with database() as db:
+        db.execute("UPDATE channel_sessions SET enabled=0 WHERE id=1")
+        assert "QQ" not in contacts.task_result(db, 2, None)
+        db.execute("INSERT INTO bot_deliveries(session,remote,state,metrics) VALUES(3,'3','sent',?)",
+                   (json.dumps({"delegation": True, "reply_id": reply}),))
+    assert "result" not in people.tasks()[0]  # A foreign message id cannot disclose another chat.
+    with database() as db:
+        db.execute("UPDATE bot_links SET owner_session=NULL")
+    assert not people.tasks()

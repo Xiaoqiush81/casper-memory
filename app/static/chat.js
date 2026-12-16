@@ -1,7 +1,7 @@
 import { initBubbleMenu } from "./bubble_menu.js?v=128";
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
-import { initAttachments } from "./attachments.js";
+import { initAttachments } from "./attachments.js?v=133";
 import { initMessageView, renderContent } from "./message_view.js?v=128";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {

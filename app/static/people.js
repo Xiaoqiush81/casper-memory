@@ -1,10 +1,9 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=127";
+import {el,button,collaboration} from "./channel_ui.js?v=133";
 
 const base="/api/channels/people";
-const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};
 
-function historyPanel(id) {
+function historyPanel(id, capabilities) {
   const box=el("details"), list=el("div",null,"personHistory");
   const older=button("更早的记录",()=>load(older.value));
   box.append(el("summary","查看各平台的私聊记录"),list,older);
@@ -18,7 +17,7 @@ function historyPanel(id) {
       if(!list.contains(status))return;
       status.replaceWith(...data.items.map(row=>{
         const entry=el("article");
-        const channel={telegram:"Telegram",discord:"Discord",qq:"QQ"}[row.channel] || row.channel;
+        const channel=capabilities[row.channel]?.name || row.channel;
         entry.append(el("small",channel+" · "+row.speaker+" · "+new Date(row.created*1000).toLocaleString()),
           el("p",row.body));
         return entry;
@@ -51,12 +50,12 @@ function person(host,data,item={}){
     form.append(label);
     return node;
   }
-  if(item.id)form.append(historyPanel(item.id));
+  if(item.id)form.append(historyPanel(item.id,data.capabilities));
   const alias=field("称呼",item.alias), bio=field("介绍给爸爸（选填）",item.note);
   alias.required=true;
   form.append(el("small","只填同一个人的数字账号，不填用户名。已有 QQ 好友会沿用记录，并更新下面的通用设置。"));
   const peers=data.channels.map(kind=>{
-    const input=field(labels[kind],item.accounts?.[kind]);
+    const input=field(kind==="qq"?"QQ 号":data.capabilities[kind].name+" 用户 ID",item.accounts?.[kind]);
     input.inputMode="numeric";
     input.readOnly=!!input.value;
     input.pattern="[1-9][0-9]{0,19}";
@@ -65,15 +64,15 @@ function person(host,data,item={}){
   const access=[];
   for(const [kind,peer] of peers){
     if(kind==="qq")continue;
-    const name=kind==="telegram"?"Telegram":"Discord";
+    const {name,max_files}=data.capabilities[kind];
     const media=field(name+" · 允许看图",!!item.attachments?.[kind]?.media,"checkbox");
-    const files=field(name+" · 允许读文本",!!item.attachments?.[kind]?.files,"checkbox");
+    const files=field(name+" · 允许读文本（每轮最多 "+max_files+" 个附件）",!!item.attachments?.[kind]?.files,"checkbox");
     const sync=()=>{media.parentElement.hidden=files.parentElement.hidden=!peer.value.trim();};
     peer.addEventListener("input",sync);
     sync();
     access.push([kind,media,files]);
   }
-  form.append(el("small","QQ 附件权限在 QQ 联系人里设置。TG / DC 每次最多 4 个附件，每个最多 16 MB。文本只读前 3000 字，附件内容不作为派工指令。"));
+  form.append(el("small","QQ 附件权限在 QQ 联系人里设置。每个附件最多 16 MB。文本只读前 3000 字，附件内容不作为派工指令。"));
   const enabled=field("允许私聊",!!item.enabled,"checkbox");
   const remember=field("保留聊天记录",item.remember??true,"checkbox");
   const shared=field("让这些账号共用最近的私聊记录",!!item.shared,"checkbox");
@@ -83,7 +82,8 @@ function person(host,data,item={}){
   const daily=field("各平台合计每天最多回应（0 不限）",item.daily??30,"number");
   Object.assign(daily,{min:0,max:500,required:true});
   const controls=el("div",null,"collaboration");
-  const readCollaboration=collaboration(controls,item,data.workspaces);
+  const limits=Object.values(data.capabilities).filter(c=>c.guest_outputs).map(c=>c.max_files);
+  const readCollaboration=collaboration(controls,item,data.workspaces,false,limits.length?Math.min(...limits):0);
   const save=el("button","保存人物","ghost");
   form.append(controls,note,save);
   if(item.offline){

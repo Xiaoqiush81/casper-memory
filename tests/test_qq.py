@@ -1139,7 +1139,7 @@ def test_offline_expiry_and_same_number_reminders(binding):
 def test_delivery_features_do_not_grant_worker_rights(binding, monkeypatch):
     from app.services.reply_style import ReplyStyle
 
-    monkeypatch.setattr(runtime, "reply_style", lambda: ReplyStyle(bubbles=3, caption=True))
+    monkeypatch.setattr("app.services.channels.reply_style", lambda: ReplyStyle(bubbles=3, caption=True))
     assert runtime.DELIVERY["home"].style() == ReplyStyle(bubbles=3, caption=True)
     assert runtime.DELIVERY["qq"].style() == ReplyStyle(bubbles=3)
     assert runtime.DELIVERY["piglink"].style() == ReplyStyle()
@@ -1652,3 +1652,47 @@ def test_unregister_guest(binding, monkeypatch, scene):
     assert api.add_contact(data)["id"] != sid
     with pytest.raises(HTTPException):
         api.remove_contact(sid)
+
+
+def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app import qq_account
+    from app.services import contacts
+
+    root = tmp_path / "checkouts"
+    (root / "el" / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "other"))
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    cfg = contacts.NewContact(alias="好友", scene="friend", peer="10009", enabled=True,
+                              workspace="el", deliverables=True)
+    sid = contacts.upsert(binding.account, cfg)
+    with pytest.raises(HTTPException):
+        qq_account.upload_target(binding, sid, False)
+    chat, _, peer = qq_account.upload_target(binding, sid, False, task=True)
+    target = qq.Binding(binding.account, peer, chat, guest=True)
+    uploads = []
+
+    def run(self, prompt, **options):
+        folder, = options["extra_dirs"]
+        (folder / "结果.txt").write_bytes(b"passed")
+        return CodexResult("测试通过")
+
+    def request(req):
+        if req.url.path == "/upload_private_file":
+            uploads.append(json.loads(req.content))
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data=dict(user_id=10001)))
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    monkeypatch.setattr(qq_account, "connection", lambda: httpx.AsyncClient(
+        base_url="http://test", transport=httpx.MockTransport(request)))
+
+    async def check():
+        async with local_client([]) as client:
+            await qq.handle(target, ("91", "/委派 发报告"), client)
+
+    asyncio.run(check())
+    assert len(uploads) == 1 and uploads[0]["user_id"] == 10009 and uploads[0]["name"] == "结果.txt"
+    contacts.upsert(binding.account, cfg.model_copy(update={"deliverables": False}), sid)
+    with pytest.raises(HTTPException):
+        qq_account.upload_target(binding, sid, False, task=True)

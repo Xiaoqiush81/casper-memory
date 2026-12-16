@@ -7,10 +7,11 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .attachments import save_attachment
+from .attachments import BINARY, MAX_UPLOAD_BYTES, TYPES, image_name, save_attachment
+from .channels import DELIVERY
 
 GUIDE = """
-当本轮明确要求交付文件时，先简短说明，再在回复末尾用以下独立行交付，每份一组，最多四份。不加代码围栏。
+当本轮明确要求交付文件时，先简短说明，再在回复末尾用以下独立行交付，每份一组，最多 {limit} 份。不加代码围栏。
 FILE: 清单.md
 实际完整正文
 END_FILE
@@ -27,6 +28,30 @@ def valid_name(name):
         and name.strip(" .") == name
         and not re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)", name.split(".")[0])
     )
+
+
+def task_outputs(directory, limit):
+    """Collect this task's flat drop folder as a single bounded batch."""
+    results = []
+    remaining = MAX_UPLOAD_BYTES
+    for path in directory.iterdir():
+        suffix = path.suffix.lower()
+        mime = TYPES.get(suffix) or BINARY.get(suffix)
+        if (len(results) >= limit or not mime or not valid_name(path.name)
+                or path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1):
+            raise ValueError("不支持的文件或数量超限")
+        with path.open("rb") as stream:
+            body = stream.read(remaining + 1)
+        if not body or len(body) > remaining:
+            raise ValueError("空文件或总大小超限")
+        remaining -= len(body)
+        if mime.startswith("image/"):
+            if TYPES[Path(image_name(body)).suffix] != mime:
+                raise ValueError("图片格式不符")
+        elif suffix not in BINARY:
+            body.decode("utf-8-sig")
+        results.append(dict(name=path.name, media_type=mime, size=len(body), body=body))
+    return results
 
 
 def archive(files):
@@ -105,7 +130,7 @@ def encode(name, body):
     return body.encode()
 
 
-def collect(reply):
+def collect(reply, limit=DELIVERY["home"].max_files):
     reply = reply.replace("\r\n", "\n")
     marker = re.search("^FILE:", reply, re.MULTILINE)
     if not marker:
@@ -113,7 +138,7 @@ def collect(reply):
     blocks = reply[marker.start() :]
     items = BLOCK.findall(blocks)
     try:
-        if not 1 <= len(items) <= 4 or BLOCK.sub("", blocks).strip():
+        if not 1 <= len(items) <= limit or BLOCK.sub("", blocks).strip():
             raise ValueError
         files = [(name.strip(), encode(name.strip(), body)) for name, body in items]
         media = [

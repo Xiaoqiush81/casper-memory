@@ -74,3 +74,24 @@ def test_review_budget_preserves_question_and_caps_report(monkeypatch):
     items = followup_history([question], "系统", "报告" * 600)
     assert items[0] == question and "节选" in items[-1]["content"]
     assert 2 + sum(estimate_tokens(m["content"]) + 4 for m in items) <= 300
+
+
+def test_task_outputs_reject_invalid_batch_and_external_link(tmp_path, monkeypatch):
+    import pytest
+    from app.services import exports
+
+    folder = tmp_path / "out"
+    folder.mkdir()
+    (folder / "report.txt").write_bytes(b"123")
+    (folder / "second.md").write_bytes(b"456")
+    with pytest.raises(ValueError):
+        exports.task_outputs(folder, 1)
+    monkeypatch.setattr(exports, "MAX_UPLOAD_BYTES", 5)
+    with pytest.raises(ValueError):
+        exports.task_outputs(folder, 4)
+    monkeypatch.setattr(exports, "MAX_UPLOAD_BYTES", 16)
+    source = tmp_path / "other.txt"
+    source.write_bytes(b"outside")
+    (folder / "alias.txt").hardlink_to(source)
+    with pytest.raises(ValueError):
+        exports.task_outputs(folder, 4)

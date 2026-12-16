@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..db import database
 from ..services import contacts
+from ..services.channels import capabilities
 from ..services.codex_worker import available_write_dirs
 from . import configured_bots
 from .link import Link
@@ -97,6 +98,7 @@ async def status():
             result.append(
                 {
                     "kind": kind,
+                    "capabilities": capabilities(kind),
                     "directories": directories if cfg["peer"] else [],
                     "id": link.bot_id,
                     "name": link.username,

@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .services.channels import DELIVERY
+
 
 class ProjectCreate(BaseModel):
     history_only: bool = False
@@ -35,7 +37,7 @@ class MessageEdit(BaseModel):
 class ChatRequest(MessageEdit):
     conversation_id: str
     channel: Literal["home", "piglink"] = "home"
-    attachment_ids: list[str] = Field(default_factory=list, max_length=4)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=DELIVERY["home"].max_files)
 
 
 class MemoryCreate(BaseModel):
