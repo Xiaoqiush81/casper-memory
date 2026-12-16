@@ -41,6 +41,7 @@ class CodexRunner:
         search: Literal["auto", "required"] | None = None,
         isolated: bool = False,
         collaboration: bool = False,
+        extra_dirs: tuple[Path, ...] = (),
         images: list[bytes] | None = None,
     ) -> CodexResult:
         executable = shutil.which(self.executable)
@@ -64,6 +65,11 @@ class CodexRunner:
                 "--output-last-message",
                 str(output_path),
             ]
+            if extra_dirs:
+                if not collaboration or not isolated or sandbox != "workspace-write":
+                    raise ValueError("附加目录仅用于协作任务")
+                for path in extra_dirs:
+                    command.extend(["--add-dir", str(path.resolve(strict=True))])
             env = None
             if isolated:
                 if (not collaboration and sandbox != "read-only") or search:
@@ -103,6 +109,7 @@ class CodexRunner:
                         "TMP",
                         "SYSTEMDRIVE",
                         "PROGRAMFILES",
+                        "PROGRAMFILES(X86)",
                     }
                 }
             if search or isolated:

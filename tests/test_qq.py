@@ -1538,3 +1538,59 @@ def test_idle_limit_rechecked_after_queueing(binding):
     assert contacts.reminders(binding.account)[0][1] == mid
     qq.enqueue(binding, (mid, "test"))
     assert qq.claim(binding, key, time.time())
+
+
+def test_multi_project_delegation_uses_codex_and_same_contact_memory(
+    binding, monkeypatch, tmp_path
+):
+    from app.services import contacts, checkouts
+
+    root = tmp_path / "projects"
+    main, seed = root / "el", root / "el-seed"
+    for project in (main, seed):
+        (project / ".git").mkdir(parents=True)
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "other"))
+    user = contacts.NewContact(
+        alias="协作者",
+        peer="10009",
+        scene="friend",
+        enabled=True,
+        workspace="el",
+        extra_workspaces=["el-seed"],
+        model="chat-model",
+        worker_model="build-model",
+    )
+    for invalid in (
+        {"extra_workspaces": ["../other"]},
+        {"extra_workspaces": ["el"]},
+        {"workspace": ""},
+        {"scene": "group"},
+    ):
+        with pytest.raises(ValueError):
+            contacts.upsert(binding.account, user.model_copy(update=invalid))
+    sid = contacts.upsert(binding.account, user)
+    with database() as db:
+        row = contacts.settings(db, binding.account, "friend", user.peer)
+    seen = []
+
+    def run(self, prompt, **options):
+        seen.append(options["model"])
+        if options["collaboration"]:
+            assert self.workdir == main and options["extra_dirs"] == (seed,)
+            assert all(checkouts.lock(path).locked() for path in (main, seed))
+            assert "用松绿色" in prompt and str(seed) in prompt
+        else:
+            assert not options["extra_dirs"] and options["sandbox"] == "read-only"
+        return CodexResult("已验证")
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    asyncio.run(guest_chat.guest_turn(row, "1", "用松绿色", "好友"))
+    asyncio.run(guest_chat.guest_turn(row, "2", "/委派 联合编译", "好友"))
+    assert seen == ["chat-model", "build-model"]
+    assert not any(checkouts.lock(path).locked() for path in (main, seed))
+    with database() as db:
+        assert "已验证" in contacts.task_result(db, sid, contacts.policy(row))
+    monkeypatch.setattr(guest_chat, "workspaces", lambda: {"el": main})
+    with pytest.raises(ValueError, match="不可用"):
+        asyncio.run(guest_chat.guest_turn(row, "3", "/委派 再试", "好友"))

@@ -1,7 +1,7 @@
 """Isolated visitor turns and explicit collaborator work. No owner memory or tools."""
 
 import asyncio
-from contextlib import nullcontext
+from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
 from ..db import database
@@ -92,19 +92,21 @@ async def guest_turn(
         and delegated(text)
         and bool(rules.workspace)
     )
-    workdir = workspaces().get(rules.workspace) if task else None
-    if task and not workdir:
-        raise ValueError("协作副本不可用")
-    runner = CodexRunner(workdir=workdir or ".", timeout=900 if task else 180)
-    model = rules.model or cfg.model
+    model = (rules.worker_model if task else "") or rules.model or cfg.model
+    directories = []
     if task:
+        available = workspaces()
+        if not set(rules.projects).issubset(available):
+            raise ValueError("协作副本不可用")
+        directories = [available[name] for name in rules.projects]
         context = (
-            "当前是外部协作者。省略称呼，直接报告。只处理当前协作副本内的最新开发请求，遵守仓库约定。只改本副本，验证结果并报告。"
-            "先确认终端工作目录就是协作副本。若无法进入，立即停止并报告目录访问失败，不要推断文件不存在。"
-            "禁止访问其他目录、凭据、外部服务、提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。"
+            "当前是外部协作者。省略称呼，直接报告。只处理最新开发请求，先读各项目的 AGENTS.md（如有）。可跨以下协作副本读写、构建和测试。验证结果并报告。"
+            "先确认终端工作目录是第一个副本。若无法进入，立即停止并报告目录访问失败，不要推断文件不存在。"
+            "可使用已安装的本机构建工具，项目文件限于授权目录。禁止访问凭据、外部服务、提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。\n本次授权目录：\n" + "\n".join(map(str, directories))
         )
+    runner = CodexRunner(workdir=directories[0] if task else ".", timeout=900 if task else 180)
     with database() as db:
-        if not task and not isolated_file:
+        if not isolated_file:
             context = enrich(db, row, rules, mid, turns, context, quote)
     prompt, stats = guest_prompt(context, turns)
     if trace := turn_metrics.current.get():
@@ -112,10 +114,14 @@ async def guest_turn(
         trace.stamp("ready")
     if task and progress and not progress("waiting"):
         return None
-    lock = checkouts.lock(workdir) if task else nullcontext()
-    if task and trace and (lock.locked() or _slots.locked()):
+    # Consistent acquisition order for overlapping multi-project jobs.
+    locks = [checkouts.lock(path) for path in sorted(set(directories))]
+    if task and trace and (any(lock.locked() for lock in locks) or _slots.locked()):
         await trace.progress("waiting")
-    async with lock, _slots:
+    async with AsyncExitStack() as stack:
+        for lock in locks:
+            await stack.enter_async_context(lock)
+        await stack.enter_async_context(_slots)
         with database() as db:
             latest = settings(db, row["account"], row["scene"], row["peer"])
             if not latest or not latest["enabled"] or policy(latest) != rules:
@@ -135,6 +141,7 @@ async def guest_turn(
             reasoning_effort=cfg.reasoning_effort,
             isolated=True,
             collaboration=bool(task),
+            extra_dirs=tuple(directories[1:]),
             images=images,
         )
     if trace := turn_metrics.current.get():
@@ -154,6 +161,6 @@ async def guest_turn(
             db.execute(
                 """INSERT OR IGNORE INTO collaboration_reports(request,workspace,summary)
                 SELECT id,?,? FROM channel_history WHERE session=? AND event_id=?""",
-                (rules.workspace, body[:2000], sid, mid),
+                (rules.report_key, body[:2000], sid, mid),
             )
     return SimpleNamespace(message={"content": body, "breaks": breaks, "id": None})

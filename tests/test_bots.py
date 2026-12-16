@@ -285,12 +285,15 @@ def test_shared_person(bot, monkeypatch, tmp_path):
 
     project = tmp_path / "projects" / "el"
     (project / ".git").mkdir(parents=True)
+    seed = project.parent / "el-seed"
+    (seed / ".git").mkdir(parents=True)
     monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(project.parent))
     monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
     seen = []
 
     def run(self, prompt, **kw):
         assert kw["isolated"] and kw["collaboration"] and self.workdir == project
+        assert kw["extra_dirs"] == (seed,) and kw["model"] == "build-model"
         seen.append(prompt)
         return CodexResult("检查结束")
 
@@ -306,6 +309,8 @@ def test_shared_person(bot, monkeypatch, tmp_path):
             alias="模拟",
             accounts={"telegram": "22222", "discord": "33333"},
             workspace="el",
+            extra_workspaces=["el-seed"],
+            worker_model="build-model",
             shared=True,
             enabled=True,
             daily=2,
@@ -313,7 +318,9 @@ def test_shared_person(bot, monkeypatch, tmp_path):
         with pytest.raises(HTTPException):
             people.save(config.model_copy(update={"accounts": {"telegram": "12345"}}))
         person = people.save(config)["id"]
-        assert people.people()["people"][0]["accounts"] == config.accounts
+        saved = people.people()["people"][0]
+        assert saved["accounts"] == config.accounts
+        assert saved["extra_workspaces"] == ["el-seed"] and saved["worker_model"] == "build-model"
         await bot.receive(Incoming("22222", "22222", "7", "/委派 检查"))
         await drain(bot)
         assert len(seen) == 1 and bot.adapter.sent[-1][1] == "检查结束"

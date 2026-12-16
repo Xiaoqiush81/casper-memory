@@ -30,6 +30,8 @@ class Policy(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
     daily: int = Field(default=30, ge=0, le=500)
     workspace: str = Field(default="", max_length=48)
+    extra_workspaces: list[str] = Field(default_factory=list)
+    worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
     media: bool = False
     files: bool = False
@@ -41,6 +43,15 @@ class Policy(BaseModel):
     start: int = Field(default=9, ge=0, le=23)
     end: int = Field(default=21, ge=0, le=24)
     wait_reply: bool = True
+
+    @property
+    def projects(self):
+        return [self.workspace, *self.extra_workspaces] if self.workspace else []
+
+    @property
+    def report_key(self):
+        # Existing reports use the single checkout name.
+        return json.dumps(sorted(self.projects)) if self.extra_workspaces else self.workspace
 
     @model_validator(mode="after")
     def hours(self):
@@ -96,6 +107,8 @@ def upsert(account, data, sid=None, *, connection=None):
     with (database() if connection is None else nullcontext(connection)) as db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
+        if data.extra_workspaces and not data.workspace:
+            raise ValueError("请选择主协作项目")
         if data.workspace:
             scene = (
                 data.scene
@@ -105,7 +118,9 @@ def upsert(account, data, sid=None, *, connection=None):
                     (account, sid),
                 ).fetchone()[0]
             )
-            if scene != "friend" or data.workspace not in workspaces():
+            projects = data.projects
+            if (scene != "friend" or len(set(projects)) != len(projects)
+                    or not set(projects).issubset(workspaces())):
                 raise ValueError("仅允许私聊使用本机预设的协作副本")
         if sid is None:
             if (
@@ -330,10 +345,10 @@ def task_result(db, sid, rules):
         f"""SELECT summary FROM collaboration_reports JOIN channel_history h
         ON h.id=request WHERE session IN ({_SHARED_SESSIONS}) AND workspace=?
         AND h.created>=unixepoch()-? ORDER BY completed DESC,request DESC LIMIT 1""",
-        (sid, sid, rules.workspace, rules.days * 86400),
+        (sid, sid, rules.report_key, rules.days * 86400),
     ).fetchone()
     return (
-        rules.workspace + " 最近一次委派的结果：\n" + report[0]
+        "、".join(rules.projects) + " 最近一次委派的结果：\n" + report[0]
         if report
         else "还没有可回看的委派结果。"
     )
