@@ -165,7 +165,7 @@ async def describe(sid: int):
     return {"label": reply.content.strip()[:64]}
 
 
-async def send(client, binding, item):
+async def send(client, binding, item, *, authorize=None):
     if binding != qq.owner() or choices(binding.account).get(item["id"]) != item:
         raise ValueError("表情已停用")
     await qq.verify_account(client, binding.account)
@@ -184,6 +184,10 @@ async def send(client, binding, item):
         path = "/send_private_msg"
         body = await asyncio.to_thread(attachment_path(item["asset"]).read_bytes)
         params["message"] = [{"type": "image", "data": {"file": qq_media.encoded_image(body)}}]
+    if authorize:
+        with database() as db:
+            if not authorize(db):
+                return None
     result = qq.result(await client.post(path, json=params))
     if result.get("message_id") is None:
         raise ValueError("表情发送结果待核对")

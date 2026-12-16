@@ -26,16 +26,24 @@ async def verify_account(client, account):
     return login
 
 
-async def send_part(client, binding, text):
-    await verify_account(client, binding.account)
-    if binding.guest:
-        binding.contact()
-    kind = "group" if binding.scene == "group" else "private"
+async def send_part(client, binding, text, *, authorize):
+    return await send_text(
+        client, binding.account, binding.scene, binding.peer, text, authorize=authorize
+    )
+
+
+async def send_text(client, account, scene, peer, text, *, authorize):
+    """Recheck the destination after the last network wait, immediately before sending."""
+    await verify_account(client, account)
+    with database() as db:
+        if not authorize(db):
+            return None
+    kind = "group" if scene == "group" else "private"
     receipt = result(
         await client.post(
             f"/send_{kind}_msg",
             json={
-                ("group_id" if kind == "group" else "user_id"): int(binding.peer),
+                ("group_id" if kind == "group" else "user_id"): int(peer),
                 "message": [{"type": "text", "data": {"text": text}}],
             },
         )
@@ -73,25 +81,16 @@ def qq_text(text):
     return _QQ_MARKUP.sub(plain, text) or text
 
 
-async def deliver(
-    client, binding, turn, key, trace, still_sending, *, policy, isolated_file
-):
+async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_file):
     mid = key[2]
+    row = binding.contact() if binding.guest else None
     confirmed = 0
     sticker = getattr(turn, "sticker", None)
     only_sticker = sticker and turn.message["content"] == "[表情]"
     for part in () if only_sticker else bubbles(turn.message):
-        if binding.guest:
-            row = binding.contact()
-            if contacts.policy(row) != policy:
-                return False
-            with database() as db:
-                if not db.execute(
-                    "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
-                    key,
-                ).fetchone():
-                    return False
-        ack = await send_part(client, binding, qq_text(part))
+        ack = await send_part(client, binding, qq_text(part), authorize=still_sending)
+        if ack is None:
+            return False
         trace.data.setdefault("acks", []).append(ack)
         trace.stamp("first_ack")
         # SQLite substr counts code points, including one per emoji.
@@ -115,11 +114,11 @@ async def deliver(
                 )
             trace.stamp("first_ack")
     if sticker:
-        with database() as db:
-            if not still_sending(db):
-                return False
         from .qq_stickers import send
 
-        trace.data.setdefault("acks", []).append(await send(client, binding, sticker))
+        ack = await send(client, binding, sticker, authorize=still_sending)
+        if ack is None:
+            return False
+        trace.data.setdefault("acks", []).append(ack)
         trace.stamp("first_ack")
     return True

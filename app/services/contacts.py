@@ -197,15 +197,16 @@ def remember(sid, mid, speaker, text):
                 )
 
 
-def daily_count(db, sid):
+def daily_count(db, sid, now=None):
+    start = (now or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     return db.execute("""WITH ids AS (
         SELECT ? AS id UNION SELECT session FROM person_accounts
         WHERE person=(SELECT person FROM person_accounts WHERE session=?)
     ) SELECT (SELECT count(*) FROM bot_deliveries WHERE session IN ids
-        AND arrived>=unixepoch('now','localtime','start of day','utc'))
+        AND arrived>=?)
         + (SELECT count(*) FROM qq_events WHERE chat IN
         (SELECT chat FROM channel_sessions WHERE id IN ids)
-        AND arrived>=unixepoch('now','localtime','start of day','utc'))""", (sid,sid)).fetchone()[0]
+        AND arrived>=?)""", (sid, sid, start, start)).fetchone()[0]
 
 
 # Chat history and task results require mutual sharing. Daily limits span all accounts.
@@ -358,35 +359,59 @@ def last_activity(db, row, rules):
         return item["token"], item["created"], item["event_id"].startswith("idle:")
 
 
-def due(db, row, now):
-    rules = policy(row)
-    if not rules.enabled or not rules.proactive or not rules.remember or rules.quiet(now):
+def idle_ready(rules, last, now):
+    return (
+        rules.enabled and rules.proactive and not rules.quiet(now)
+        and last is not None and not (rules.wait_reply and last[2])
+        and now.timestamp() - last[1] >= rules.idle * 60
+    )
+
+
+def reminder_anchor(db, row, rules, now):
+    if not rules.remember:
+        return
+    last = last_activity(db, row, rules)
+    if not idle_ready(rules, last, now):
         return
     if row["chat"] == os.getenv("CASPER_QQ_CHAT") and recent_web_greeting(db, now):
         return
-    last = last_activity(db, row, rules)
-    if not last or (rules.wait_reply and last[2]):
-        return
-    if now.timestamp() - last[1] < rules.idle * 60:
-        return
     if db.execute("SELECT 1 FROM qq_inbox WHERE chat=? LIMIT 1", (row["chat"],)).fetchone():
+        return
+    return reminder_id(row, last)
+
+
+def at_limit(db, row, rules, now):
+    if not rules.daily:
+        return False
+    if row["chat"] != os.getenv("CASPER_QQ_CHAT"):
+        return daily_count(db, row["id"], now) >= rules.daily
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    return db.execute(
+        "SELECT count(*) FROM qq_events WHERE chat=? AND event_id LIKE 'idle:%' AND arrived>=?",
+        (row["chat"], start),
+    ).fetchone()[0] >= rules.daily
+
+
+def due(db, row, now):
+    rules = policy(row)
+    base = reminder_anchor(db, row, rules, now)
+    if not base or at_limit(db, row, rules, now):
         return
     if db.execute(
         """SELECT 1 FROM qq_events WHERE chat=? AND arrived>? LIMIT 1""",
         (row["chat"], now.timestamp() - rules.idle * 60),
     ).fetchone():
         return
-    base = reminder_id(row, last)
-    # A skip has no new message to anchor the next opportunity. Only deliberate
-    # skips/drafts may advance; an uncertain delivery must never be retried.
+    # Older builds claimed a receipt even on DailyLimit. Only known non-sends may advance.
     prior = db.execute(
-        """SELECT seq,json_extract(details,'$.error') outcome FROM qq_events
-           WHERE chat=? AND (event_id=? OR event_id GLOB ?) ORDER BY seq DESC LIMIT 1""",
+        """SELECT seq,state,json_extract(details,'$.error') outcome FROM qq_events
+           JOIN qq_receipts USING(account,peer,event_id) WHERE chat=? AND (event_id=? OR event_id GLOB ?) ORDER BY seq DESC LIMIT 1""",
         (row["chat"], base, base + ":next:*"),
     ).fetchone()
-    if prior and prior["outcome"] in {"Skipped","Draft"}:
+    if not prior:
+        return base
+    if prior["state"] == "failed" and prior["outcome"] in {"Skipped", "Draft", "DailyLimit"}:
         return f"{base}:next:{prior['seq']}"
-    return base
 
 
 def reminder_id(row, last):

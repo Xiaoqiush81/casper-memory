@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 
 from .. import qq, qq_account, qq_controls, qq_space, qq_space_actions
 from ..db import database
+from ..qq_delivery import send_text
 from ..services.attachments import attachment_path
 from .actions import Action, Arguments, Result
 
@@ -282,27 +283,13 @@ def offer(text, images, active, files=(), *, chat=None):
         _, scene, peer = target
         body = args["text"]
         async with qq_account.changing, qq_account.connection() as client:
-            await qq.verify_account(client, binding.account)
-            with database() as db:
-                if not authorize(db):
-                    return "收件人设置已变化，未发送。"
-            group = scene == "group"
-            payload = {
-                "group_id" if group else "user_id": int(peer),
-                "message": [{"type": "text", "data": {"text": body.strip()}}],
-            }
-            ack = qq.result(
-                await client.post(
-                    "/send_group_msg" if group else "/send_private_msg", json=payload
-                )
+            ack = await send_text(
+                client, binding.account, scene, peer, body, authorize=authorize
             )
-            return (
-                "QQ 已收到发给「"
-                + ("主号" if peer == binding.peer else "指定会话")
-                + "」的消息。"
-                if ack.get("message_id") is not None
-                else "消息结果未确认，请核对。"
-            )
+            if ack is None:
+                return "收件人设置已变化，未发送。"
+            recipient = "主号" if peer == binding.peer else "指定会话"
+            return f"QQ 已收到发给「{recipient}」的消息。"
 
     async def upload(args, authorize, target, rid):
         item = files[0]

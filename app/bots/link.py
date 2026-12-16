@@ -36,14 +36,8 @@ def parts(message, limit):
 
 def idle_anchor(db, row, claimed=""):
     rules = contacts.policy(row)
-    if not rules.proactive or rules.quiet(datetime.now()):
-        return
     last = contacts.last_owner_reply(db, row["chat"])
-    if (
-        not last
-        or (rules.wait_reply and last[2])
-        or time.time() - last[1] < rules.idle * 60
-    ):
+    if not contacts.idle_ready(rules, last, datetime.now()):
         return
     if db.execute(
         """SELECT 1 FROM bot_deliveries WHERE session=? AND remote<>? AND

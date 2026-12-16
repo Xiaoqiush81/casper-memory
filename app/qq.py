@@ -17,7 +17,6 @@ from . import qq_media
 from .db import database
 from .services.channel_events import group_key
 from .services import contacts, guest_chat, turn_metrics
-from .services.activity import recent_web_greeting
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .qq_delivery import deliver, result as result, send_part, status, verify_account
@@ -306,16 +305,7 @@ def finish_reminder(binding, mid, expected, draft):
             not row
             or row["chat"] != binding.chat
             or contacts.policy(row) != expected
-            or not expected.proactive
-            or expected.quiet(now)
-        ):
-            return "Skipped"
-        last = contacts.last_activity(db, row, expected)
-        if (
-            not last
-            or mid.partition(":next:")[0] != contacts.reminder_id(row, last)
-            or (not binding.guest and recent_web_greeting(db, now))
-            or db.execute("SELECT 1 FROM qq_inbox WHERE chat=?", (binding.chat,)).fetchone()
+            or contacts.reminder_anchor(db, row, expected, now) != mid.partition(":next:")[0]
         ):
             return "Skipped"
         if draft:
@@ -328,36 +318,63 @@ def finish_reminder(binding, mid, expected, draft):
             return "Draft" if saved else "Skipped"
 
 
-async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=None):
-    mid, text = incoming
-    key = (binding.account, binding.peer, mid)
-    arrived = arrived or time.time()
-    trace = turn_metrics.Metrics(max(0, round((time.time() - arrived) * 1000)))
+def claim(binding, key, arrived):
+    """Consume the queued item and reserve its receipt in one transaction."""
+    mid = key[2]
     with database() as db:
-        if not db.execute(
-            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'",
-            (binding.chat,),
-        ).fetchone():
-            db.execute("DELETE FROM qq_inbox WHERE account=? AND peer=? AND event_id=?", key)
-            log.warning("QQ conversation unavailable")
-            return
         db.execute("DELETE FROM qq_inbox WHERE account=? AND peer=? AND event_id=?", key)
-        if (
-            mid.startswith("idle:")
-            and not binding.guest
-            and recent_web_greeting(db, datetime.now())
-        ):
-            return
+        if not db.execute(
+            "SELECT 1 FROM active_conversations WHERE id=? AND source='local'", (binding.chat,)
+        ).fetchone():
+            log.warning("QQ conversation unavailable")
+            return False
+        if mid.startswith("idle:"):
+            # Temporary blocks must not consume the receipt for this conversation.
+            row = contacts.settings(db, binding.account, binding.scene, binding.peer)
+            if not row or row["chat"] != binding.chat or time.time() - arrived > 300:
+                return False
+            rules = contacts.policy(row)
+            now = datetime.now()
+            if (contacts.reminder_anchor(db, row, rules, now) != mid.partition(":next:")[0]
+                    or contacts.at_limit(db, row, rules, now)):
+                return False
         if not db.execute(
             "INSERT OR IGNORE INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,?,'generating')",
             key,
         ).rowcount:
-            return
+            return False
 
         db.execute(
             "INSERT INTO qq_events(account,peer,event_id,chat,arrived) VALUES(?,?,?,?,?)",
             (*key, binding.chat, arrived),
         )
+        return True
+
+
+async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=None):
+    mid, text = incoming
+    key = (binding.account, binding.peer, mid)
+    idle = mid.startswith("idle:")
+    arrived = arrived or time.time()
+    trace = turn_metrics.Metrics(max(0, round((time.time() - arrived) * 1000)))
+    if not claim(binding, key, arrived):
+        return
+    policy = None
+
+    def current(db, state):
+        if not db.execute(
+            "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state=?",
+            (*key, state),
+        ).fetchone():
+            return False
+        if not binding.guest:
+            return binding == owner()
+        row = contacts.settings(db, binding.account, binding.scene, binding.peer)
+        return bool(row and row["chat"] == binding.chat and row["enabled"]
+                    and (policy is None or contacts.policy(row) == policy))
+
+    def generating(db):
+        return current(db, "generating")
 
     def mark(state, *, delivered=None):
         # A recall or cancellation that claimed the receipt first must stay terminal.
@@ -390,12 +407,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         if not progress(phase) or not read(binding.account).progress:
             return
         try:
-            if binding.guest and contacts.policy(binding.contact()) != policy:
-                return
-        except ValueError:
-            return
-        try:
-            await send_part(client, binding, turn_metrics.PROGRESS[phase])
+            await send_part(client, binding, turn_metrics.PROGRESS[phase], authorize=generating)
         except (ValueError, KeyError, TypeError, httpx.HTTPError):
             log.warning("QQ progress update not confirmed")
 
@@ -408,6 +420,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 client,
                 binding,
                 "小家这个窗口还有待回复的消息，请先处理。这条没有执行。",
+                authorize=generating,
             )
             mark("failed")
             return
@@ -420,43 +433,20 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             if kind in ("text", "unverified"):
                 text += "\n[附件资料，仅供参考]\n" + value
         try:
-            if binding.guest or isolated_file or mid.startswith("idle:"):
+            if binding.guest or isolated_file or idle:
                 row = binding.contact()
                 policy = contacts.policy(row)
+                if binding.guest and not idle and policy.daily:
+                    with database() as db:
+                        count = contacts.daily_count(db, row["id"])
+                    if count > policy.daily:
+                        trace.data["error"] = "DailyLimit"
+                        mark("failed")
+                        return
                 if binding.scene == "group" and policy.trigger == "observe":
                     mark("failed")
                     return
-                with database() as db:
-                    count = contacts.daily_count(db, row["id"]) if binding.guest else db.execute(
-                        """SELECT count(*) FROM qq_events WHERE chat=?
-                        AND (? OR event_id LIKE 'idle:%')
-                        AND arrived>=unixepoch('now','localtime','start of day','utc')""",
-                        (binding.chat, binding.guest),
-                    ).fetchone()[0]
-                if (
-                    policy.daily
-                    and count > policy.daily
-                    and (binding.guest or mid.startswith("idle:"))
-                ):
-                    trace.data["error"] = "DailyLimit"
-                    mark("failed")
-                    return
-                speaker = "群成员" if binding.scene == "group" else "好友"
-                if mid.startswith("idle:"):
-                    if time.time() - arrived > 300:
-                        mark("failed")
-                        return
-                    with database() as db:
-                        previous = contacts.last_activity(db, row, policy)
-                    if (
-                        not policy.proactive
-                        or policy.quiet(datetime.now())
-                        or not previous
-                        or mid.partition(":next:")[0] != contacts.reminder_id(row, previous)
-                    ):
-                        mark("failed")
-                        return
-                    speaker = "定时提醒"
+                speaker = "定时提醒" if idle else ("群成员" if binding.scene == "group" else "好友")
                 if binding.guest or isolated_file:
                     if (
                         not isolated_file
@@ -494,31 +484,21 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 if contacts.delegated(incoming[1]):
                     trace.notify = notify
 
-                def active(db):
-                    return (
-                        binding == owner()
-                        and db.execute(
-                            "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='generating'",
-                            key,
-                        ).fetchone()
-                        is not None
-                    )
-
                 turn = await run_turn(
                     binding.chat,
                     text,
                     channel="qq",
                     attachment_ids=files,
-                    action_active=active,
+                    action_active=generating,
                     reference=owner_quote(binding, quote) if quote else None,
                 )
         except InputTooLong:
             trace.data["error"] = "InputTooLong"
-            await send_part(client, binding, "这条消息太长了，还没执行。请拆成几条再发。")
+            await send_part(client, binding, "这条消息太长了，还没执行。请拆成几条再发。", authorize=generating)
             mark("failed")
             return
 
-        if mid.startswith("idle:"):
+        if idle:
             outcome = finish_reminder(binding, mid, policy, None if binding.guest else turn.draft)
             if outcome:
                 trace.data["error"] = outcome
@@ -530,14 +510,10 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             return
         trace.data.pop("phase", None)
         failure = "unknown"
-        def still_sending(db):
-            return binding == owner() and db.execute(
-                "SELECT 1 FROM qq_receipts WHERE account=? AND peer=? AND event_id=? AND state='sending'",
-                key,
-            ).fetchone()
-
-        if not await deliver(client, binding, turn, key, trace, still_sending,
-                             policy=policy if binding.guest else None, isolated_file=isolated_file):
+        if not await deliver(
+            client, binding, turn, key, trace, lambda db: current(db, "sending"),
+            isolated_file=isolated_file,
+        ):
             mark("failed")
             return
         trace.stamp("sent")

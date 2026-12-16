@@ -48,7 +48,10 @@ def binding(tmp_path, monkeypatch):
         return SupervisedReply(ProviderReply("你好🐷\n[[BUBBLE]]\n[CQ:at,qq=all]", "demo", "test"))
 
     monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
-    return qq.Binding("10001", "10002", create_conversation("QQ test")["id"])
+    bound = qq.Binding("10001", "10002", create_conversation("QQ test")["id"])
+    for key in ("account", "peer", "chat"):
+        monkeypatch.setenv("CASPER_QQ_" + key.upper(), getattr(bound, key))
+    return bound
 
 
 def test_private_text_only():
@@ -1412,3 +1415,126 @@ def test_text_ack_survives_attachment_timeout(binding, monkeypatch):
     assert recent_history(binding.chat)[-1]["content"] == "收到🐷"
     with database() as db:
         assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "unknown"
+
+
+@pytest.mark.parametrize("during_login", [False, True])
+def test_owner_recall_between_bubbles(binding, monkeypatch, during_login):
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    assert qq.bind_owner()
+    sent = []
+
+    def request(req):
+        if req.url.path == "/get_login_info":
+            data = {"user_id": 10001}
+        else:
+            sent.append(req)
+            data = {"message_id": len(sent)}
+        if len(sent) == 1 and (req.url.path == "/get_login_info") == during_login:
+            qq.recall_notice(EVENT | {"notice_type": "friend_recall"}, binding.account)
+        return httpx.Response(200, json=dict(status="ok", retcode=0, data=data))
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="http://test", transport=httpx.MockTransport(request)
+        ) as client:
+            await qq.handle(binding, qq.route(binding, EVENT)[1], client)
+
+    asyncio.run(run())
+    assert len(sent) == 1
+    assert recent_history(binding.chat)[-1]["content"] == "你好🐷"
+    with database() as db:
+        assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "failed"
+
+
+def test_daily_limit_does_not_spend_tomorrows_reminder(binding, monkeypatch):
+    from datetime import datetime, timedelta
+    from app import channel_routes
+    from app.services import contacts
+    from app.services.conversation_history import save_reply
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_CHAT", binding.chat)
+    assert qq.bind_owner()
+    channel_routes.owner_activity(
+        contacts.Policy(
+            alias="主号",
+            proactive=True,
+            wait_reply=False,
+            idle=15,
+            start=0,
+            end=24,
+            daily=1,
+        )
+    )
+    save_reply(binding.chat, "你好", {"proactive": True}, [])
+    now = datetime.now().replace(hour=12)
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=?", (now.timestamp() - 3600,))
+        row = contacts.settings(db, binding.account, binding.scene, binding.peer)
+        mid = contacts.due(db, row, now)
+        assert mid
+
+        def event(key, state, details):
+            db.execute(
+                "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,?,?)",
+                (binding.account, binding.peer, key, state),
+            )
+            db.execute(
+                "INSERT INTO qq_events(account,peer,event_id,chat,arrived,details) VALUES(?,?,?,?,?,?)",
+                (
+                    binding.account,
+                    binding.peer,
+                    key,
+                    binding.chat,
+                    now.timestamp() - 1800,
+                    json.dumps(details),
+                ),
+            )
+
+        event("idle:prior", "sent", {})
+        assert contacts.due(db, row, now) is None
+        tomorrow = now + timedelta(days=1)
+        assert contacts.due(db, row, tomorrow) == mid
+        # Receipts written by older installations must recover too.
+        event(mid, "failed", {"error": "DailyLimit"})
+        next_id = contacts.due(db, row, tomorrow)
+        assert next_id.startswith(mid + ":next:")
+        event(next_id, "unknown", {})
+        assert contacts.due(db, row, tomorrow) is None
+
+
+def test_idle_limit_rechecked_after_queueing(binding):
+    import time
+    from app import channel_routes
+    from app.services import contacts
+    from app.services.conversation_history import save_reply
+
+    assert qq.bind_owner()
+    channel_routes.owner_activity(
+        contacts.Policy(alias="主号", proactive=True, idle=15, start=0, end=24, daily=1)
+    )
+    save_reply(binding.chat, "你好", {}, [])
+    with database() as db:
+        db.execute("UPDATE messages SET created_at=created_at-3600")
+    _, mid = contacts.reminders(binding.account)[0]
+    key = (binding.account, binding.peer, mid)
+    qq.enqueue(binding, (mid, "test"))
+    with database() as db:
+        db.execute(
+            "INSERT INTO qq_receipts(account,peer,event_id,state) VALUES (?,?,'idle:prior','sent')",
+            key[:2],
+        )
+        db.execute(
+            "INSERT INTO qq_events(account,peer,event_id,chat,arrived) VALUES(?,?,'idle:prior',?,unixepoch())",
+            (*key[:2], binding.chat),
+        )
+    assert not qq.claim(binding, key, time.time())
+    with database() as db:
+        assert not db.execute("SELECT 1 FROM qq_inbox").fetchone()
+        assert not db.execute(
+            "SELECT 1 FROM qq_receipts WHERE event_id=?", (mid,)
+        ).fetchone()
+        db.execute("UPDATE qq_events SET arrived=arrived-172800")
+    assert contacts.reminders(binding.account)[0][1] == mid
+    qq.enqueue(binding, (mid, "test"))
+    assert qq.claim(binding, key, time.time())
