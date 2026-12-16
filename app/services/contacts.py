@@ -343,8 +343,10 @@ def delegated(text):
 
 
 def task_result(db, sid, rules):
-    if not rules.workspace:
+    """Owners query only their bound session. Collaborators may opt into sharing."""
+    if rules is not None and not rules.workspace:
         return "还没有指定协作项目。"
+    scope = (sid, sid if rules is not None else None)
     running = db.execute(
         f"""WITH ids AS ({_SHARED_SESSIONS})
         SELECT phase,arrived FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
@@ -352,10 +354,10 @@ def task_result(db, sid, rules):
         JOIN qq_receipts r USING(account,peer,event_id) WHERE r.state='generating'
         AND e.chat IN (SELECT chat FROM channel_sessions WHERE id IN ids)
         AND json_extract(e.details,'$.phase') IS NOT NULL""",
-        (sid, sid),
+        scope,
     ).fetchone()
     if running:
-        stage = {"waiting": "正在等待工作区", "running": "正在执行", "command": "已运行命令",
+        stage = {"preparing": "正在准备委派", "waiting": "正在等待工作区", "running": "正在执行", "command": "已运行命令",
                  "changed": "已写入改动", "review": "正在核对结果", "git": "正在处理提交或推送"}
         elapsed = max(0, int(time.time() - running[1]))
         return f"{stage.get(running[0], '正在处理')}，已用 {elapsed // 60} 分 {elapsed % 60} 秒。结果会发回原会话。"
@@ -364,12 +366,26 @@ def task_result(db, sid, rules):
         SELECT json_extract(payload,'$.event.text') FROM bot_deliveries
         WHERE session IN ids AND state='queued'
         UNION ALL SELECT body FROM qq_inbox WHERE chat IN
-        (SELECT chat FROM channel_sessions WHERE id IN ids)""", (sid, sid)
+        (SELECT chat FROM channel_sessions WHERE id IN ids)""", scope
     )
     count = sum(delegated(r[0] or "") for r in queued)
     if count:
         return f"还有 {count} 项委派正在排队。"
 
+    if rules is None:
+        last = db.execute("""
+            SELECT state,arrived FROM bot_deliveries WHERE session=?
+            AND (phase IS NOT NULL OR json_extract(metrics,'$.delegation'))
+            UNION ALL SELECT r.state,e.arrived FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
+            JOIN channel_sessions s ON e.chat=s.chat WHERE s.id=? AND json_extract(e.details,'$.delegation')
+            ORDER BY arrived DESC LIMIT 1""", (sid, sid)).fetchone()
+        if not last:
+            return "当前私聊没有正在处理或排队的委派。"
+        when = datetime.fromtimestamp(last["arrived"]).strftime("%m-%d %H:%M")
+        state = {"sent": "回复已发出，执行结果请看当时的回复。", "sending": "正在发送回复。",
+                 "expired": "权限已变更或任务已过期，结果未确认。",
+                 "failed": "处理或发送失败，请先核对执行结果。"}.get(last["state"], "结果待核对。")
+        return f"本次私聊最近的委派（{when}）{state}"
     if not rules.remember:
         return "聊天记录已关闭，没有保留委派结果。"
     report = db.execute(

@@ -17,12 +17,19 @@ from .services import checkouts, contacts
 router = APIRouter(prefix="/api/channels/people")
 
 
+class AttachmentAccess(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    media: bool = False
+    files: bool = False
+
+
 class Person(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     id: str = ""
     alias: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
     accounts: dict[str, str] = Field(min_length=1, max_length=3)
+    attachments: dict[Literal["telegram", "discord"], AttachmentAccess] = Field(default_factory=dict)
     enabled: bool = False
     remember: bool = True
     shared: bool = False
@@ -70,6 +77,7 @@ def people():
                 dict(
                     id=row["person"],
                     accounts={},
+                    attachments={},
                     shared=bool(row["shared"]),
                     **contacts.policy(row).model_dump(
                         include=set(Person.model_fields) - {"id", "shared", "accounts"}
@@ -78,6 +86,8 @@ def people():
             )
             if kind:
                 person["accounts"][kind] = row["peer"]
+                if kind in ("telegram", "discord"):
+                    person["attachments"][kind] = contacts.policy(row).model_dump(include={"media", "files"})
             else:
                 person["offline"] = True
             person["enabled"] &= bool(row["enabled"])
@@ -152,7 +162,9 @@ def save(data: Person):
                 raise HTTPException(409, "该账号已被使用，不能重复关联")
             try:
                 base = contacts.policy(row).model_dump() if row else {}
-                base.update(data.model_dump(exclude={"id", "shared", "accounts"}))
+                base.update(data.model_dump(exclude={"id", "shared", "accounts", "attachments"}))
+                if kind in data.attachments:
+                    base.update(data.attachments[kind].model_dump())
                 cls = contacts.NewContact if kind == "qq" else contacts.ChannelContact
                 sid = contacts.upsert(
                     account,

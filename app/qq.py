@@ -415,9 +415,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
     failure = "failed"
     try:
         # HTTP and WS may be attached to different accounts. Never send as a different user.
-        if binding.guest and binding.scene == "friend" and not refs and text.strip() == "/任务":
+        if binding.scene == "friend" and not refs and text.strip() == "/任务":
             row = binding.contact()
-            policy = contacts.policy(row)
+            policy = contacts.policy(row) if binding.guest else None
             trace.data["query"] = True
             with database() as db:
                 answer = contacts.task_result(db, row["id"], policy)
@@ -442,9 +442,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         isolated_file = any(kind == "unverified" for kind, _ in extra)
         if isolated_file and files:
             text += "\n[本轮单独阅读明文附件，其余附件未载入。]"
-        for kind, value in extra:
-            if kind in ("text", "unverified"):
-                text += "\n[附件资料，仅供参考]\n" + value
+        excerpts = [value for kind, value in extra if kind in ("text", "unverified")]
+        if not binding.guest and not isolated_file and excerpts:
+            text += "\n[附件资料，仅供参考]\n" + "\n".join(excerpts)
         try:
             if binding.guest or isolated_file or idle:
                 row = binding.contact()
@@ -475,6 +475,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         speaker,
                         [v for k, v in extra if k == "image"],
                         isolated_file=isolated_file,
+                        excerpts=excerpts,
                         quote=quote,
                         progress=progress,
                     )
@@ -495,6 +496,15 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     return
             else:
                 if contacts.delegated(incoming[1]):
+                    from .services.codex_worker import configured_worker_mode
+
+                    if configured_worker_mode("qq") == "disabled":
+                        await send_part(client, binding, "QQ 主号的电脑委派已关闭，这条没有执行。", authorize=generating)
+                        mark("failed")
+                        return
+                    trace.data["delegation"] = True
+                    if not progress("preparing"):
+                        return
                     trace.notify = notify
 
                 turn = await run_turn(
@@ -705,7 +715,7 @@ async def listen(*, http_port=3000, ws_port=3001):
                                     not rules or rules.media,
                                     not rules or rules.files,
                                 )
-                                if target.guest and target.scene == "friend" and item[1] == "/任务" and not refs:
+                                if target.scene == "friend" and item[1].strip() == "/任务" and not refs:
                                     try:
                                         await handle(target, item, client)
                                     except Exception as exc:

@@ -18,8 +18,8 @@ def waiting(db):
         SELECT q.seq,q.event_id,q.peer,q.arrived,q.body,s.alias,s.id FROM qq_inbox q
         JOIN channel_sessions s ON q.chat=s.chat AND q.account=s.account AND q.peer=s.peer
         JOIN channel_policy p ON s.id=p.session
-        WHERE s.account=? AND s.scene='friend' AND s.enabled AND s.chat<>?
-        AND json_extract(p.options,'$.workspace')!='' ORDER BY q.seq""",
+        WHERE s.account=? AND s.scene='friend' AND s.enabled
+        AND (s.chat=? OR json_extract(p.options,'$.workspace')!='') ORDER BY q.seq""",
         (owner.account, owner.chat),
     )
     for r in rows:
@@ -36,7 +36,7 @@ def jobs():
             FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
             JOIN channel_sessions s ON e.chat=s.chat
             WHERE e.account=? AND r.state='generating'
-              AND json_extract(e.details,'$.phase') IN ('waiting','running','command','changed','review','git') ORDER BY e.seq""",
+              AND json_extract(e.details,'$.phase') IN ('preparing','waiting','running','command','changed','review','git') ORDER BY e.seq""",
             (qq.owner().account,),
         )
         result = [{**dict(r), "key": "job-" + str(r["seq"])} for r in active]

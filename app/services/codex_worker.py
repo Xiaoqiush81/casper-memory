@@ -58,11 +58,20 @@ class CodexWorker:
         return WorkerReport(result.content, result.thread_id, result.usage)
 
 
-def owner_write_dirs(channel: str, mode: str) -> tuple[Path, ...]:
-    if channel != "qq" or mode != "workspace-write":
-        return ()
+def available_write_dirs() -> tuple[Path, ...]:
+    """Local allowlist. Never accept a directory supplied only by a remote panel."""
     paths = (Path(s.strip()) for s in os.getenv("CASPER_QQ_CODEX_WRITE_DIRS", "").split(os.pathsep))
     return tuple(dict.fromkeys(p.resolve() for p in paths if p.is_absolute() and p.is_dir()))
+
+
+def owner_write_dirs(channel: str, mode: str, selected=()) -> tuple[Path, ...]:
+    if mode != "workspace-write":
+        return ()
+    if channel == "qq":
+        return available_write_dirs()
+    if channel not in {"telegram", "discord"} or not selected:
+        return ()
+    return tuple(path for path in available_write_dirs() if str(path) in selected)
 
 
 def configured_worker_mode(channel: str) -> str:

@@ -54,6 +54,25 @@ def binding(tmp_path, monkeypatch):
     return bound
 
 
+def test_owner_status_without_model(binding, monkeypatch):
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    assert qq.bind_owner()
+    sent = []
+
+    async def check():
+        async with local_client(sent) as client:
+            await qq.handle(binding, ("1", "/任务"), client)
+            assert "没有正在处理" in sent[-1]
+            assert qq.claim(binding, (binding.account, binding.peer, "2"), 123)
+            with database() as db:
+                db.execute("update qq_events set details=? where event_id='2'", (json.dumps({"phase": "running"}),))
+            await qq.handle(binding, ("3", "/任务"), client)
+            assert "正在执行" in sent[-1]
+            assert not recent_history(binding.chat)
+
+    asyncio.run(check())
+
+
 def test_private_text_only():
     binding = qq.Binding("10001", "10002", "chat")
     assert qq.route(binding, EVENT)[1] == ("-17", "在吗")

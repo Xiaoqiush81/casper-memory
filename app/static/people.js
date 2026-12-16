@@ -62,6 +62,18 @@ function person(host,data,item={}){
     input.pattern="[1-9][0-9]{0,19}";
     return [kind,input];
   });
+  const access=[];
+  for(const [kind,peer] of peers){
+    if(kind==="qq")continue;
+    const name=kind==="telegram"?"Telegram":"Discord";
+    const media=field(name+" · 允许看图",!!item.attachments?.[kind]?.media,"checkbox");
+    const files=field(name+" · 允许读文本",!!item.attachments?.[kind]?.files,"checkbox");
+    const sync=()=>{media.parentElement.hidden=files.parentElement.hidden=!peer.value.trim();};
+    peer.addEventListener("input",sync);
+    sync();
+    access.push([kind,media,files]);
+  }
+  form.append(el("small","QQ 附件权限在 QQ 联系人里设置。TG / DC 每次最多 4 个附件，每个最多 16 MB。文本只读前 3000 字，附件内容不作为派工指令。"));
   const enabled=field("允许私聊",!!item.enabled,"checkbox");
   const remember=field("保留聊天记录",item.remember??true,"checkbox");
   const shared=field("让这些账号共用最近的私聊记录",!!item.shared,"checkbox");
@@ -96,6 +108,7 @@ function person(host,data,item={}){
     save.disabled=true;
     try{
       await api(base,{method:"PUT",body:JSON.stringify({id:item.id||"",alias:alias.value,note:bio.value,
+        attachments:Object.fromEntries(access.filter(([k])=>accounts[k]).map(([k,m,f])=>[k,{media:m.checked,files:f.checked}])),
         accounts,enabled:enabled.checked,remember:remember.checked,shared:shared.checked,
         days:+days.value,daily:+daily.value,...permissions})});
       await showPeople(host,"人物已保存");

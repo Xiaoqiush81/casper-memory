@@ -1,4 +1,4 @@
-import {showPeople} from "./people.js?v=127";
+import {showPeople} from "./people.js?v=132";
 import {api} from "./ui.js";
 import {button,el} from "./channel_ui.js?v=127";
 
@@ -26,12 +26,14 @@ function group(card,item,save){
   Object.assign(days,{min:1,max:365});
   const daily=input(form,"每天最多回应几次","number",item.daily??30);
   Object.assign(daily,{min:0,max:500});
+  const media=input(form,"允许看群里的图片","checkbox",!!item.media);
+  const files=input(form,"允许读群里的文本附件","checkbox",!!item.files);
   const enabled=input(form,"允许回应群内的 @","checkbox",!!item.enabled);
   const submit=el("button","保存群聊","ghost");
-  form.append(el("small","填 0 不限次数。只记住点名机器人的文字，不用主号记忆，也不能委派电脑任务。"),submit);
+  form.append(el("small","填 0 不限次数。只处理点名机器人的消息。每次最多 4 个附件，文本每份读前 3000 字。不用主号记忆，不能委派电脑任务。"),submit);
   form.onsubmit=e=>{
     e.preventDefault();
-    save("/group",{peer:peer.value.trim(),alias:alias.value.trim(),days:+days.value,daily:+daily.value,enabled:enabled.checked},submit);
+    save("/group",{peer:peer.value.trim(),alias:alias.value.trim(),days:+days.value,daily:+daily.value,enabled:enabled.checked,media:media.checked,files:files.checked},submit);
   };
   if(item.id){
     const remove=button("删除群聊登记",()=>{
@@ -84,6 +86,7 @@ function render(bot,host){
   const data={...p};
   const switches={};
   let worker;
+  const directories=[];
   const hours={};
   if(bot.bound){
     switches.media=input(form,"主号私聊收发图片和附件","checkbox",p.media);
@@ -106,7 +109,19 @@ function render(bot,host){
       worker.add(new Option(text,value,false,value===p.worker));
     }
     label.append(worker);
-    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务请以 /委派 开头。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
+    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务用 /委派 加空格，发 /任务 可直接查进度。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
+  }
+  if(worker && bot.directories?.length){
+    const extra=el("details",null,"qqCard"), list=el("div",null,"botForm");
+    extra.append(el("summary","主号可额外写入的目录"),list);
+    list.append(el("small","只对本平台主号的 /委派 生效。勾选盘符将允许写入整盘，好友和群聊不继承。改为只读或关闭并保存会清除选择。"));
+    for(const path of bot.directories){
+      directories.push([path,input(list,path,"checkbox",p.write_dirs?.includes(path))]);
+    }
+    const sync=()=>{extra.hidden=worker.value!=="workspace-write";};
+    worker.addEventListener("change",sync);
+    sync();
+    form.append(extra);
   }
   const submit=el("button","保存 "+name+" 设置","ghost");
   form.onsubmit=e=>{
@@ -114,6 +129,7 @@ function render(bot,host){
     for(const [k,v] of Object.entries(switches))data[k]=v.checked;
     for(const [k,v] of Object.entries(hours))data[k]=+v.value;
     if(worker)data.worker=worker.value;
+    data.write_dirs=data.worker==="workspace-write"?directories.filter(([,box])=>box.checked).map(([path])=>path):[];
     data.enabled=enabled.checked;
     save("",data,submit);
   };

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..db import database
 from ..services import contacts
+from ..services.codex_worker import available_write_dirs
 from . import configured_bots
 from .link import Link
 from .transport import Discord, Telegram
@@ -57,6 +58,7 @@ def get(kind):
 @router.get("")
 async def status():
     result = []
+    directories = list(map(str, available_write_dirs()))
     with database() as db:
         for kind, link in list(links.items()):
             cfg = db.execute(
@@ -82,6 +84,7 @@ async def status():
             preferences = Options(
                 enabled=bool(cfg["enabled"]),
                 worker=cfg["worker"],
+                write_dirs=[d for d in json.loads(cfg["write_dirs"]) if d in directories],
                 media=bool(cfg["media"]),
                 actions=bool(cfg["actions"]),
                 progress=bool(cfg["progress"]),
@@ -94,6 +97,7 @@ async def status():
             result.append(
                 {
                     "kind": kind,
+                    "directories": directories if cfg["peer"] else [],
                     "id": link.bot_id,
                     "name": link.username,
                     "online": link.online,
@@ -107,7 +111,7 @@ async def status():
                             "peer": g["peer"],
                             "alias": g["alias"],
                             "enabled": bool(g["enabled"]),
-                            **contacts.policy(g).model_dump(include={"daily", "days"}),
+                            **contacts.policy(g).model_dump(include={"daily", "days", "media", "files"}),
                         }
                         for g in groups
                     ],
@@ -133,7 +137,7 @@ async def unlink(kind: str):
             """UPDATE channel_sessions SET enabled=0 WHERE account=?""", (link.account,)
         )
         db.execute(
-            """UPDATE bot_links SET owner_session=NULL, actions=0,worker='disabled',
+            """UPDATE bot_links SET owner_session=NULL, actions=0,worker='disabled',write_dirs='[]',
             revision=revision+1 WHERE account=?""",
             (link.account,),
         )
@@ -148,6 +152,7 @@ class Options(BaseModel):
     enabled: bool
     actions: bool
     worker: Literal["disabled", "read-only", "workspace-write"]
+    write_dirs: list[str] = Field(default_factory=list)
     progress: bool
     media: bool
     proactive: bool = False
@@ -161,6 +166,10 @@ class Options(BaseModel):
 @router.put("/{kind}")
 async def save(kind: str, data: Options):
     link = get(kind)
+    if data.write_dirs and (
+        data.worker != "workspace-write" or set(data.write_dirs) - set(map(str, available_write_dirs()))
+    ):
+        raise HTTPException(400, "只能在可修改工作区模式下选择本机已开放的目录")
     if data.proactive and data.start == data.end:
         raise HTTPException(400, "全天请填 0 到 24，起止小时不能一样")
     if not link.config()["owner_session"] and (
@@ -170,8 +179,8 @@ async def save(kind: str, data: Options):
     with database() as db:
         db.execute(
             """UPDATE bot_links SET enabled=:enabled,actions=:actions,worker=:worker,
-            progress=:progress,media=:media,revision=revision+1 WHERE account=:account""",
-            dict(data.model_dump(), account=link.account),
+            progress=:progress,media=:media,write_dirs=:write_dirs,revision=revision+1 WHERE account=:account""",
+            dict(data.model_dump(), account=link.account, write_dirs=json.dumps(data.write_dirs)),
         )
         db.execute(
             """UPDATE channel_policy SET options=json_patch(options,?)
@@ -193,6 +202,8 @@ class Room(BaseModel):
     peer: str
     alias: str
     enabled: bool
+    media: bool = False
+    files: bool = False
     days: int = 30
     daily: int = 30
 

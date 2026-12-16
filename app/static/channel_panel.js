@@ -3,7 +3,7 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=131";
+import { showBots } from "./bots.js?v=132";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -81,7 +81,7 @@ async function jobs(){
     host.hidden=!data.length;
     host.replaceChildren(...data.map(job=>{
       const card=el("article",null,"qqCard");
-      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果",git:"核对并交付 Git 改动"}[job.phase];
+      const phase={queued:"消息排队",preparing:"准备委派",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果",git:"核对并交付 Git 改动"}[job.phase];
       card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
       if(["waiting","queued"].includes(job.phase)) card.append(button("取消等待",async e=>{
         if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
@@ -406,7 +406,7 @@ function contacts(data) {
     peers.append(card);
   }
   if (!data.contacts.length) peers.append(el("small","尚未绑定 QQ 会话"));
-  $("#qqAccount").replaceChildren(el("p","主号电脑权限 · "+({"workspace-write":"工作区读写","read-only":"只读",disabled:"关闭"}[data.mode])),
+  $("#qqAccount").replaceChildren(el("p","主号可发 /任务 查进度 · 电脑权限 · "+({"workspace-write":"工作区读写","read-only":"只读",disabled:"关闭"}[data.mode])),
     el("small","最近核对账号 · "+when(data.checked)),el("small","只显示近 30 天诊断，不含聊天正文。"));
 }
 async function refresh(full=false) {

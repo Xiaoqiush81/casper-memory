@@ -13,6 +13,7 @@ from ..services.attachments import (
     MAX_UPLOAD_BYTES,
     TYPES,
     attachment_path,
+    image_name,
     save_attachment,
 )
 
@@ -191,6 +192,32 @@ async def bounded(response):
         data.write(chunk)
     data.seek(0)
     return data
+
+
+def guest_media_type(event, rules):
+    mime = TYPES.get(Path(event.name).suffix.lower())
+    if not mime or event.size > MAX_UPLOAD_BYTES:
+        raise ValueError("附件类型或大小不支持")
+    image = mime.startswith("image/")
+    if not (rules.media if image else rules.files):
+        raise PermissionError("这个会话还没开启" + ("看图" if image else "读取文本附件") + "，这组消息没有交给模型。")
+    return image
+
+
+def guest_content(stream, image):
+    """No persistent home attachment IDs for guests."""
+    from ..services.animation import frames
+
+    data = stream.read(MAX_UPLOAD_BYTES + 1)
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError("附件为空或超出限制")
+    if image:
+        image_name(data)
+        return frames(data)
+    text = data.decode("utf-8-sig")
+    if "\x00" in text:
+        raise ValueError("不是文本")
+    return text[:3000] + ("（仅节选前 3000 字）" if len(text) > 3000 else "")
 
 
 async def store_media(adapter, event):

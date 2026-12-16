@@ -1,0 +1,1 @@
+ALTER TABLE bot_links ADD COLUMN write_dirs TEXT NOT NULL DEFAULT '[]';

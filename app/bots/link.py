@@ -14,7 +14,7 @@ from ..db import database
 from ..services import contacts, guest_chat, runtime, turn_metrics
 from ..services.conversation_history import confirm_text
 from ..services.reply_style import bubbles
-from .transport import Incoming, store_media
+from .transport import Incoming, guest_content, guest_media_type, store_media
 
 log = logging.getLogger(__name__)
 
@@ -209,7 +209,7 @@ class Link:
             ):
                 return
             sid = row["id"]
-            query = not owner and not event.group and not event.media and event.text.strip() == "/任务"
+            query = not event.group and not event.media and event.text.strip() == "/任务"
             if not owner and not query:
                 daily = contacts.policy(row).daily
                 if daily and contacts.daily_count(db, sid) >= daily:
@@ -225,7 +225,7 @@ class Link:
                 return
             if query:
                 rules = contacts.policy(row)
-                answer = contacts.task_result(db, sid, rules)
+                answer = contacts.task_result(db, sid, None if owner else rules)
         if not query:
             return self.wake(sid)
 
@@ -381,21 +381,37 @@ class Link:
         if not event and not anchor:
             await send("绑定好啦。这里可以直接跟爸爸聊天了。")
             return "sent", {}
-        files = []
+        files, images, excerpts = [], [], []
         if event and event.media:
-            if guest or not cfg["media"]:
+            if not guest and not cfg["media"]:
                 await send("这里暂时只接收文字。")
                 return "skipped", {}
             if len(event.media) > 4:
                 await send("这组附件超过 4 个，请分批发给我。")
                 return "skipped", {}
+            if guest:
+                access = contacts.policy(row)
+                try:
+                    image_flags = [guest_media_type(item, access) for item in event.media]
+                except PermissionError as exc:
+                    await send(str(exc))
+                    return "skipped", {}
+                except ValueError:
+                    await send("请发图片或文本附件，每个最大 16 MB。")
+                    return "skipped", {}
             try:
-                for item in event.media:
+                for i, item in enumerate(event.media):
                     with database() as db:
                         if not valid(db):
                             return "skipped", {}
-                    files.append(await store_media(self.adapter, item))
+                    if guest:
+                        stream = await self.adapter.download(item)
+                        value = await asyncio.to_thread(guest_content, stream, image_flags[i])
+                        (images if image_flags[i] else excerpts).append(value)
+                    else:
+                        files.append(await store_media(self.adapter, item))
             except (
+                aiohttp.ClientError,
                 TimeoutError,
                 ValueError,
                 OSError,
@@ -406,6 +422,7 @@ class Link:
                 await send("这组附件没读全，暂时没交给模型。请发图片或文本文件，每个最大 16 MB。")
                 return "failed", {}
         text = (event.text.strip() or "请看看这些附件。") if event else ""
+        guest_files = {"images": images, "excerpts": excerpts} if images or excerpts else {}
         trace = turn_metrics.Metrics(
             max(0, round((time.time() - job["arrived"]) * 1000))
         )
@@ -423,7 +440,9 @@ class Link:
         async def notify(phase):
             if not trace.should_report(phase):
                 return
-            if guest and phase in ("command", "changed", "git") and not record_phase(phase):
+            if not record_phase(phase):
+                if phase == "running":
+                    raise ValueError("委派权限已变化")
                 return
             trace.data["phase"] = phase
             if cfg["progress"]:
@@ -431,6 +450,10 @@ class Link:
                     await send(turn_metrics.PROGRESS[phase])
                 except Exception:  # noqa: BLE001 - progress is best effort
                     log.warning("%s progress unavailable", self.kind)
+            if phase == "running":
+                with database() as db:
+                    if not valid(db):
+                        raise ValueError("委派权限已变化")
 
         token = turn_metrics.current.set(trace)
         try:
@@ -452,7 +475,7 @@ class Link:
             elif group:
                 key = f"group:{peer}:{event.sender}:{remote}"
                 turn = await guest_chat.guest_turn(
-                    row, key, text, "群成员 " + event.sender
+                    row, key, text, "群成员 " + event.sender, **guest_files
                 )
             elif guest:
                 rules = contacts.policy(row)
@@ -464,7 +487,7 @@ class Link:
                     trace.notify = notify
 
                 turn = await guest_chat.guest_turn(
-                    row, "dm:" + remote, text, "好友", progress=record_phase
+                    row, "dm:" + remote, text, "好友", progress=record_phase, **guest_files
                 )
                 if turn is None:
                     return "skipped", {}
@@ -474,6 +497,9 @@ class Link:
                     await send("这个账号的电脑委派还没开，可以在小家渠道管理里设置。")
                     return "skipped", {}
                 if delegate:
+                    trace.data["delegation"] = True
+                    if not record_phase("preparing"):
+                        return "expired", {}
                     trace.notify = notify
                 turn = await runtime.run_turn(
                     row["chat"],
@@ -481,11 +507,15 @@ class Link:
                     self.kind,
                     files,
                     allow_media=bool(cfg["media"]),
-                    action_active=valid if cfg["actions"] else None,
+                    action_active=valid if delegate or cfg["actions"] else None,
                     worker_mode=cfg["worker"] if delegate else "disabled",
+                    worker_dirs=json.loads(cfg["write_dirs"]) if delegate else (),
                 )
         except Exception as exc:  # noqa: BLE001 - isolate transport failures without logging credentials
             log.warning("%s generation interrupted (%s)", self.kind, type(exc).__name__)
+            with database() as db:
+                if not valid(db):
+                    return "expired", {}
             if not anchor:
                 await send("这次处理没完成。如果涉及外部操作，请先核对结果，避免重复。")
             return "failed", {}

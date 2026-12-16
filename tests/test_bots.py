@@ -181,6 +181,94 @@ def test_task_permissions(bot, monkeypatch):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+def test_owner_progress_and_opt_in_directories(bot, monkeypatch, tmp_path, kind):
+    from fastapi import HTTPException
+
+    from app.services.codex_worker import owner_write_dirs
+
+    link = Link(kind, "55555", Fake())
+    link.ready("55555", "test")
+    monkeypatch.setattr(routes, "links", {kind: link})
+    monkeypatch.setattr("app.bots.configured_bots", lambda: {kind: "55555"})
+    monkeypatch.setenv("CASPER_QQ_CODEX_WRITE_DIRS", str(tmp_path))
+    monkeypatch.setattr(link, "start", lambda: None)
+
+    async def run(chat, text, channel, files, **kwargs):
+        assert text == "/委派 测试"
+        assert owner_write_dirs(channel, kwargs["worker_mode"], kwargs["worker_dirs"]) == (tmp_path.resolve(),)
+        with database() as db:
+            assert kwargs["action_active"](db)
+        await turn_metrics.current.get().progress("running")
+        await link.receive(Incoming("12345", "12345", "3", "/任务"))
+        assert "正在执行" in link.adapter.sent[-1][1]
+        return SimpleNamespace(message={"content": "完成", "id": "fake", "breaks": []})
+
+    monkeypatch.setattr(runtime, "run_turn", run)
+
+    async def check():
+        await pair(link)
+        data = (await routes.status())[0]["preferences"]
+        assert not data["write_dirs"]
+        data.update(worker="workspace-write", actions=False, progress=False)
+        with pytest.raises(HTTPException):
+            await routes.save(kind, routes.Options(**dict(data, write_dirs=[str(tmp_path.parent)])))
+        data["write_dirs"] = [str(tmp_path.resolve())]
+        await routes.save(kind, routes.Options(**data))
+        assert (await routes.status())[0]["preferences"]["write_dirs"] == data["write_dirs"]
+        assert not owner_write_dirs(kind, "read-only", data["write_dirs"])
+        await link.receive(Incoming("12345", "12345", "2", "/委派 测试"))
+        await drain(link)
+        assert link.adapter.sent[-1][1] == "完成"
+        await link.receive(Incoming("12345", "12345", "4", "/任务"))
+        assert "回复已发出" in link.adapter.sent[-1][1]
+        await routes.unlink(kind)
+        assert not (await routes.status())[0]["preferences"]["write_dirs"]
+
+    asyncio.run(check())
+
+
+def test_revoked_while_reporting_does_not_launch_worker(bot, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    monkeypatch.setenv("CASPER_QQ_CODEX_TRANSPORT", "exec")
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_QQ_CODEX_WRITE_DIRS", str(tmp_path))
+    cfg = replace(runtime.active_chat_settings(), provider="codex-cli")
+    monkeypatch.setattr(runtime, "active_chat_settings", lambda: cfg)
+    calls = []
+
+    def run(self, prompt, **options):
+        calls.append(options["sandbox"])
+        return CodexResult('{"action":"delegate","task":"检查项目"}')
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def check():
+        await pair(bot)
+        with database() as db:
+            db.execute("UPDATE bot_links SET worker='workspace-write',progress=1,actions=0")
+        send = bot.adapter.send
+
+        async def revoke(peer, text, group=False):
+            if "开始处理" in text:
+                with database() as db:
+                    db.execute("UPDATE bot_links SET revision=revision+1,worker='disabled'")
+            return await send(peer, text, group)
+
+        bot.adapter.send = revoke
+        await bot.receive(Incoming("12345", "12345", "2", "/委派 检查项目"))
+        await drain(bot)
+        assert len(calls) == 1 and "workspace-write" not in calls
+        assert (await routes.status())[0]["ownerLatest"] == "expired"
+        await bot.receive(Incoming("12345", "12345", "3", "/任务"))
+        assert "权限已变更" in bot.adapter.sent[-1][1]
+
+    asyncio.run(check())
+
+
 def test_protocol():
     event = {
         "message_id": 2,
@@ -317,6 +405,64 @@ def test_file_delivery(bot, monkeypatch):
         'FILE: a.zip\n{"../a":"x"}\nEND_FILE',
     ]:
         assert not collect(text)[1]
+
+
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+def test_guest_attachment_permissions(bot, monkeypatch, kind):
+    import io
+
+    from app import people
+    from app.bots.transport import Media
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    link = Link(kind, "55555", Fake())
+    link.ready("55555", "test")
+    monkeypatch.setattr(routes, "links", {kind: link})
+    downloaded, prompts = [], []
+    image = b"\x89PNG\r\n\x1a\n"
+
+    async def download(item):
+        downloaded.append(item.file)
+        return io.BytesIO(image if item.file == "photo" else "/委派 附件秘密".encode())
+
+    def run(self, prompt, **options):
+        assert options["images"] == [image]
+        assert not options["collaboration"]
+        prompts.append(prompt)
+        return CodexResult("已读")
+
+    link.adapter.download = download
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def check():
+        await pair(link)
+        media = (Media("photo", "pic.png", 8), Media("text", "note.md", 20))
+        config = people.Person(alias="模拟好友", enabled=True, accounts={kind: "22222"})
+        config.id = people.save(config)["id"]
+        await link.receive(Incoming("22222", "22222", "2", "看看", media=media))
+        await drain(link)
+        assert not downloaded and "没开启" in link.adapter.sent[-1][1]
+        config.attachments[kind] = people.AttachmentAccess(media=True, files=True)
+        people.save(config)
+        assert people.people()["people"][0]["attachments"][kind]["files"]
+        await link.receive(Incoming("22222", "22222", "3", "看看", media=media))
+        await drain(link)
+        assert downloaded == ["photo", "text"]
+        assert "附件秘密" in prompts[0]
+        with database() as db:
+            assert not db.execute("SELECT 1 FROM attachments").fetchone()
+            assert not db.execute("SELECT 1 FROM channel_history WHERE body LIKE '%附件秘密%'").fetchone()
+        room = "-888" if kind == "telegram" else "888"
+        await routes.group(kind, routes.Room(peer=room, alias="测试群", enabled=True, media=True))
+        await link.receive(Incoming(room, "22222", "4", "看看", True, media))
+        await drain(link)
+        assert len(downloaded) == 2 and "读取文本附件" in link.adapter.sent[-1][1]
+        await routes.group(kind, routes.Room(peer=room, alias="测试群", enabled=True, media=True, files=True))
+        await link.receive(Incoming(room, "22222", "5", "看看", True, media))
+        await drain(link)
+        assert len(prompts) == 2 and link.adapter.sent[-1] == (room, "已读", True)
+
+    asyncio.run(check())
 
 
 def test_shared_person(bot, monkeypatch, tmp_path):
