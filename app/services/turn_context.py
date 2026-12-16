@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from ..plugins import add_context_parts
 from .attachments import relevant_text
 from .billing import check_budget
-from .continuity import exchange, handoff_text
+from .continuity import exchange, handoff_text, lookup_history
 from .context_budget import (
     ContextPart,
     ContextParts,
@@ -20,18 +20,14 @@ from .memory import (
     load_core_memories,
     memory_context,
     retrieve_active_memories,
-    short_terms,
 )
 from .memory_extraction import CHAT_MEMORY
 from .projects import project_context
 from .recall import (
-    CONTINUE,
-    SHORT_QUERY,
-    expand_sources,
+    retrieval_queries,
     history_context,
     opening_history,
     search_history,
-    topic_query,
 )
 from .subject import subject_context
 
@@ -75,24 +71,17 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     system = build_system_context(core_memories, project_context(conversation_id)) + guidance
-    resuming = content.strip().rstrip("。？！!?") in CONTINUE
-    # A short follow-up can span several turns. Keep it local while the receipt
-    # is in this chat's recent window; the model can still request named evidence.
-    recent_action = len(content.strip()) <= SHORT_QUERY and any(m.get("operation") for m in history[:-1])
     remaining = reference_budget(history, system)
-    query = "" if resuming and recent_action else topic_query(content, history)
+    query, history_query, resume = retrieval_queries(content, history)
     recalled_memories = bounded_memories(
         retrieve_active_memories(query, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    # For a short follow-up, search older chats only on a specific subject
-    # extracted from the question. Otherwise leave it to explicit lookup.
-    history_query = "" if recent_action and query == content.strip().rstrip("。？！!?") else query
     cross_excerpts = []
     if history_query:
         cross_excerpts = search_history(history_query, conversation_id, known=known, automatic=True)
     opening = []
-    if len(history) == 1 and resuming:
+    if len(history) == 1 and resume:
         opening = opening_history(conversation_id, known)
     parts = ContextParts(remaining)
     parts.fit("接续", exchange(conversation_id), lambda items: handoff_text(items, conversation_id))
@@ -131,8 +120,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     displaced = stats["history_chars_available"] - stats["history_chars_sent"]
     # Don't let an inferred topic drown out the latest decision on “继续”.
     context_stats["plugins"] = add_context_parts(
-        parts, conversation_id, cursor, "" if resuming else history_query, displaced,
-        current={**history[-1], "resume_timeline": resuming and not recent_action},
+        parts, conversation_id, cursor, history_query, displaced,
+        current={**history[-1], "resume_timeline": resume},
     )
     references = parts.render()
     cost = estimate_tokens(references)
@@ -153,29 +142,9 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
 
     def lookup(query: str) -> str:
         check_budget(settings)
-        if query.lower() in {"@qq", "@telegram", "@discord", "@home"}:
-            rows = exchange(conversation_id, query[1:].lower())
-            if not rows:
-                return "没有可读取的对应会话。"
-            part = ContextPart("接续", handoff_text(rows, conversation_id), [r["id"] for r in rows])
-            parts.reports.append(part.metadata())
-            return part.text
-        # A different query may need another passage of the same long message.
-        local = search_history(query, conversation_id, before=cursor, known=visible)
-        peers = search_history(query, conversation_id, known=visible)
-        # Trigram indexing misses two-character nouns embedded in a phrase.
-        # On an explicit miss try one shared pair, only in this chat.
-        if not local and not peers:
-            pair = next((t for t in reversed(short_terms(query))
-                         if len(t) == 2 and not t.isascii() and t in content and t != query), None)
-            if pair:
-                local = search_history(pair, conversation_id, before=cursor, known=visible)
-        hits = (local + peers)[:3]
-        evidence = {r["id"]: r for r in expand_sources(conversation_id, [m["id"] for m in hits])}
-        hits = [{**evidence[m["id"]], **m} for m in hits if m["id"] in evidence]
-        if not hits:
-            return "未找到更多相关原话。"
-        part = ContextPart("主动补查", history_context(hits, conversation_id), [m["id"] for m in hits])
+        part = lookup_history(conversation_id, query, cursor, visible, content)
+        if not part:
+            return "没有找到可读取的相关记录。"
         parts.reports.append(part.metadata())
         return part.text
 

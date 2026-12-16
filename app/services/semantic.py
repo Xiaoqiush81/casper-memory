@@ -41,6 +41,8 @@ class Encoder:
         return vector / self.np.linalg.norm(vector)
 
     def _document(self, title, content):
+        if not title:
+            return self.encode(content)
         return (self.encode(title) + self.encode(title + "。" + content)) / 2
 
     def match(self, query, rows):
@@ -48,7 +50,11 @@ class Encoder:
         scores = [float(self.document(row["title"], row["content"]) @ vector) for row in rows]
         best = max(range(len(rows)), key=scores.__getitem__)
         score = scores.pop(best)
-        if score >= _MIN_SCORE and score - max(scores, default=0) >= _MIN_MARGIN:
+        # Untitled excerpts use full cosine instead of the title/body average.
+        minimum = _MIN_SCORE if rows[best]["title"] else 0.63
+        if not rows[best]["title"] and len(scores) and score - max(scores) >= 0.12:
+            minimum = 0.55
+        if score >= minimum and score - max(scores, default=0) >= _MIN_MARGIN:
             return dict(rows[best], semantic_score=round(score, 3))
 
 
@@ -65,8 +71,7 @@ def semantic_match(query, rows):
         return None
     with _lock:
         try:
-            encoder = _encoder(directory)
+            return _encoder(directory).match(query, rows[:_MAX_DOCUMENTS])
         except Exception:
             logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
             return None
-        return encoder.match(query, rows[:_MAX_DOCUMENTS])

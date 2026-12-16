@@ -5,9 +5,10 @@ import re
 import time
 from datetime import datetime
 
-from ..db import database
+from ..db import database, history_tokens
 from .context_budget import bounded_excerpts
 from .memory import fts_expression, fts_terms
+from .semantic import semantic_match
 
 
 SHORT_QUERY = 14
@@ -38,6 +39,17 @@ def topic_query(text: str, history=()) -> str:
     return re.sub(r"(?:是哪天|是什么|怎么样|吗|呢|啊)$", "", text).strip()
 
 
+def retrieval_queries(content, history):
+    """Prefer evidence already in the conversation; lookup is still available."""
+    text = content.strip().rstrip("。？！!?")
+    resume = text in CONTINUE
+    receipt = any(m.get("operation") for m in history[:-1])
+    query = "" if receipt and resume else topic_query(content, history)
+    # Bare continuations use the local timeline only if there is no actual receipt.
+    history_query = "" if resume else query
+    return query, history_query, resume and not receipt
+
+
 def shared_scope(*, same_project=False):
     """SQL visibility of a source conversation c, also used by projectless MCP."""
     if os.getenv("CASPER_CROSS_WINDOW_RECALL", "1").strip().lower() in {"0", "false", "off"}:
@@ -58,9 +70,9 @@ def owner_chats(db):
         JOIN bot_links b ON b.owner_session=s.id AND b.account=s.account
         WHERE s.enabled AND b.enabled AND s.scene='friend'""")]
     if HAS_QQ:
-        from ..qq import owner
+        from ..qq import enabled, owner
         binding = owner()
-        if os.getenv("CASPER_QQ_ENABLED") == "1" and db.execute("""SELECT 1 FROM channel_sessions
+        if enabled() and db.execute("""SELECT 1 FROM channel_sessions
                 WHERE account=? AND peer=? AND chat=? AND scene='friend' AND enabled""",
                 (binding.account, binding.peer, binding.chat)).fetchone():
             chats.append(binding.chat)
@@ -102,6 +114,23 @@ def recent_user_rows(chat, *, include_current=False):
             ORDER BY m.created_at DESC,m.id DESC LIMIT 80
         """, dict(params, chat=chat, since=time.time() - 7 * 86400,
                   minimum=2 if include_current else 6)).fetchall()
+
+
+def related_recent(query, rows, *, excluded=(), known=(), limit=16):
+    """Only compare short original statements. No persistent vector store."""
+    if not 3 <= len(query) <= 240:
+        return None
+    seen = set(known) | {query.strip()}
+    pool = []
+    for row in rows:
+        text = row["content"].strip()
+        if row["id"] in excluded or text in seen or not 3 <= len(text) <= 96:
+            continue
+        pool.append(dict(row, title=""))
+        seen.add(text)
+        if len(pool) == limit:
+            break
+    return semantic_match(query, pool) if pool else None
 
 
 def opening_history(chat, known=()):
@@ -150,14 +179,15 @@ def _excerpt(text, phrase, terms):
 
 
 def search_history(query: str, chat: str, *, before: str | None = None,
-                   opening: bool = False, known=(), automatic=False) -> list[dict]:
+                   opening: bool = False, known=(), automatic=False, question="") -> list[dict]:
     earliest = re.search(r"(?:第一次|最早)(?:提到|说到|聊到|谈到|聊起|提起|讨论)(.+)", query)
     term = topic_query(earliest[1] if earliest else query)
     if earliest:
         term = re.split(r"的时候|是什么时候|是在哪|是何时|是哪天|[，,]", term)[0].strip()
     terms = fts_terms(term)
+    pairs = history_tokens(term).split()[:24]
     expr = fts_expression(terms)
-    if not expr and not (len(term) == 2 and term.isalpha()):
+    if not expr and not pairs:
         return opening_history(chat, known) if opening else []
     with database() as db:
         scope, params = history_scope(db, chat, before)
@@ -183,27 +213,57 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                 WHERE messages_fts MATCH :expr AND {scope} AND m.role IN ('user','assistant')
                 ORDER BY instr(lower(m.content),lower(:phrase))>0 DESC,
                          {order} LIMIT 40"""
-        else:
-            sql = f"""SELECT {fields},substr(m.content,max(1,instr(m.content,:term)-90),240) AS content
-                FROM visible_messages m JOIN active_conversations c ON c.id=m.conversation_id
-                WHERE {scope} AND m.role IN ('user','assistant') AND instr(m.content,:term)>0
-                ORDER BY {order} LIMIT 40"""
-
         def excerpts():
+            if not expr:
+                return
             for row in db.execute(sql, params):
                 item = dict(row)
-                if expr:
-                    # One common trigram in a longer question is weak evidence.
-                    # Explicit model lookups still get the full ranked selection.
-                    if automatic and len(terms) > 1 and not earliest:
-                        body = item["content"].lower()
-                        hits = [t for t in terms if t in body]
-                        if len(hits) < 2 and not any(t.isascii() for t in hits):
-                            continue
-                    item["content"] = _excerpt(item["content"], params["phrase"], terms)
+                body = item["content"].lower()
+                hits = [t for t in terms if t in body]
+                # FTS also indexes undelivered tails. Only visible matches count.
+                if not hits:
+                    continue
+                if (not earliest and len(hits) < min(len(terms), 3) and not any(t.isascii() for t in hits)):
+                    continue
+                item["content"] = _excerpt(item["content"], params["phrase"], terms)
                 yield item
 
         hits = _distinct(excerpts(), {query, *known}, None if before else set(), 3)
+        if not hits and pairs:
+            params["expr"] = fts_expression(pairs)
+            order = "m.created_at ASC" if earliest else "rank,m.created_at DESC"
+            rows = db.execute(f"""SELECT {fields},m.content FROM history_terms
+                JOIN messages source ON source.rowid=history_terms.rowid
+                JOIN visible_messages m ON m.id=source.id
+                JOIN active_conversations c ON c.id=m.conversation_id
+                WHERE history_terms MATCH :expr AND {scope} AND m.role IN ('user','assistant')
+                ORDER BY {order} LIMIT 16""", params)
+            candidates = []
+            for row in rows:
+                item = dict(row)
+                matched = [p for p in pairs if p in item["content"]]
+                if not matched:
+                    continue
+                item["content"] = _excerpt(item["content"], term, matched)
+                candidates.append(item)
+            strong = [r for r in candidates if term in r["content"] or
+                      sum(p in r["content"] for p in pairs) >= min(5, max(3, len(pairs)))]
+            hits = _distinct(strong, {query, *known}, None if before else set(), 3)
+            if not hits and candidates:
+                # Only rerank small visible excerpts; never embed an entire archive on request.
+                pool = [dict(r, title="") for r in candidates[:5] if r["content"] not in known]
+                if pool and (not automatic or len(pool) <= 3):
+                    match = semantic_match(term, pool)
+                    if match:
+                        hits = [match]
+                if not hits and before and question and question != query:
+                    # A reformulated lookup may share just a short name with the question.
+                    # Require independent corroboration instead of guessing the last word.
+                    common = {p for p in pairs if p in question and any(p in r["content"] for r in pool)}
+                    if len(common) == 1:
+                        related = [r for r in pool if next(iter(common)) in r["content"]]
+                        if len(related) >= 2:
+                            hits = related[:3]
     return hits if before else bounded_excerpts(hits)
 
 

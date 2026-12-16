@@ -33,6 +33,24 @@ def ask(chat, text):
     return prepare_context(chat, text, recent_history(chat), [], [], get_settings())
 
 
+def test_chinese_index_tracks_edits_and_deletes(chats):
+    chat = chats[0]
+    mid = append_user_message(chat, "主题是海月")["id"]
+
+    def matches(term):
+        with database() as db:
+            return db.execute("""SELECT m.id FROM history_terms t JOIN messages m ON m.rowid=t.rowid
+                WHERE history_terms MATCH ?""", (term,)).fetchone()
+
+    assert matches("海月")[0] == mid
+    with database() as db:
+        db.execute("UPDATE messages SET content='改成松饼' WHERE id=?", (mid,))
+    assert not matches("海月") and matches("松饼")[0] == mid
+    with database() as db:
+        db.execute("DELETE FROM messages WHERE id=?", (mid,))
+    assert not matches("松饼")
+
+
 def test_only_selected_window_sees_snapshot(chats, monkeypatch):
     a,b,qq,tg,dc,guest = chats
     append_user_message(qq, "想两个头像方案")
