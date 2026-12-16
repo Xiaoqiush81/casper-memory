@@ -21,13 +21,14 @@ class Preview(Arguments):
 
 
 class Profile(Arguments):
+    send_copy: bool = False
     nickname: str = Field(default="", min_length=1, max_length=24)
     signature: str = Field(default="", min_length=1, max_length=100)
     avatar: str = Field(default="", min_length=1, max_length=1500)
 
     @model_validator(mode="after")
     def has_change(self):
-        if not self.model_fields_set:
+        if not (self.nickname or self.signature or self.avatar) or (self.send_copy and not self.avatar):
             raise ValueError("请指定要修改的资料")
         return self
 
@@ -238,7 +239,7 @@ def offer(text, images, active, files=(), *, chat=None):
                     if not authorize(db):
                         return "权限已变化，未执行。"
                 reason = "这次没改，两次换装至少要间隔一分钟。"
-                if avatar and not nick and not sign:
+                if avatar and args.get("send_copy") and not nick and not sign:
                     return Result.with_attachment(
                         reason
                         + "先看看这张图，等满一分钟后，十分钟内回「直接换」就好。",
@@ -252,8 +253,11 @@ def offer(text, images, active, files=(), *, chat=None):
         )
         if not avatar:
             return message
+        message += "QQ 已接收新头像，还没核对显示效果。"
+        if not args.get("send_copy"):
+            return message
         return Result.with_attachment(
-            message + "QQ 已接收新头像，还没核对显示效果。",
+            message,
             avatar,
             "qq.avatar:" + binding.account,
         )
@@ -263,6 +267,7 @@ def offer(text, images, active, files=(), *, chat=None):
         "profile",
         "修改 QQ 小号头像、昵称或签名，可自主设计并换上",
         "立即修改 QQ 小号，只填明确要改的字段：nickname 昵称、signature 签名、avatar 头像。"
+        "默认换完只回文字。仅当用户明确要求换好后另发一份图片时才填 send_copy=true。"
         + draw
         + "指定已有图片时，avatar 必须填可用来源原名，没有对应来源就跳过。可用来源："
         + ("、".join(assets) or "无"),

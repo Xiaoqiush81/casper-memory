@@ -583,8 +583,7 @@ def test_profile_uses_live_info_not_login_cache(owner_chat, monkeypatch, fresh):
     last = qq_account.looks()["last"]
     assert last["previous_name"] == "之前的名字"
     assert last["result"] == ("accepted" if fresh else "unknown")
-    if fresh:
-        receipt = receipt.text
+    assert isinstance(receipt, str)
     assert ("现在叫「海月」" if fresh else "已接收昵称、头像修改") in receipt
     assert "头像" in receipt
     asyncio.run(call("test-profile", args))
@@ -731,6 +730,7 @@ def test_avatar_preview_and_same_chat_confirmation(owner_chat, monkeypatch):
     )
     done = asyncio.run(runtime.run_turn(chat, "没看见照片耶。直接换就好的！"))
     assert "新头像" in done.message["content"]
+    assert not done.message.get("attachments")
     assert [p for p, _ in sent] == ["set_qq_avatar"]
     assert (
         "上次预览"
@@ -777,7 +777,7 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(
                     {
                         "action": "call",
                         "name": "profile.update",
-                        "args": {"avatar": "夜巡猪幽灵·晴湾" if sent else "晴湾"},
+                        "args": {"avatar": "夜巡猪幽灵·晴湾" if sent else "晴湾", "send_copy": True},
                     }
                 ),
                 "demo",
@@ -832,6 +832,12 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
 
     binding, sent, _ = owner_chat
     scoped[2]["send_private_msg"] = {"message_id": 42}
+    uploads = []
+
+    async def upload(sid, file, *, authorize):
+        uploads.append(file.filename)
+
+    monkeypatch.setattr(qq_account, "upload_to", upload)
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
 
     async def decide(settings, history, system, **kwargs):
@@ -861,7 +867,9 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
         async with qq_account.connection() as client:
             await qq.handle(binding, ("101", "先预览，给自己换一张新的头像"), client)
             assert not any(action == "set_qq_avatar" for action, _ in sent)
+            assert len(uploads) == 1
             await qq.handle(binding, ("102", "直接换"), client)
+            assert len(uploads) == 1
             assert sum(action == "set_qq_avatar" for action, _ in sent) == 1
 
     asyncio.run(run())
@@ -1014,6 +1022,7 @@ def test_generation_never_uses_paths_or_other_turns(owner_chat, monkeypatch, tmp
     assert not sent
 
 def test_multiple_results_keep_preview_bound_to_its_own_asset(owner_chat, monkeypatch):
+    from app.db import database
     from app.plugins import actions
     from app.services import runtime
     from app.services.conversation_history import create_conversation
@@ -1067,7 +1076,11 @@ def test_multiple_results_keep_preview_bound_to_its_own_asset(owner_chat, monkey
     ]
     menu = actions.offers("就用预览", [], lambda db: True, chat=chat)
     done = asyncio.run(menu["profile.update"].execute("use", {"avatar": "上次预览"}))
-    assert done.attachments[0].asset == draw("小猪")
+    assert isinstance(done, str) and "新头像" in done
+    with database() as db:
+        assert db.execute(
+            "SELECT value FROM runtime_preferences WHERE key LIKE 'qq.last_avatar:%'"
+        ).fetchone()[0] == draw("小猪")
 
 def test_tool_switch_rechecks_queued_calls_and_local_limits(owner_chat, monkeypatch):
     from app import plugin_routes
