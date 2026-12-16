@@ -53,7 +53,8 @@ export function collaboration(host, saved, projects, group = false) {
       host.append(label);
       const access = picker(name + " · Git", "", "只改代码");
       access.add(new Option("允许提交", "commit"));
-      access.add(new Option("允许提交和推送", "push"));
+      access.add(new Option("仅推送协作分支", "push"));
+      access.add(new Option("允许推送主线和新分支", "publish"));
       access.value = saved.git_access?.[name] || "";
       const row = access.closest("label");
       row.hidden = !box.checked;
@@ -69,7 +70,7 @@ export function collaboration(host, saved, projects, group = false) {
     if (!boxes.length) host.append(el("small","本机协作目录里还没有项目。"));
     worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
     workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
-    host.append(el("small","好友私聊发 /委派 加任务内容即可开工。开启进度通知后会收到阶段消息，随时发 /任务 查进度或回看结果，不占轮数。普通委派不提交。交付前副本须干净，推送包含该分支此前的本地提交。用 /委派 提交 加任务，或 /委派 推送 加任务。推送使用本机 Git 身份，只发到原仓库的 casper/collab 协作分支。只给信任的人开放，限制写入范围不会隔离所有读取。"));
+    host.append(el("small","私聊发 /委派 加任务即可开工。开放主线推送后，好友也可以直接说「把刚才的改动提交并推送」。模型会按要求交付，默认走主线，指定新分支后留在该分支。推送使用本机 Git 身份，包含分支上之前的提交。随时发 /任务 查进度，不占轮数。只给信任的人开放，限制写入范围不会隔离所有读取。"));
   }
   host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
   enhanceChoices(host);

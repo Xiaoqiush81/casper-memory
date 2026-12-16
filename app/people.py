@@ -30,7 +30,7 @@ class Person(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
     workspace: str = ""
     extra_workspaces: list[str] = Field(default_factory=list)
-    git_access: dict[str, Literal["commit", "push"]] = Field(default_factory=dict)
+    git_access: dict[str, Literal["commit", "push", "publish"]] = Field(default_factory=dict)
     reasoning_effort: CodexEffort = ""
     worker_reasoning_effort: CodexEffort = ""
     worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")

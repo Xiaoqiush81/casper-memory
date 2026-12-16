@@ -1,9 +1,9 @@
-import { el, button, collaboration } from "./channel_ui.js?v=126";
+import { el, button, collaboration } from "./channel_ui.js?v=127";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=122";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=126";
+import { showBots } from "./bots.js?v=127";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";

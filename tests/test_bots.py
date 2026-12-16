@@ -534,17 +534,21 @@ def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
         git(path, "config", "user.email", "test@example.invalid")
         git(path, "commit", "-qm", "base", "--allow-empty")
         git(tmp_path, "init", "--bare", name)
+        (path / "new.txt").write_text("checked", encoding="utf8")
     monkeypatch.setattr(git_delivery, "remote", lambda name: str(tmp_path / name))
     started, release = threading.Event(), threading.Event()
 
     def run(self, prompt, **kwargs):
+        if not kwargs["collaboration"]:
+            assert "[[WORK]]" in prompt
+            return CodexResult("[[WORK]]")
         assert kwargs["isolated"] and "GIT:" in prompt
+        assert prompt.count("把上次的结果提交并推送") == 1
         started.set()
         assert release.wait(15)
-        for name in names:
-            (root / name / "new.txt").write_text("checked", encoding="utf8")
+        assert all((root / n / "new.txt").exists() for n in names)
         return CodexResult("测试通过\nGIT: " + json.dumps({
-            n: {"title": "test", "files": ["new.txt"]} for n in names
+            n: {"action":"push","title": "test", "files": ["new.txt"]} for n in names
         }))
 
     monkeypatch.setattr(CodexRunner, "run", run)
@@ -553,8 +557,8 @@ def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
         await pair(bot)
         people.save(people.Person(alias="协作者", accounts={"telegram":"22222"},
             enabled=True, workspace="el", extra_workspaces=["el-seed"],
-            git_access={n:"push" for n in names}, daily=1))
-        await bot.receive(Incoming("22222", "22222", "1", "/委派 推送 修复两个项目"))
+            git_access={n:"publish" for n in names}, daily=1))
+        await bot.receive(Incoming("22222", "22222", "1", "把上次的结果提交并推送"))
         try:
             assert await asyncio.to_thread(started.wait, 10)
             query = Incoming("22222", "22222", "2", "/任务")
@@ -569,9 +573,9 @@ def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
         answer = "".join(text for peer,text,_ in bot.adapter.sent if peer=="22222")
         assert answer.count("已推送") == 2 and "GIT:" not in answer
         for name in names:
-            assert git(tmp_path/name,"show","casper/collab:new.txt") == b"checked"
+            assert git(tmp_path/name,"show","master:new.txt") == b"checked"
             assert b"new.txt" in checkouts.changes(root/name)[0]
-            assert git(root/name,"rev-parse","master") != git(root/name,"rev-parse","HEAD")
+            assert git(root/name,"rev-parse","master") == git(root/name,"rev-parse","HEAD")
         with database() as db:
             sid = contacts.settings(db, bot.account, "friend", "22222")["id"]
             assert contacts.daily_count(db, sid) == 1
@@ -588,12 +592,42 @@ def test_git_policy_stops_unapproved_files_and_revocation(tmp_path, monkeypatch)
     before = git_delivery.snapshot(tmp_path)
     heads = {"el":(tmp_path,before)}
     (tmp_path/"test").write_text("data")
-    raw = json.dumps({"el":{"title":"fix","files":["test"]}})
-    assert "未开放" in git_delivery.publish(raw, "push", {"el":"commit"}, heads, lambda: True)
-    assert "授权" in git_delivery.publish(raw, "commit", {"el":"commit"}, heads, lambda: False)
+    raw = json.dumps({"el":{"action":"push","title":"fix","files":["test"]}})
+    assert "未开放" in git_delivery.publish(raw, {"el":"commit"}, heads, lambda: True)
+    raw = raw.replace('"push"', '"commit"')
+    assert "授权" in git_delivery.publish(raw, {"el":"commit"}, heads, lambda: False)
     assert git(tmp_path,"rev-parse","HEAD").decode().strip() == before
     (tmp_path/"other").write_text("other")
-    assert "不符" in git_delivery.publish(raw,"commit",{"el":"commit"},heads,lambda: True)
-    assert git_delivery.request("/委派 帮我看看能否推送") is None
-    with pytest.raises(ValueError):
-        git_delivery.snapshot(tmp_path)
+    assert "不符" in git_delivery.publish(raw,{"el":"commit"},heads,lambda: True)
+
+    assert git_delivery.snapshot(tmp_path) == before
+
+
+def test_selected_branch_and_later_push(tmp_path, monkeypatch):
+    from app.services import checkouts, git_delivery
+    git = checkouts.git
+    path = tmp_path / "copy"
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    git(path, "config", "user.name", "Test")
+    git(path, "config", "user.email", "test@example.invalid")
+    git(path, "commit", "-qm", "base", "--allow-empty")
+    git(tmp_path, "init", "--bare", "remote")
+    monkeypatch.setattr(git_delivery, "remote", lambda name: str(tmp_path / "remote"))
+
+    def run(access, **entry):
+        heads = {"el": (path, git_delivery.snapshot(path))}
+        return git_delivery.publish(json.dumps({"el": entry}), {"el": access}, heads, lambda: True)
+
+    base = git_delivery.snapshot(path)
+    (path / "a").write_text("ok")
+    assert "失败" in run("publish", action="branch", branch="../bad")
+    assert "失败" in run("push", action="branch", branch="dev")
+    assert "已提交" in run("publish", action="commit", branch="dev", title="fix", files=["a"])
+    assert git(path, "rev-parse", "main").decode().strip() == base
+    assert "已推送到 dev" in run("publish", action="push")
+    assert git(tmp_path / "remote", "show", "dev:a") == b"ok"
+    assert not git(tmp_path / "remote", "branch", "--list", "main")
+    assert "main" in run("publish", action="switch", branch="main")
+    assert git_delivery.snapshot(path) == base
+    assert not (path / "a").exists()

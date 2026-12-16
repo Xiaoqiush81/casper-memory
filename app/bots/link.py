@@ -456,10 +456,11 @@ class Link:
                 )
             elif guest:
                 rules = contacts.policy(row)
-                if contacts.delegated(text):
-                    if not rules.workspace:
-                        await send("还没为这个账号指定协作项目。")
-                        return "skipped", {}
+                delegate = contacts.delegated(text)
+                if delegate and not rules.workspace:
+                    await send("还没为这个账号指定协作项目。")
+                    return "skipped", {}
+                if delegate or "publish" in rules.git_access.values():
                     trace.notify = notify
 
                 turn = await guest_chat.guest_turn(

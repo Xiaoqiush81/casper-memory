@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=126";
+import {el,button,collaboration} from "./channel_ui.js?v=127";
 
 const base="/api/channels/people";
 const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};

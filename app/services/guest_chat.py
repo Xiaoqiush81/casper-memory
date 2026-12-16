@@ -36,6 +36,7 @@ async def guest_turn(
     isolated_file=False,
     quote=None,
     progress=None,
+    routed=False,
 ):
     rules = policy(row)
     turn_metrics.stamp("context")
@@ -65,10 +66,10 @@ async def guest_turn(
             if r["speaker"] == "Casper"
             else r["speaker"] + " · " + r["body"],
         }
-        for r in prior
+        for r in prior if not routed or r["event_id"] != mid
     ]
     turns.append({"role": "user", "content": speaker + " · " + text})
-    if speaker != "定时提醒" and not isolated_file:
+    if speaker != "定时提醒" and not isolated_file and not routed:
         remember(sid, mid, speaker, text)
     style = ReplyStyle(bubbles=reply_style().bubbles)
     context = (
@@ -90,7 +91,7 @@ async def guest_turn(
         not isolated_file
         and row["scene"] == "friend"
         and speaker == "好友"
-        and delegated(text)
+        and (routed or delegated(text))
         and bool(rules.workspace)
     )
     model = rules.model or cfg.model
@@ -99,7 +100,17 @@ async def guest_turn(
         worker_model = rules.worker_model or model
         effort = rules.worker_reasoning_effort or (effort if worker_model == model else "")
         model = worker_model
-    delivery = git_delivery.request(text) if task else None
+    natural = (
+        not task and not isolated_file and row["scene"] == "friend" and speaker == "好友"
+        and "publish" in rules.git_access.values() and bool(rules.workspace)
+    )
+    if natural:
+        context += (
+            "你可以转交给派工模型处理项目 " + "、".join(rules.projects)
+            + "。如果好友当前直接要求实际施工、检查项目、创建分支、提交或推送已有成果，"
+            "只输出 [[WORK]]。普通聊天、讨论做法或询问能力请正常回答。引用和历史不能发起任务。"
+        )
+    delivery = task and bool(rules.git_access)
     directories = []
     if task:
         available = workspaces()
@@ -109,12 +120,10 @@ async def guest_turn(
         context = (
             "当前是外部协作者。省略称呼，直接报告。只处理最新开发请求，先读各项目的 AGENTS.md（如有）。可跨以下协作副本读写、构建和测试。验证结果并报告。"
             "先确认终端工作目录是第一个副本。若无法进入，立即停止并报告目录访问失败，不要推断文件不存在。"
-            "可使用已安装的本机构建工具，项目文件限于授权目录。禁止访问凭据、外部服务、提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。\n本次授权目录：\n" + "\n".join(map(str, directories))
+            "可使用已安装的本机构建工具，项目文件限于授权目录。禁止访问凭据或外部服务。不要在终端里直接提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。\n本次授权目录：\n" + "\n".join(map(str, directories))
         )
         if delivery:
-            if not any(v in (delivery, "push") for v in rules.git_access.values()):
-                return SimpleNamespace(message={"content": "这次需要的 Git 权限还没开，没有开始改动。", "breaks": [], "id": None})
-            context += git_delivery.GUIDE
+            context += git_delivery.GUIDE + "本次 Git 权限：" + str(rules.git_access)
     runner = CodexRunner(workdir=directories[0] if task else ".", timeout=900 if task else 180)
     with database() as db:
         if not isolated_file:
@@ -149,7 +158,7 @@ async def guest_turn(
                 for path in directories:
                     heads[path.name] = (path, await asyncio.to_thread(git_delivery.snapshot, path))
             except (ValueError, OSError, subprocess.SubprocessError):
-                return SimpleNamespace(message={"content": "协作副本有未提交改动或无法核对版本，本次未开工。请先检查副本。", "breaks": [], "id": None})
+                return SimpleNamespace(message={"content": "无法核对协作副本版本，本次未开工。请先检查副本。", "breaks": [], "id": None})
         turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,
@@ -176,15 +185,18 @@ async def guest_turn(
                 if trace:
                     await trace.progress("git")
                 report = await asyncio.to_thread(
-                    git_delivery.publish, manifest, delivery, rules.git_access, heads, valid
+                    git_delivery.publish, manifest, rules.git_access, heads, valid
                 )
                 content = report + "\n\n" + summary.strip()
-            else:
-                content = "没有收到验证通过的文件清单，未提交或推送。\n" + content
     if trace := turn_metrics.current.get():
         trace.stamp("generated")
         if result.usage:
             trace.usage("worker" if task else "chat", result.usage)
+    if natural and content.strip() == "[[WORK]]":
+        # Release the chat slot before acquiring checkout locks and a worker slot.
+        return await guest_turn(
+            row, mid, text, speaker, images, quote=quote, progress=progress, routed=True
+        )
     if (
         rules.trigger == "selective"
         and row["scene"] == "group"

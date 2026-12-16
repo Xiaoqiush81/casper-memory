@@ -465,7 +465,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         not isolated_file
                         and speaker == "好友"
                         and policy.workspace
-                        and contacts.delegated(incoming[1])
+                        and (contacts.delegated(incoming[1]) or "publish" in policy.git_access.values())
                     ):
                         trace.notify = notify
                     turn = await guest_chat.guest_turn(
