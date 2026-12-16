@@ -47,7 +47,27 @@ def shared_scope(*, same_project=False):
     return "c.cross_recall AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only)"
 
 
-def history_scope(db, chat, before=None):
+RECEIPT = """CASE WHEN m.role='assistant' AND json_valid(m.metadata_json)
+             THEN substr(json_extract(m.metadata_json,'$.operation_result'),1,320) END AS receipt"""
+
+
+def owner_chats(db):
+    """Resolve current bindings, never aliases or past accounts."""
+    from .. import HAS_QQ
+    chats = [r[0] for r in db.execute("""SELECT s.chat FROM channel_sessions s
+        JOIN bot_links b ON b.owner_session=s.id AND b.account=s.account
+        WHERE s.enabled AND b.enabled AND s.scene='friend'""")]
+    if HAS_QQ:
+        from ..qq import owner
+        binding = owner()
+        if os.getenv("CASPER_QQ_ENABLED") == "1" and db.execute("""SELECT 1 FROM channel_sessions
+                WHERE account=? AND peer=? AND chat=? AND scene='friend' AND enabled""",
+                (binding.account, binding.peer, binding.chat)).fetchone():
+            chats.append(binding.chat)
+    return chats
+
+
+def history_scope(db, chat, before=None, *, channels=False):
     if before:
         return """m.conversation_id=:chat AND (m.created_at,m.id) <
             (SELECT created_at,id FROM messages WHERE id=:before AND conversation_id=:chat)""", {}
@@ -56,7 +76,13 @@ def history_scope(db, chat, before=None):
     if not current:
         return "0", {}
     allowed = shared_scope(same_project=current["history_only"])
-    return f"c.id != :chat AND {allowed}", {"project": current["project_id"]}
+    params = {"project": current["project_id"]}
+    web = f"({allowed}) AND NOT EXISTS (SELECT 1 FROM channel_sessions cs WHERE cs.chat=c.id)"
+    if channels and allowed != "0" and not current["history_only"]:
+        params["owners"] = json.dumps(owner_chats(db))
+        web = f"({web}) OR (c.id IN (SELECT value FROM json_each(:owners)) AND NOT EXISTS " \
+              "(SELECT 1 FROM projects p WHERE p.id=c.project_id AND p.history_only))"
+    return f"c.id != :chat AND ({web})", params
 
 
 def recent_user_rows(chat, *, include_current=False):
@@ -137,11 +163,7 @@ def search_history(query: str, chat: str, *, before: str | None = None,
         scope, params = history_scope(db, chat, before)
         if not before and not params:
             return []
-        fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title"
-        # Keep tool evidence in its original chat, separate from the assistant's retelling.
-        if before:
-            fields += """,CASE WHEN m.role='assistant' AND json_valid(m.metadata_json)
-                THEN substr(json_extract(m.metadata_json,'$.operation_result'),1,320) END AS receipt"""
+        fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title," + RECEIPT
         params.update(chat=chat, before=before, expr=expr, term=term)
         same = "c.project_id IS :project" if not before else "1"
         order = "m.created_at ASC" if earliest else f"({same}) DESC,m.created_at DESC"
@@ -190,7 +212,7 @@ def expand_sources(chat, ids):
     if not ids:
         return []
     with database() as db:
-        scope, params = history_scope(db, chat)
+        scope, params = history_scope(db, chat, channels=True)
         result = []
         for mid in dict.fromkeys(ids):
             row = db.execute(f"""SELECT m.id,m.role,m.content,m.conversation_id,m.created_at,
@@ -202,7 +224,7 @@ def expand_sources(chat, ids):
                 continue
             entry = dict(row)
             for key, op, order in (("previous", "<", "DESC"), ("next", ">", "ASC")):
-                neighbor = db.execute(f"""SELECT role,content FROM visible_messages
+                neighbor = db.execute(f"""SELECT role,content,{RECEIPT} FROM visible_messages m
                     WHERE conversation_id=? AND (created_at,id) {op} (?,?)
                     AND role IN ('user','assistant') ORDER BY created_at {order}, id {order} LIMIT 1""",
                     (row["conversation_id"], row["created_at"], mid)).fetchone()
@@ -232,11 +254,15 @@ def history_context(items: list[dict], chat: str) -> str:
         title = "本窗口" if item["conversation_id"] == chat else item["conversation_title"][:80]
         if "previous" in item:
             prior = item["previous"]
+            if prior.get("receipt"):
+                lines.append("  前文操作回执（优先于助手描述）：" + prior["receipt"])
             lines.append(f"  前文 ({prior['role']}): {prior['content'][-180:]}")
         lines.append(f"- [{date} · {title}] ({item['role']}): {item['content']}")
         if item.get("receipt"):
             lines.append(f"  当时的系统操作回执节选（优先于助手描述）：{item['receipt']}")
         if "next" in item:
             after = item["next"]
+            if after.get("receipt"):
+                lines.append("  后文操作回执（优先于助手描述）：" + after["receipt"])
             lines.append(f"  后文 ({after['role']}): {after['content'][:180]}")
     return "\n".join(lines)

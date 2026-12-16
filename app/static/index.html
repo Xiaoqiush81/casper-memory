@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v129" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v130" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -381,6 +381,8 @@
         <label>移动到项目<select class="project-select" id="conversationProject" aria-label="归属项目" title="移动到项目">
                 <option value="">未归类</option>
               </select></label>
+        <label id="handoffOption" hidden>接着聊<select id="handoff" aria-label="从哪里接着聊"></select></label>
+        <small id="handoffHint" hidden>只在本窗口参考选择时的最后 6 条，不同步新消息。选「不接续」即可停止。</small>
         <label id="recallOption"><input type="checkbox" id="crossRecall">允许其他窗口检索本对话</label>
         <label id="checkInOption" hidden><input type="checkbox" id="checkIn">在这里主动问候</label>
         <small id="checkInHint">时段与上限见「插件管理 → 自主活动」。问候可能消耗额度，手机提醒需另开回复通知。</small>
@@ -665,6 +667,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=129" type="module"></script>
+    <script src="/assets/app.js?v=130" type="module"></script>
   </body>
 </html>

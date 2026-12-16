@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from ..plugins import add_context_parts
 from .attachments import relevant_text
 from .billing import check_budget
+from .continuity import exchange, handoff_text
 from .context_budget import (
     ContextPart,
     ContextParts,
@@ -94,6 +95,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     if len(history) == 1 and resuming:
         opening = opening_history(conversation_id, known)
     parts = ContextParts(remaining)
+    parts.fit("接续", exchange(conversation_id), lambda items: handoff_text(items, conversation_id))
     attachment_chars = 0
     text_files = [item for item in attachments if not item["media_type"].startswith("image/")]
     sent = 0
@@ -151,6 +153,13 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
 
     def lookup(query: str) -> str:
         check_budget(settings)
+        if query.lower() in {"@qq", "@telegram", "@discord", "@home"}:
+            rows = exchange(conversation_id, query[1:].lower())
+            if not rows:
+                return "没有可读取的对应会话。"
+            part = ContextPart("接续", handoff_text(rows, conversation_id), [r["id"] for r in rows])
+            parts.reports.append(part.metadata())
+            return part.text
         # A different query may need another passage of the same long message.
         local = search_history(query, conversation_id, before=cursor, known=visible)
         peers = search_history(query, conversation_id, known=visible)

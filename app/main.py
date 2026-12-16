@@ -69,6 +69,7 @@ from .services.projects import (
     update_project as update_project_record,
 )
 from .services.recall import reply_sources
+from .services.continuity import selection
 from .services.runtime import run_turn, writing_chat
 from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
@@ -229,6 +230,21 @@ def update_conversation(
         raise HTTPException(status_code=400, detail=str(error)) from error
     except KeyError as error:
         raise HTTPException(status_code=404, detail="conversation not found") from error
+
+
+@app.get("/api/conversations/{conversation_id}/handoff", dependencies=api_dependencies)
+def handoff_options(conversation_id: str):
+    get_conversation(conversation_id)
+    return selection(conversation_id)
+
+
+@app.put("/api/conversations/{conversation_id}/handoff", dependencies=api_dependencies)
+def set_handoff(conversation_id: str, anchor: str):
+    get_conversation(conversation_id)
+    try:
+        return selection(conversation_id, anchor)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @app.get("/api/conversations/{conversation_id}/messages", dependencies=api_dependencies)

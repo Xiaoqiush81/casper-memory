@@ -264,7 +264,37 @@ checkIn.onchange = async () => {
   }
 };
 
+const handoff = $("#handoff");
+function renderHandoff({options, selected}) {
+  const names = {qq:"QQ", telegram:"Telegram", discord:"Discord"};
+  handoff.replaceChildren(new Option("不接续", ""), ...options.map(row =>
+    new Option(names[row.platform] || row.title, row.anchor, false, row.id === selected)));
+  $("#handoffOption").hidden = $("#handoffHint").hidden = !options.length;
+}
+async function loadHandoff(id) {
+  try {
+    const data = await api(`/api/conversations/${id}/handoff`);
+    if (id === state.currentId) renderHandoff(data);
+  } catch (error) { if (id === state.currentId) toast(error.message); }
+}
+handoff.addEventListener("change", async () => {
+  const id = state.currentId;
+  const anchor = handoff.value;
+  handoff.disabled = true;
+  try {
+    const data = await api(`/api/conversations/${id}/handoff?anchor=${encodeURIComponent(anchor)}`, {method:"PUT"});
+    if (id !== state.currentId) return;
+    renderHandoff(data);
+    toast(anchor ? "已在本窗口接续，原对话不变" : "已停止接续");
+  } catch (error) {
+    toast(error.message);
+    if (id === state.currentId) await loadHandoff(id);
+  } finally { handoff.disabled = false; }
+});
+
 $("#chatOptions").addEventListener("click", async () => {
+  $("#handoffOption").hidden = $("#handoffHint").hidden = true;
+  if (state.currentId) loadHandoff(state.currentId);
   $("#recallOption").hidden = !state.currentId;
   $("#deleteConversation").hidden = !state.currentId;
   $("#chatSheet").showModal();
