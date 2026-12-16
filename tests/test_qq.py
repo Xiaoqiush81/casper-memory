@@ -588,7 +588,7 @@ def test_reviewed_notes_expiry_and_members(binding, monkeypatch):
     monkeypatch.setattr(qq, "owner", lambda: binding)
 
     def add(scene, peer):
-        sid = c.upsert(
+        c.upsert(
             binding.account,
             c.NewContact(scene=scene, peer=peer, alias="小蓝", enabled=True, ambient=True),
         )

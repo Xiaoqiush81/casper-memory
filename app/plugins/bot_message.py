@@ -41,15 +41,21 @@ def outbound(kind, link, cfg, active, files):
             return "请在渠道管理里绑定对应主号并开启跨平台操作。"
         if attach and (not cfg["media"] or not 1 <= len(files) <= 4):
             return "请开启附件收发并附上 1 至 4 个文件。"
-        with database() as db:
-            db.execute("BEGIN IMMEDIATE")
-            dest = db.execute(
+        def destination(db):
+            if not active(db):
+                return None
+            row = db.execute(
                 """SELECT s.peer FROM bot_links b JOIN channel_sessions s
                 ON b.owner_session=s.id AND b.account=s.account WHERE b.account=? AND b.revision=?
-                AND b.enabled AND b.actions AND s.enabled AND s.scene='friend'""",
-                (link.account, cfg["revision"]),
+                AND b.enabled AND b.actions AND (?=0 OR b.media) AND s.enabled AND s.scene='friend'""",
+                (link.account, cfg["revision"], attach),
             ).fetchone()
-            if not dest or not active(db):
+            return row["peer"] if row else None
+
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            peer = destination(db)
+            if not peer:
                 return "绑定或权限已变化，没有发送。"
             if not db.execute(
                 "INSERT OR IGNORE INTO action_receipts(request_id,action) VALUES (?,?)",
@@ -58,17 +64,11 @@ def outbound(kind, link, cfg, active, files):
                 return "这条消息已经处理过，不重复发送。"
 
         def valid(db):
-            return (
-                active(db)
-                and db.execute(
-                    "SELECT 1 FROM bot_links WHERE account=? AND revision=? AND enabled AND actions",
-                    (link.account, cfg["revision"]),
-                ).fetchone()
-            )
+            return destination(db) == peer
 
-        await link.send(dest["peer"], body, False, valid)
+        await link.send(peer, body, False, valid)
         for item in files if attach else ():
-            await link.send(dest["peer"], "", False, valid, attachment=item)
+            await link.send(peer, "", False, valid, attachment=item)
         return "已发到绑定的 " + kind.title() + " 私聊。"
 
     return Action(

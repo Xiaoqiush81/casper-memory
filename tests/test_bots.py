@@ -181,6 +181,32 @@ def test_outbound_only_bound_owner(bot, monkeypatch):
     asyncio.run(check())
 
 
+def test_forward_stops_if_owner_session_disabled_before_attachment(bot, monkeypatch):
+    from app.plugins import actions
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "bots")
+
+    async def check():
+        await pair(bot)
+        with database() as db:
+            db.execute("UPDATE bot_links SET actions=1, media=1")
+        sent = bot.adapter.send
+
+        async def disable_after_text(*args):
+            ack = await sent(*args)
+            with database() as db:
+                db.execute("UPDATE channel_sessions SET enabled=0")
+            return ack
+
+        monkeypatch.setattr(bot.adapter, "send", disable_after_text)
+        menu = actions.offers("转发", [], lambda db: True, files=[{"id": "test"}])
+        with pytest.raises(ValueError, match="Binding changed"):
+            await menu["telegram.send"].execute("one", {"text": "测试", "attach": True})
+        assert bot.adapter.sent[1:] == [("12345", "测试", False)]
+
+    asyncio.run(check())
+
+
 def test_send_retries_only_before_connection_and_rechecks_access(bot, monkeypatch):
     import aiohttp
 
