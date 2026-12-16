@@ -460,6 +460,64 @@ def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, mon
     assert old["id"] in {row["id"] for row in reply_sources(chat, reply["id"])}
 
 
+def test_followups_keep_receipt_without_reviving_old_tasks(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.services.conversation_history import confirm_text, save_reply
+    from app.services.turn_context import prepare_context
+
+    _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary")
+    monkeypatch.setenv("CASPER_HISTORY_CHARS", "400")
+    chat = create_conversation()["id"]
+    other = create_conversation()["id"]
+    runtime.append_user_message(other, "还没看到头像？这锅是粑粑的。")
+    runtime.append_user_message(chat, "头像决定改为海月。")
+    save_reply(chat, "还没看到头像？这锅是粑粑的。", {"operation_result": "仅受理头像，未核实"}, [])
+    runtime.append_user_message(chat, "旧闲聊" * 200)
+    runtime.append_user_message(chat, "发条说说")
+    receipt = "小号说说已受理，主号可见范围未核实"
+    result = save_reply(chat, "已提交。", {"operation_result": receipt}, [], pending_delivery=True)
+    assert receipt not in str(runtime.recent_history(chat))
+    confirm_text(result["id"], len("已提交。"))
+
+    def ask(text):
+        runtime.append_user_message(chat, text)
+        return prepare_context(chat, text, runtime.recent_history(chat), [], [], get_settings())
+
+    first = ask("那我怎么看嘛？")
+    for question in ["还是没看到呀", "我这边还没看到", "然后呢"]:
+        save_reply(chat, "在小号空间看。", {}, [])
+        ctx = ask(question)
+        assert first.system == ctx.system
+        assert receipt in str(ctx.history)
+        assert "头像" not in str(ctx.history)
+        assert "这锅" not in str(ctx.history)
+        assert not ctx.stats["cross_window_chars_sent"]
+    evidence = ctx.lookup("头像")
+    assert "海月" in evidence and "仅受理头像，未核实" in evidence
+    ctx = ask("我之前那个头像呢？")
+    assert "海月" in ctx.lookup("小猪之前的头像")
+    assert "海月" in ask("还记得头像吗？").history[-1]["content"]
+
+
+def test_no_unrelated_timeline_or_weak_match_on_topic_change(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.services.turn_context import prepare_context
+
+    _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("CASPER_HISTORY_CHARS", "80")
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary")
+    chat = create_conversation()["id"]
+    runtime.append_user_message(chat, "头像决定换成月亮。")
+    runtime.append_user_message(chat, "闲聊" * 100)
+    runtime.append_user_message(create_conversation()["id"], "今天的头像改好了。")
+    for question in ["今天的作业好难", "咪", "晚安"]:
+        runtime.append_user_message(chat, question)
+        ctx = prepare_context(chat, question, runtime.recent_history(chat), [], [], get_settings())
+        assert "头像" not in str(ctx.history)
+        assert ctx.stats["plugins"]["summary"] == "empty"
+
+
 def test_summary_revises_only_matching_user_decisions(tmp_path, monkeypatch):
     from app.plugins.summary import provide
     from app.services.conversation_history import change_message

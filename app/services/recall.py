@@ -10,6 +10,10 @@ from .context_budget import bounded_excerpts
 from .memory import fts_expression, fts_terms
 
 
+SHORT_QUERY = 14
+CONTINUE = {"继续", "继续吧", "接着聊", "接着说", "然后呢"}
+
+
 def topic_query(text: str, history=()) -> str:
     """Keep short subjects intact and resolve terse follow-ups from recent user turns."""
     text = text.strip().rstrip("。？！!?").strip()
@@ -18,17 +22,17 @@ def topic_query(text: str, history=()) -> str:
     # Sample the introduction and final request for retrieval only.
     if len(text) > 512:
         return text[:256] + " " + text[-255:]
-    short = len(text) <= 14 and re.match(r"继续|接着[聊说]|那[个她他它]|[她他它]呢|然后", text)
+    short = len(text) <= SHORT_QUERY and re.match(r"继续|接着[聊说]|那[个她他它]|[她他它]呢|然后", text)
     refers_back = re.match(r"(?:那|所以|还有).*(?:它|那个|这件事|刚才|上面)", text)
     if history and (short or refers_back):
         previous = [topic_query(m["content"][:100]) for m in history[-5:-1] if m["role"] == "user"]
         previous = [q for q in previous if q]
         if previous:
             subject = previous[-1]
-            if (len(subject) == 2 and len(text) <= 4) or text in {"继续", "继续吧", "然后呢", "她呢", "他呢", "它呢"}:
+            if (len(subject) == 2 and len(text) <= 4) or text in CONTINUE or text in {"她呢", "他呢", "它呢"}:
                 return subject
             return f"{subject} {text}"
-    if text in {"继续", "继续吧", "接着聊", "接着说", "然后呢"}:
+    if text in CONTINUE:
         return ""
     text = re.sub(r"^(?:爸爸|粑粑)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|我的)", "", text)
     return re.sub(r"(?:是哪天|是什么|怎么样|吗|呢|啊)$", "", text).strip()
@@ -120,7 +124,7 @@ def _excerpt(text, phrase, terms):
 
 
 def search_history(query: str, chat: str, *, before: str | None = None,
-                   opening: bool = False, known=()) -> list[dict]:
+                   opening: bool = False, known=(), automatic=False) -> list[dict]:
     earliest = re.search(r"(?:第一次|最早)(?:提到|说到|聊到|谈到|聊起|提起|讨论)(.+)", query)
     term = topic_query(earliest[1] if earliest else query)
     if earliest:
@@ -134,6 +138,10 @@ def search_history(query: str, chat: str, *, before: str | None = None,
         if not before and not params:
             return []
         fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title"
+        # Keep tool evidence in its original chat, separate from the assistant's retelling.
+        if before:
+            fields += """,CASE WHEN m.role='assistant' AND json_valid(m.metadata_json)
+                THEN substr(json_extract(m.metadata_json,'$.operation_result'),1,320) END AS receipt"""
         params.update(chat=chat, before=before, expr=expr, term=term)
         same = "c.project_id IS :project" if not before else "1"
         order = "m.created_at ASC" if earliest else f"({same}) DESC,m.created_at DESC"
@@ -163,6 +171,13 @@ def search_history(query: str, chat: str, *, before: str | None = None,
             for row in db.execute(sql, params):
                 item = dict(row)
                 if expr:
+                    # One common trigram in a longer question is weak evidence.
+                    # Explicit model lookups still get the full ranked selection.
+                    if automatic and len(terms) > 1 and not earliest:
+                        body = item["content"].lower()
+                        hits = [t for t in terms if t in body]
+                        if len(hits) < 2 and not any(t.isascii() for t in hits):
+                            continue
                     item["content"] = _excerpt(item["content"], params["phrase"], terms)
                 yield item
 
@@ -219,6 +234,8 @@ def history_context(items: list[dict], chat: str) -> str:
             prior = item["previous"]
             lines.append(f"  前文 ({prior['role']}): {prior['content'][-180:]}")
         lines.append(f"- [{date} · {title}] ({item['role']}): {item['content']}")
+        if item.get("receipt"):
+            lines.append(f"  当时的系统操作回执节选（优先于助手描述）：{item['receipt']}")
         if "next" in item:
             after = item["next"]
             lines.append(f"  后文 ({after['role']}): {after['content'][:180]}")

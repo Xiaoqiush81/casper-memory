@@ -201,7 +201,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             "普通闲聊无需操作电脑。任务完成后简述实际结果，失败或未验证要说明。"
         )
     if action_active:
-        capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。仅以实际的系统操作回执为准。用户明确要求实际操作才调用相应工具，不用道歉、揽责或口头承诺代替执行。询问上次操作的结果时，直接给出查看方式或解释限制，不需再次操作。"
+        capabilities += "\n操作由小家按请求提供。本轮未调用时，不得断言账号没权限或声称已执行、已生成图片。用户明确要求实际操作才调用相应工具，不用道歉、揽责或口头承诺代替执行。"
     exporting = allow_media and channel != "piglink" and not explicit
     menu = stickers.choices() if exporting else {}
     if exporting:

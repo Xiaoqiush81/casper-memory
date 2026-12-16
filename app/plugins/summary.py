@@ -6,7 +6,6 @@ from functools import lru_cache
 from ..db import database
 from ..services.context_budget import ContextPart, estimate_tokens
 from ..services.recall import history_context, search_history
-from ..services.semantic import semantic_match
 
 MARKER = re.compile("最终确定|最终用|改用|决定|约定|下一步|待办|以后|记住|改成|确定用|已完成|已修复|已验证|还需要|尚未|取消|改为")
 
@@ -30,29 +29,32 @@ def provide(conversation_id: str, before: str, query: str, spare: int, *, displa
     spare = min(spare, 384 + min(384, displaced // 16))
     if spare < 48:
         return None
-    matches = search_history(query, conversation_id, before=before) if query else []
+    matches = search_history(query, conversation_id, before=before, automatic=True) if query else []
     while matches:
         snippet = history_context(matches, conversation_id)
         if estimate_tokens(snippet) <= spare:
             return ContextPart("早期原话", snippet, [item["id"] for item in matches])
         matches.pop()
-    # After a tool receipt, don't fill empty retrieval slots with unrelated old milestones.
-    if current and current.get("following_action"):
+    # A timeline is useful for resuming displaced work, not for filling unused space.
+    if query or (current and not current.get("resume_timeline")):
         return None
-    return _timeline(conversation_id, before, query, spare)
+    return _timeline(conversation_id, before, spare)
 
 
-def _timeline(conversation_id, before, query, spare):
+def _timeline(conversation_id, before, spare):
     with database() as db:
         rows = db.execute(
             """SELECT id, role, content FROM visible_messages
-               WHERE conversation_id=? AND role IN ('user','assistant') AND (created_at,id) <
+               WHERE conversation_id=? AND role IN ('user','assistant')
+                   AND (role='user' OR json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json END,
+                                                    '$.operation_result') IS NULL)
+                   AND (created_at,id) <
                    (SELECT created_at,id FROM messages WHERE id=? AND conversation_id=?)
                ORDER BY created_at DESC,id DESC LIMIT 384""",
             (conversation_id, before, conversation_id),
         )
         candidates = []
-        seen = {query.strip()}
+        seen = set()
         replaced = set()
         scanned = 0
         for row in rows:
@@ -79,21 +81,11 @@ def _timeline(conversation_id, before, query, spare):
             if len(candidates) >= 12:
                 break
 
-    # When literal search misses, give one confident offline match first choice of space.
-    preferred = None
-    if query and len(candidates) > 1 and (len(candidates) > 6 or sum(estimate_tokens(line) for _, line in candidates) + 48 > spare):
-        match = semantic_match(query, [{"title": line.split("：", 1)[1], "content": "", "index": i}
-                                       for i, (_, line) in enumerate(candidates)])
-        if match:
-            preferred = match["index"]
     heading = "[本窗口进展摘要，按时间排列；区分旧计划和最新决定，助手说法不代表用户确认]"
     left = spare - estimate_tokens(heading)
     selected = []
-    order = list(range(len(candidates)))
-    if preferred is not None:
-        order.insert(0, order.pop(preferred))
-    for index in order:
-        cost = estimate_tokens(candidates[index][1])
+    for index, (_, line) in enumerate(candidates):
+        cost = estimate_tokens(line)
         if cost <= left:
             selected.append(index)
             left -= cost

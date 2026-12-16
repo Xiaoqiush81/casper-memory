@@ -41,7 +41,7 @@ def capability_prompt(provider, mode, explicit):
             prompt += "\nThe user explicitly requested /委派. Delegate their task once, then review."
     return prompt + (
         "\n仅在回答确实需要缺失的历史细节时，可例外地只输出一行 "
-        "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，优先用具体专名。"
+        "SEARCH_HISTORY: 关键词 来查本窗口早期及允许跨项目检索的其他窗口。限一次，只写核心名词或专名，去掉称呼、时间和代词。当前对话已有答案时直接回答。"
     )
 
 

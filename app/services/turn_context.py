@@ -19,10 +19,13 @@ from .memory import (
     load_core_memories,
     memory_context,
     retrieve_active_memories,
+    short_terms,
 )
 from .memory_extraction import CHAT_MEMORY
 from .projects import project_context
 from .recall import (
+    CONTINUE,
+    SHORT_QUERY,
     expand_sources,
     history_context,
     opening_history,
@@ -58,6 +61,8 @@ def build_system_context(core_memories: list[dict], project_instructions: str) -
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
         "历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
+        "操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
+        "追问不代表重做。问怎么看时简短说明查看路径和限制，说完就停，不追加道歉、自责或检讨。",
         CHAT_MEMORY,
         core_memory_context(core_memories),
         project_instructions,
@@ -69,18 +74,24 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
     system = build_system_context(core_memories, project_context(conversation_id)) + guidance
-    following_action = len(history) >= 2 and history[-2].get("operation", False)
-    if following_action:
-        system += "\n追问优先承接本窗口上一轮的实际回执。旧任务和旧说法不能替代刚才的结果。追问原因或效果不代表要求重做。分清操作账号和查看者；未核实的结果不能断言成功或失败。用户问怎么看、在哪看时，用一两句给出查看路径和必要的限制，说完就停。不要追加道歉、自责、认错或检讨。"
+    resuming = content.strip().rstrip("。？！!?") in CONTINUE
+    # A short follow-up can span several turns. Keep it local while the receipt
+    # is in this chat's recent window; the model can still request named evidence.
+    recent_action = len(content.strip()) <= SHORT_QUERY and any(m.get("operation") for m in history[:-1])
     remaining = reference_budget(history, system)
-    query = topic_query(content, history)
+    query = "" if resuming and recent_action else topic_query(content, history)
     recalled_memories = bounded_memories(
         retrieve_active_memories(query, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    cross_excerpts = [] if following_action else search_history(query, conversation_id, known=known)
+    # For a short follow-up, search older chats only on a specific subject
+    # extracted from the question. Otherwise leave it to explicit lookup.
+    history_query = "" if recent_action and query == content.strip().rstrip("。？！!?") else query
+    cross_excerpts = []
+    if history_query:
+        cross_excerpts = search_history(history_query, conversation_id, known=known, automatic=True)
     opening = []
-    if len(history) == 1 and not (recalled_memories or cross_excerpts):
+    if len(history) == 1 and resuming:
         opening = opening_history(conversation_id, known)
     parts = ContextParts(remaining)
     attachment_chars = 0
@@ -118,8 +129,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     displaced = stats["history_chars_available"] - stats["history_chars_sent"]
     # Don't let an inferred topic drown out the latest decision on “继续”.
     context_stats["plugins"] = add_context_parts(
-        parts, conversation_id, cursor, query if topic_query(content) else "", displaced,
-        current={**history[-1], "following_action": following_action},
+        parts, conversation_id, cursor, "" if resuming else history_query, displaced,
+        current={**history[-1], "resume_timeline": resuming and not recent_action},
     )
     references = parts.render()
     cost = estimate_tokens(references)
@@ -134,11 +145,22 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     if images:
         history[-1]['images'] = images
 
+    # Only deduplicate against evidence that actually fit. The fetched history
+    # may contain messages displaced by the character or token budget.
+    visible = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
+
     def lookup(query: str) -> str:
         check_budget(settings)
         # A different query may need another passage of the same long message.
-        local = search_history(query, conversation_id, before=cursor, known=known)
-        peers = search_history(query, conversation_id, known=known)
+        local = search_history(query, conversation_id, before=cursor, known=visible)
+        peers = search_history(query, conversation_id, known=visible)
+        # Trigram indexing misses two-character nouns embedded in a phrase.
+        # On an explicit miss try one shared pair, only in this chat.
+        if not local and not peers:
+            pair = next((t for t in reversed(short_terms(query))
+                         if len(t) == 2 and not t.isascii() and t in content and t != query), None)
+            if pair:
+                local = search_history(pair, conversation_id, before=cursor, known=visible)
         hits = (local + peers)[:3]
         evidence = {r["id"]: r for r in expand_sources(conversation_id, [m["id"] for m in hits])}
         hits = [{**evidence[m["id"]], **m} for m in hits if m["id"] in evidence]
