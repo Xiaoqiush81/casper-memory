@@ -32,6 +32,7 @@ class Policy(BaseModel):
     daily: int = Field(default=30, ge=0, le=500)
     workspace: str = Field(default="", max_length=48)
     extra_workspaces: list[str] = Field(default_factory=list)
+    git_access: dict[str, Literal["commit", "push"]] = Field(default_factory=dict)
     reasoning_effort: CodexEffort = ""
     worker_reasoning_effort: CodexEffort = ""
     worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
@@ -110,6 +111,8 @@ def upsert(account, data, sid=None, *, connection=None):
     with (database() if connection is None else nullcontext(connection)) as db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
+        if not data.git_access.keys() <= set(data.projects):
+            raise ValueError("Git 权限只能给已选协作项目")
         if data.extra_workspaces and not data.workspace:
             raise ValueError("请选择主协作项目")
         if data.workspace:
@@ -234,10 +237,10 @@ def daily_count(db, sid, now=None):
         SELECT ? AS id UNION SELECT session FROM person_accounts
         WHERE person=(SELECT person FROM person_accounts WHERE session=?)
     ) SELECT (SELECT count(*) FROM bot_deliveries WHERE session IN ids
-        AND arrived>=?)
+        AND state!='query' AND arrived>=?)
         + (SELECT count(*) FROM qq_events WHERE chat IN
         (SELECT chat FROM channel_sessions WHERE id IN ids)
-        AND arrived>=?)""", (sid, sid, start, start)).fetchone()[0]
+        AND coalesce(json_extract(details,'$.query'),0)=0 AND arrived>=?)""", (sid, sid, start, start)).fetchone()[0]
 
 
 # Chat history and task results require mutual sharing. Daily limits span all accounts.
@@ -340,21 +343,33 @@ def delegated(text):
 
 
 def task_result(db, sid, rules):
+    if not rules.workspace:
+        return "还没有指定协作项目。"
     running = db.execute(
         f"""WITH ids AS ({_SHARED_SESSIONS})
-        SELECT phase FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
-        UNION ALL SELECT json_extract(e.details,'$.phase') FROM qq_events e
+        SELECT phase,arrived FROM bot_deliveries WHERE session IN ids AND state='running' AND phase IS NOT NULL
+        UNION ALL SELECT json_extract(e.details,'$.phase'),e.arrived FROM qq_events e
         JOIN qq_receipts r USING(account,peer,event_id) WHERE r.state='generating'
         AND e.chat IN (SELECT chat FROM channel_sessions WHERE id IN ids)
         AND json_extract(e.details,'$.phase') IS NOT NULL""",
         (sid, sid),
     ).fetchone()
     if running:
-        return (
-            "正在等待工作区。"
-            if running[0] == "waiting"
-            else "还在处理这次委派，结束后会在原会话发结果。"
-        )
+        stage = {"waiting": "正在等待工作区", "running": "正在执行", "command": "已运行命令",
+                 "changed": "已写入改动", "review": "正在核对结果", "git": "正在处理提交或推送"}
+        elapsed = max(0, int(time.time() - running[1]))
+        return f"{stage.get(running[0], '正在处理')}，已用 {elapsed // 60} 分 {elapsed % 60} 秒。结果会发回原会话。"
+    queued = db.execute(
+        f"""WITH ids AS ({_SHARED_SESSIONS})
+        SELECT json_extract(payload,'$.event.text') FROM bot_deliveries
+        WHERE session IN ids AND state='queued'
+        UNION ALL SELECT body FROM qq_inbox WHERE chat IN
+        (SELECT chat FROM channel_sessions WHERE id IN ids)""", (sid, sid)
+    )
+    count = sum(delegated(r[0] or "") for r in queued)
+    if count:
+        return f"还有 {count} 项委派正在排队。"
+
     if not rules.remember:
         return "聊天记录已关闭，没有保留委派结果。"
     report = db.execute(

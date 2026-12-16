@@ -1,11 +1,12 @@
 """Isolated visitor turns and explicit collaborator work. No owner memory or tools."""
 
 import asyncio
+import subprocess
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
 from ..db import database
-from . import checkouts, turn_metrics
+from . import checkouts, git_delivery, turn_metrics
 from .channel_context import guest_prompt
 from .chat_engine import active_chat_settings
 from .codex_runner import CodexRunner
@@ -98,6 +99,7 @@ async def guest_turn(
         worker_model = rules.worker_model or model
         effort = rules.worker_reasoning_effort or (effort if worker_model == model else "")
         model = worker_model
+    delivery = git_delivery.request(text) if task else None
     directories = []
     if task:
         available = workspaces()
@@ -109,6 +111,10 @@ async def guest_turn(
             "先确认终端工作目录是第一个副本。若无法进入，立即停止并报告目录访问失败，不要推断文件不存在。"
             "可使用已安装的本机构建工具，项目文件限于授权目录。禁止访问凭据、外部服务、提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。\n本次授权目录：\n" + "\n".join(map(str, directories))
         )
+        if delivery:
+            if not any(v in (delivery, "push") for v in rules.git_access.values()):
+                return SimpleNamespace(message={"content": "这次需要的 Git 权限还没开，没有开始改动。", "breaks": [], "id": None})
+            context += git_delivery.GUIDE
     runner = CodexRunner(workdir=directories[0] if task else ".", timeout=900 if task else 180)
     with database() as db:
         if not isolated_file:
@@ -137,6 +143,13 @@ async def guest_turn(
             await trace.progress("running")
             if progress and not progress("running"):
                 return None
+        heads = {}
+        if delivery:
+            try:
+                for path in directories:
+                    heads[path.name] = (path, await asyncio.to_thread(git_delivery.snapshot, path))
+            except (ValueError, OSError, subprocess.SubprocessError):
+                return SimpleNamespace(message={"content": "协作副本有未提交改动或无法核对版本，本次未开工。请先检查副本。", "breaks": [], "id": None})
         turn_metrics.stamp("model")
         result = await asyncio.to_thread(
             runner.run,
@@ -149,6 +162,25 @@ async def guest_turn(
             extra_dirs=tuple(directories[1:]),
             images=images,
         )
+        content = result.content
+        if delivery:
+            def valid():
+                with database() as db:
+                    current = settings(db, row["account"], row["scene"], row["peer"])
+                    if not current or current["id"] != sid or policy(current) != rules:
+                        return False
+                return not progress or progress("git")
+
+            summary, marker, manifest = ("\n" + content).rpartition("\nGIT:")
+            if marker:
+                if trace:
+                    await trace.progress("git")
+                report = await asyncio.to_thread(
+                    git_delivery.publish, manifest, delivery, rules.git_access, heads, valid
+                )
+                content = report + "\n\n" + summary.strip()
+            else:
+                content = "没有收到验证通过的文件清单，未提交或推送。\n" + content
     if trace := turn_metrics.current.get():
         trace.stamp("generated")
         if result.usage:
@@ -160,7 +192,7 @@ async def guest_turn(
         and result.content.strip() == "[[SKIP]]"
     ):
         return None
-    body, breaks, _ = style.parse(result.content)
+    body, breaks, _ = style.parse(content)
     if task and rules.remember:
         with database() as db:
             db.execute(

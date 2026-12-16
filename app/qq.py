@@ -415,6 +415,15 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
     failure = "failed"
     try:
         # HTTP and WS may be attached to different accounts. Never send as a different user.
+        if binding.guest and binding.scene == "friend" and not refs and text.strip() == "/任务":
+            row = binding.contact()
+            policy = contacts.policy(row)
+            trace.data["query"] = True
+            with database() as db:
+                answer = contacts.task_result(db, row["id"], policy)
+            ack = await send_part(client, binding, answer, authorize=generating)
+            mark("sent" if ack is not None else "failed")
+            return
         if pending_messages(binding.chat):
             await send_part(
                 client,
@@ -696,6 +705,12 @@ async def listen(*, http_port=3000, ws_port=3001):
                                     not rules or rules.media,
                                     not rules or rules.files,
                                 )
+                                if target.guest and target.scene == "friend" and item[1] == "/任务" and not refs:
+                                    try:
+                                        await handle(target, item, client)
+                                    except Exception as exc:
+                                        log.warning("Task status unavailable (%s)", type(exc).__name__)
+                                    continue
                                 enqueue(target, item, refs, reply=reply_id(event))
                                 schedule(target)
                 except (

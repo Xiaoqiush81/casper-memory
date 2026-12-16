@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button,collaboration} from "./channel_ui.js?v=125";
+import {el,button,collaboration} from "./channel_ui.js?v=126";
 
 const base="/api/channels/people";
 const labels={qq:"QQ 号",telegram:"Telegram 用户 ID",discord:"Discord 用户 ID"};
@@ -126,6 +126,7 @@ function changes(host,name){
         a.href="data:application/octet-stream;base64,"+result.patch;
         a.click();
       }));
+      if(result.different_base) status.textContent+=" 原项目版本不同，暂不能直接应用。";
       if(result.sync)body.append(button("应用到本机原项目",async e=>{
         if(!confirm("把这份补丁应用到本机 "+name+"？不会提交或推送。"))return;
         e.currentTarget.disabled=true;

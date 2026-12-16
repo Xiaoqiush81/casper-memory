@@ -209,7 +209,8 @@ class Link:
             ):
                 return
             sid = row["id"]
-            if not owner:
+            query = not owner and not event.group and not event.media and event.text.strip() == "/任务"
+            if not owner and not query:
                 daily = contacts.policy(row).daily
                 if daily and contacts.daily_count(db, sid) >= daily:
                     return
@@ -218,11 +219,27 @@ class Link:
                 "event": None if paired else asdict(event),
             }
             if not db.execute(
-                "INSERT OR IGNORE INTO bot_deliveries(session,remote,payload) VALUES(?,?,?)",
-                (sid, event.remote, json.dumps(payload)),
+                "INSERT OR IGNORE INTO bot_deliveries(session,remote,payload,state) VALUES(?,?,?,?)",
+                (sid, event.remote, None if query else json.dumps(payload), "query" if query else "queued"),
             ).rowcount:
                 return
-        self.wake(sid)
+            if query:
+                rules = contacts.policy(row)
+                answer = contacts.task_result(db, sid, rules)
+        if not query:
+            return self.wake(sid)
+
+        def valid(db):
+            latest = contacts.settings(db, self.account, "friend", event.peer)
+            return (latest and latest["id"] == sid and contacts.policy(latest) == rules
+                    and db.execute("""SELECT 1 FROM bot_links WHERE account=? AND enabled
+                        AND revision=? AND owner_session IS NOT NULL""",
+                        (self.account, config["revision"])).fetchone())
+
+        try:
+            await self.send(event.peer, answer[:self.adapter.limit], False, valid)
+        except Exception as exc:
+            log.warning("Task status unavailable (%s)", type(exc).__name__)
 
     def schedule(self):
         if not self.online:
@@ -406,7 +423,7 @@ class Link:
         async def notify(phase):
             if not trace.should_report(phase):
                 return
-            if guest and phase in ("command", "changed") and not record_phase(phase):
+            if guest and phase in ("command", "changed", "git") and not record_phase(phase):
                 return
             trace.data["phase"] = phase
             if cfg["progress"]:

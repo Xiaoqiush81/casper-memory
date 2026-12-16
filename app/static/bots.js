@@ -1,6 +1,6 @@
-import {showPeople} from "./people.js?v=124";
+import {showPeople} from "./people.js?v=126";
 import {api} from "./ui.js";
-import {button,el} from "./channel_ui.js?v=125";
+import {button,el} from "./channel_ui.js?v=126";
 
 const base="/api/channels/bots";
 const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",expired:"消息已过期或权限有变化"};

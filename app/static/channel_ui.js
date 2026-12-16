@@ -38,7 +38,7 @@ export function collaboration(host, saved, projects, group = false) {
   const chat = picker("聊天模型", saved.model, "跟随本机 Codex");
   const chatEffort = picker("聊天推理强度", saved.reasoning_effort, "跟随本机");
   const selected = [saved.workspace, ...(saved.extra_workspaces || [])].filter(Boolean);
-  const boxes = [];
+  const boxes = [], permissions = new Map();
   let worker, workerEffort;
   if (!group) {
     host.append(el("strong","允许委派的项目"),el("small","可多选，第一项是工作目录。全不选就只能聊天。"));
@@ -51,11 +51,25 @@ export function collaboration(host, saved, projects, group = false) {
       boxes.push(box);
       label.prepend(box);
       host.append(label);
+      const access = picker(name + " · Git", "", "只改代码");
+      access.add(new Option("允许提交", "commit"));
+      access.add(new Option("允许提交和推送", "push"));
+      access.value = saved.git_access?.[name] || "";
+      const row = access.closest("label");
+      row.hidden = !box.checked;
+      box.onchange = () => {
+        row.hidden = !box.checked;
+        if (!box.checked) {
+          access.value = "";
+          access.dispatchEvent(new Event("change"));
+        }
+      };
+      permissions.set(name, access);
     }
     if (!boxes.length) host.append(el("small","本机协作目录里还没有项目。"));
     worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
     workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
-    host.append(el("small","好友私聊发 /委派 加任务内容即可开工。开启进度通知后会收到阶段消息，结束后可发 /任务 回看结果。副本能改代码、跑测试，不会提交或推送。只给信任的人开放，限制写入范围不会隔离所有读取。"));
+    host.append(el("small","好友私聊发 /委派 加任务内容即可开工。开启进度通知后会收到阶段消息，随时发 /任务 查进度或回看结果，不占轮数。普通委派不提交。交付前副本须干净，推送包含该分支此前的本地提交。用 /委派 提交 加任务，或 /委派 推送 加任务。推送使用本机 Git 身份，只发到原仓库的 casper/collab 协作分支。只给信任的人开放，限制写入范围不会隔离所有读取。"));
   }
   host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
   enhanceChoices(host);
@@ -88,7 +102,9 @@ export function collaboration(host, saved, projects, group = false) {
   }).catch(() => { catalog = null; hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
   return () => {
     const [workspace = "", ...extra_workspaces] = boxes.filter(b => b.checked).map(b => b.value);
-    return { model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
+    const git_access = Object.fromEntries([...permissions].filter(([name,node]) =>
+      node.value && (workspace === name || extra_workspaces.includes(name))).map(([name,node]) => [name,node.value]));
+    return { git_access, model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
       worker_reasoning_effort: workerEffort?.value || "", workspace, extra_workspaces };
   };
 }

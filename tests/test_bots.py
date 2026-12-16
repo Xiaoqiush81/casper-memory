@@ -513,3 +513,87 @@ def test_progress_milestones():
         assert not trace.should_report("command")
 
     asyncio.run(check())
+
+
+def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
+    import threading
+    from app import people
+    from app.services import checkouts, git_delivery
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    git = checkouts.git
+    root = tmp_path / "copies"
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "home"))
+    names = ("el", "el-seed")
+    for name in names:
+        path = root / name
+        path.mkdir(parents=True)
+        git(path, "init", "-q", "-b", "master")
+        git(path, "config", "user.name", "Test")
+        git(path, "config", "user.email", "test@example.invalid")
+        git(path, "commit", "-qm", "base", "--allow-empty")
+        git(tmp_path, "init", "--bare", name)
+    monkeypatch.setattr(git_delivery, "remote", lambda name: str(tmp_path / name))
+    started, release = threading.Event(), threading.Event()
+
+    def run(self, prompt, **kwargs):
+        assert kwargs["isolated"] and "GIT:" in prompt
+        started.set()
+        assert release.wait(15)
+        for name in names:
+            (root / name / "new.txt").write_text("checked", encoding="utf8")
+        return CodexResult("测试通过\nGIT: " + json.dumps({
+            n: {"title": "test", "files": ["new.txt"]} for n in names
+        }))
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+
+    async def check():
+        await pair(bot)
+        people.save(people.Person(alias="协作者", accounts={"telegram":"22222"},
+            enabled=True, workspace="el", extra_workspaces=["el-seed"],
+            git_access={n:"push" for n in names}, daily=1))
+        await bot.receive(Incoming("22222", "22222", "1", "/委派 推送 修复两个项目"))
+        try:
+            assert await asyncio.to_thread(started.wait, 10)
+            query = Incoming("22222", "22222", "2", "/任务")
+            await bot.receive(query)
+            assert "正在执行" in bot.adapter.sent[-1][1]
+            count = len(bot.adapter.sent)
+            await bot.receive(query)
+            assert len(bot.adapter.sent) == count
+        finally:
+            release.set()
+        await drain(bot)
+        answer = "".join(text for peer,text,_ in bot.adapter.sent if peer=="22222")
+        assert answer.count("已推送") == 2 and "GIT:" not in answer
+        for name in names:
+            assert git(tmp_path/name,"show","casper/collab:new.txt") == b"checked"
+            assert b"new.txt" in checkouts.changes(root/name)[0]
+            assert git(root/name,"rev-parse","master") != git(root/name,"rev-parse","HEAD")
+        with database() as db:
+            sid = contacts.settings(db, bot.account, "friend", "22222")["id"]
+            assert contacts.daily_count(db, sid) == 1
+    asyncio.run(check())
+
+
+def test_git_policy_stops_unapproved_files_and_revocation(tmp_path, monkeypatch):
+    from app.services import checkouts, git_delivery
+    git = checkouts.git
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.name", "Test")
+    git(tmp_path, "config", "user.email", "test@example.invalid")
+    git(tmp_path, "commit", "-qm", "base", "--allow-empty")
+    before = git_delivery.snapshot(tmp_path)
+    heads = {"el":(tmp_path,before)}
+    (tmp_path/"test").write_text("data")
+    raw = json.dumps({"el":{"title":"fix","files":["test"]}})
+    assert "未开放" in git_delivery.publish(raw, "push", {"el":"commit"}, heads, lambda: True)
+    assert "授权" in git_delivery.publish(raw, "commit", {"el":"commit"}, heads, lambda: False)
+    assert git(tmp_path,"rev-parse","HEAD").decode().strip() == before
+    (tmp_path/"other").write_text("other")
+    assert "不符" in git_delivery.publish(raw,"commit",{"el":"commit"},heads,lambda: True)
+    assert git_delivery.request("/委派 帮我看看能否推送") is None
+    with pytest.raises(ValueError):
+        git_delivery.snapshot(tmp_path)

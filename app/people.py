@@ -2,6 +2,7 @@
 
 import asyncio
 import subprocess
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
@@ -29,6 +30,7 @@ class Person(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
     workspace: str = ""
     extra_workspaces: list[str] = Field(default_factory=list)
+    git_access: dict[str, Literal["commit", "push"]] = Field(default_factory=dict)
     reasoning_effort: CodexEffort = ""
     worker_reasoning_effort: CodexEffort = ""
     worker_model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
@@ -222,6 +224,8 @@ async def preview(name: str):
     try:
         async with checkouts.lock(path):
             body, digest = await asyncio.to_thread(checkouts.changes, path)
+            target = checkouts.destination(name)
+            sync = await asyncio.to_thread(checkouts.compatible, path, target)
     except (subprocess.SubprocessError, ValueError) as exc:
         raise HTTPException(409, "无法读取改动，或补丁超过 8 MB") from exc
     import base64
@@ -230,7 +234,8 @@ async def preview(name: str):
         "diff": body[:32000].decode(errors="replace"),
         "digest": digest,
         "patch": base64.b64encode(body).decode(),
-        "sync": bool(checkouts.destination(name)),
+        "sync": sync,
+        "different_base": bool(target and not sync),
     }
 
 

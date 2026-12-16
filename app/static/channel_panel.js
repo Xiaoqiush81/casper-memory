@@ -1,9 +1,9 @@
-import { el, button, collaboration } from "./channel_ui.js?v=125";
+import { el, button, collaboration } from "./channel_ui.js?v=126";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=122";
 import { $, api } from "./ui.js";
 import { panel } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=124";
+import { showBots } from "./bots.js?v=126";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -81,7 +81,7 @@ async function jobs(){
     host.hidden=!data.length;
     host.replaceChildren(...data.map(job=>{
       const card=el("article",null,"qqCard");
-      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果"}[job.phase];
+      const phase={queued:"消息排队",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果",git:"核对并交付 Git 改动"}[job.phase];
       card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
       if(["waiting","queued"].includes(job.phase)) card.append(button("取消等待",async e=>{
         if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
