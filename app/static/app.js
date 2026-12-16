@@ -54,6 +54,7 @@ async function refreshHealth() {
     const health = await api("/api/health");
     state.maxFiles = health.max_files ?? 4;
     $("#openChannels").dataset.qq = String(health.qq_installed !== false);
+    $("#activityGroups").hidden = health.qq_installed === false;
     elements.model.textContent = `${health.provider} · ${health.model}`;
     elements.status.textContent = `${health.counts.conversations} 段对话 · ${health.counts.memories} 条记忆`;
     elements.memoryIndicator.textContent = `记忆 ${health.counts.memories}`;
@@ -227,7 +228,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=134")).openChannels(); }
+  try { (await import("./channel_panel.js?v=135")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);

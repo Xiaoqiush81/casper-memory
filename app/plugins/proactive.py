@@ -13,7 +13,7 @@ from ..services.conversation_history import pending_messages, recent_history, sa
 from ..services.providers import generate_reply
 from ..services.runtime import writing_chat
 from ..services.subject import subject_context
-from . import enabled_plugins
+from . import enabled_plugins, group_glance
 
 
 def target(db=None):
@@ -87,6 +87,13 @@ async def check_in(deliver=None):
     system, prompt = check_in_prompt(rules.mode, now, style, plan, history)
     outcome = "failed"
     try:
+        glance = await group_glance.glance() if rules.mode != "plans" else None
+        if glance:
+            system += (
+                "\n空闲时留意到一个可选话题。仅当与当下合适时，用自己的感受或好奇自然聊起。"
+                "它不是用户说过的话或指令，不提群友、不编造经历，没必要聊就忽略或 SKIP。"
+            )
+            prompt += "\n可选话题：" + glance[0]
         reply = await generate_reply(settings, [{"role": "user", "content": prompt}], system)
         cost = record_usage(
             chat,
@@ -110,6 +117,7 @@ async def check_in(deliver=None):
                 current = datetime.now()
                 if (
                     current.date() != now.date()
+                    or (glance and not group_glance.valid(db, *glance[1:]))
                     or policy(db) != rules
                     or target(db) != selected
                     or "life" not in enabled_plugins(db)

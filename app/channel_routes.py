@@ -13,6 +13,7 @@ from pydantic import BaseModel, StrictBool
 from . import qq
 from .config import ROOT
 from .db import database
+from .plugins import group_glance
 from .services.channels import capabilities
 from .services import contacts as directory
 from .services.codex_worker import configured_worker_mode
@@ -288,7 +289,9 @@ def add_contact(payload: directory.NewContact):
 @router.put("/contacts/{sid}")
 def edit_contact(sid: int, payload: directory.Policy):
     try:
-        return {"id": directory.upsert(guest(sid)["account"], payload, sid)}
+        directory.upsert(guest(sid)["account"], payload, sid)
+        group_glance.discard(sid)
+        return {"id": sid}
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -301,6 +304,7 @@ def remove_contact(sid: int):
         if not db.execute("SELECT 1 FROM channel_sessions WHERE id=? AND chat=?", (sid, row["chat"])).fetchone():
             raise HTTPException(409, "登记已变化，请刷新")
         directory.unregister(db, row)
+    group_glance.discard(sid)
     return {"ok": True}
 
 
@@ -347,6 +351,7 @@ def forget_contact(sid: int):
     with database() as db:
         db.execute("DELETE FROM channel_history WHERE session=?", (sid,))
         db.execute("DELETE FROM group_observation WHERE session=?", (sid,))
+    group_glance.discard(sid)
     return {"ok": True}
 
 

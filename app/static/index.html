@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v134" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v135" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -176,14 +176,16 @@
             <label>号码<input name="peer" type="text" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required></label>
             <label>备注<input name="alias" maxlength="40" required></label>
             <label>背景<textarea name="note" rows="2" maxlength="500" placeholder="只写可与对方分享的资料"></textarea></label>
-            <label><input name="enabled" type="checkbox">允许小家回应（关闭后暂停回复和派工）</label>
+            <label><input name="enabled" type="checkbox">启用这个联系人或群（关闭后暂停处理消息）</label>
             <label>群聊参与<select name="trigger" aria-label="群聊参与">
-              <option value="mention">只回应 @ 我</option><option value="observe">观察 · 不回复</option>
+              <option value="mention">只回应 @ 我</option><option value="observe">仅统计 · 不回复</option>
+              <option value="glance">空闲看看 · 群里不回复</option>
               <option value="selective">择机参与</option><option value="all">每条都回应</option>
             </select></label>
             <label><input name="ambient" type="checkbox">也保留没有回应的群消息</label>
             <label><input name="sync_card" type="checkbox">应用小号昵称方案时，同步本群名片</label>
-            <small id="qqTriggerHint">择机参与会考虑 @、点名和向大家提问的消息，模型可以选择安静。观察只统计匹配次数，不调用模型。旁听记录另设。</small>
+            <small id="qqTriggerHint">择机参与会考虑 @、点名和向大家提问的消息，模型可以选择安静。仅统计不会调用模型。两种静默模式即使被 @ 也不会回复。</small>
+            <small id="qqGlanceHint" hidden>小家主动问候时，轮流看一个群最近一小时的新文字，最多 20 条。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
             <label>好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
             <label hidden><input type="checkbox" name="space_reader">允许将这位好友选为说说读者（自主发布和聊天指令）</label>
             <small id="qqSpaceHint">空间与聊天分别授权。只在打开动态或你明确要求时读取。允许互动后，可以从聊天或面板点赞和评论。</small>
@@ -340,6 +342,7 @@
               <option value="plans">仅跟进当天安排</option><option value="chat">也可以接着上次聊</option>
               <option value="free">自由聊聊 · 可另起话题</option>
             </select></label>
+            <small id="activityGroups" hidden>在「渠道管理 → 联系人」给 QQ 群选「空闲看看」，这里就能偶尔借个话题。仅跟进安排时不看群。</small>
             <label class="activity-wait">全天候<input type="checkbox" name="all_day"></label>
             <div id="activityWindow" class="activity-grid">
               <label>开始时间<input type="time" name="start" required></label>
@@ -673,6 +676,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=134" type="module"></script>
+    <script src="/assets/app.js?v=135" type="module"></script>
   </body>
 </html>

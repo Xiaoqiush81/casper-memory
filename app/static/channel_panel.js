@@ -168,9 +168,10 @@ function edit(person, kind) {
 }
 form.elements.trigger?.addEventListener("change",()=>{
   const fields=form.elements;
-  const observe=scene==="group" && fields.trigger.value==="observe";
-  fields.proactive.disabled=observe;
-  if(observe) fields.proactive.checked=false;
+  const silent=scene==="group" && ["observe","glance"].includes(fields.trigger.value);
+  $("#qqGlanceHint").hidden=scene!=="group" || fields.trigger.value!=="glance";
+  fields.proactive.disabled=silent;
+  if(silent) fields.proactive.checked=false;
 });
 $("#qqAdd").onclick = () => edit(null,"friend");
 $("#qqGroup").onclick = () => edit(null,"group");
@@ -234,7 +235,7 @@ form.onsubmit = async event => {
     const node=input.namedItem(key);
     values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
   }
-  if(values.trigger==="observe") values.proactive=false;
+  if(["observe","glance"].includes(values.trigger)) values.proactive=false;
   if(input.auto_space) {
     values.auto_space=!!editing?.owner && input.auto_space.checked;
     values.space_reader=!editing?.owner && scene==="friend" && input.space_reader.checked;
@@ -349,7 +350,9 @@ function contacts(data) {
     if (c.owner) card.append(el("small",c.options.proactive?"私聊问候 · 已开启":"私聊问候 · 已关闭"),
       button("私聊问候与空间设置",()=>edit(c,c.scene)));
     if (!c.owner) {
-      card.append(el("small",(c.scene==="group"?"群聊":"好友") + (c.enabled ? (c.options.trigger==="observe" ? " · 只观察，不回复" : " · 可以聊天") : " · 已暂停，小家不回复、不接任务")));
+      const mode = {observe:"仅统计，不回复",glance:"空闲看看，群里不回复"}[c.options.trigger];
+      card.append(el("small",(c.scene==="group"?"群聊":"好友") + " · " + (c.enabled ? mode || "可以聊天" : "已暂停")));
+      if (c.options.trigger==="glance" && c.observation) card.append(el("small","累计收到 "+c.observation.seen+" 条群消息"));
       if(c.options.trigger==="observe" && c.observation) card.append(el("small",
         "观察累计 "+c.observation.seen+" 条 · 符合参与条件 "+c.observation.interested+" 条"));
       if (c.scene==="friend" && c.enabled) card.append(el("small", c.options.workspace

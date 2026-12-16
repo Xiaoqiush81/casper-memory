@@ -25,7 +25,7 @@ class Policy(BaseModel):
     alias: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=500)
     enabled: bool = False
-    trigger: Literal["mention", "all", "observe", "selective"] = "mention"
+    trigger: Literal["mention", "all", "observe", "glance", "selective"] = "mention"
     remember: bool = True
     ambient: bool = False
     sync_card: bool = False
@@ -52,6 +52,10 @@ class Policy(BaseModel):
     wait_reply: bool = True
 
     @property
+    def silent(self):
+        return self.trigger in {"observe", "glance"}
+
+    @property
     def projects(self):
         return [self.workspace, *self.extra_workspaces] if self.workspace else []
 
@@ -64,7 +68,7 @@ class Policy(BaseModel):
     def hours(self):
         if self.auto_space and (self.start == self.end or self.propose_space):
             raise ValueError("自主发空间需要有效时段，且不能同时开启草稿模式")
-        if self.trigger == "observe" and self.proactive:
+        if self.silent and self.proactive:
             raise ValueError("观察模式下请关闭主动联系")
         if self.proactive and (not self.remember or self.start == self.end):
             raise ValueError("主动联系需要保留记录，并设置有效时段")
@@ -164,7 +168,7 @@ def upsert(account, data, sid=None, *, connection=None):
         db.execute("INSERT OR REPLACE INTO channel_policy VALUES (?,?)", (sid, options))
         if not data.proactive or not data.propose_space:
             db.execute("DELETE FROM space_proposals WHERE session=?", (sid,))
-        pause = not data.enabled or data.trigger == "observe"
+        pause = not data.enabled or data.silent
         if ":" not in account and (pause or not data.proactive):
             db.execute(
                 """DELETE FROM qq_inbox WHERE chat=(SELECT chat FROM channel_sessions WHERE id=?)

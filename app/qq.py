@@ -14,6 +14,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import qq_media
+from .plugins import group_glance
 from .db import database
 from .services.channel_events import group_key
 from .services.channels import DELIVERY
@@ -105,13 +106,13 @@ def route(binding, event):
     if group:
         mid = group_key(peer, sender, mid)
         respond = mentioned or rules.trigger == "all"
-        if rules.trigger in {"observe", "selective"}:
+        if rules.silent or rules.trigger == "selective":
             reason = group_interest(
                 text,
                 mentioned,
                 addressed_elsewhere=any(p.get("type") in {"at", "reply"} for p in parts),
             )
-            if rules.trigger == "observe":
+            if rules.silent:
                 with database() as db:
                     db.execute(
                         """INSERT INTO group_observation VALUES (?,1,?)
@@ -119,6 +120,10 @@ def route(binding, event):
                         interested=interested+excluded.interested""",
                         (row["id"], int(bool(reason))),
                     )
+                if rules.trigger == "glance":
+                    plain = " ".join(p["data"]["text"] for p in parts
+                                     if p.get("type") == "text" and isinstance(p["data"].get("text"), str))
+                    group_glance.offer(row["id"], mid, plain)
                 respond = False
             else:
                 respond = bool(reason)
@@ -457,7 +462,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                         trace.data["error"] = "DailyLimit"
                         mark("failed")
                         return
-                if binding.scene == "group" and policy.trigger == "observe":
+                if binding.scene == "group" and policy.silent:
                     mark("failed")
                     return
                 speaker = "定时提醒" if idle else ("群成员" if binding.scene == "group" else "好友")
@@ -602,6 +607,8 @@ def recall_notice(event, account):
         row = contacts.settings(db, account, "group" if group else "friend", peer)
         if not row:
             return
+        if group:
+            group_glance.discard(row["id"], mid)
         db.execute("DELETE FROM qq_inbox WHERE chat=? AND event_id=?", (row["chat"], mid))
         db.execute(
             """INSERT OR IGNORE INTO qq_receipts(account,peer,event_id,state)

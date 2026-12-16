@@ -169,3 +169,112 @@ def test_chat_paragraphs_and_marker_limits():
                  "1. 原因\n\n2. 方法", "第一行\n第二行\n\n末尾", "~~~txt\n\n你好\n~~~"]:
         assert style.parse(text) == (text, [], "")
     assert ReplyStyle(1).parse("早安\n\n吃饭啦？")[1] == []
+
+
+def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch):
+    from app import channel_routes, qq
+    from app.plugins import group_glance
+    from app.services import contacts
+    from app.services.chat_engine import set_active_engine
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    set_active_engine("codex")
+    monkeypatch.setenv("CASPER_QQ_ACCOUNT", "11111")
+    monkeypatch.setattr(group_glance, "_pending", {})
+    proactive.configure(chat)
+    runtime.append_user_message(chat, "小家私事")
+    save_reply(chat, "私聊内容", {}, [])
+    user = qq.owner()
+    room = contacts.NewContact(scene="group", alias="音乐", peer="12345",
+                               enabled=True, trigger="glance", remember=False)
+    sid = contacts.upsert(user.account, room)
+    with pytest.raises(ValueError):
+        contacts.Policy(alias="音乐", trigger="glance", proactive=True)
+
+    def post(mid, body):
+        event = dict(post_type="message", self_id=11111, message_type="group", user_id=20202,
+                     group_id=12345, message_id=mid, sender={"card": "群友名字"},
+                     message=[{"type": "at", "data": {"qq": "11111"}},
+                              {"type": "text", "data": {"text": body}}])
+        assert qq.route(user, event) is None
+
+    calls = []
+
+    def read(self, prompt, **options):
+        assert options["isolated"] and options["sandbox"] == "read-only"
+        assert "最后一首" in prompt and "太早的消息" not in prompt
+        assert all(s not in prompt for s in ("小家私事", "私聊内容", "群友名字", "20202"))
+        calls.append("read")
+        return CodexResult("游戏原声")
+
+    async def greet(settings, history, system):
+        prompt = history[0]["content"]
+        assert "游戏原声" in prompt and "私聊内容" in prompt
+        assert "最后一首" not in prompt and "群友名字" not in prompt
+        calls.append("greet")
+        if len(calls) > 2:
+            qq.recall_notice(dict(self_id=11111, notice_type="group_recall",
+                                  user_id=20202, group_id=12345, message_id=51), user.account)
+        return ProviderReply("最近喜欢什么游戏原声？", "codex-cli", "test", 30, 10)
+
+    monkeypatch.setattr(CodexRunner, "run", read)
+    monkeypatch.setattr(proactive, "generate_reply", greet)
+    with database() as db:
+        db.execute("INSERT INTO runtime_preferences VALUES ('activity', ?)",
+                   (Activity(mode="chat", all_day=True, limit=4, wait_reply=False).model_dump_json(),))
+    post(1, "太早的消息")
+    for i in range(2, 22):
+        post(i, "最后一首")
+    assert not asyncio.run(proactive.check_in()) and not calls
+    with database() as db:
+        db.execute("UPDATE conversations SET updated_at=0")
+    assert asyncio.run(proactive.check_in()) == chat
+    assert calls == ["read", "greet"]
+    assert not asyncio.run(group_glance.glance())
+    assert not channel_routes.contact_history(sid)
+    post(51, "最后一首")
+    with database() as db:
+        db.execute("UPDATE conversations SET updated_at=0")
+        db.execute("UPDATE activity_attempts SET started=0")
+    assert not asyncio.run(proactive.check_in())
+    assert calls == ["read", "greet"] * 2
+    assert len(message_page(chat)) == 3
+    post(52, "最后一首")
+    channel_routes.edit_contact(sid, contacts.Policy(alias="音乐", trigger="observe", enabled=True))
+    assert not asyncio.run(group_glance.glance())
+
+
+def test_idle_glance_rotates_rooms_and_skips_empty_or_expired_batches(chat, monkeypatch):
+    from app.plugins import group_glance
+    from app.services import contacts
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    monkeypatch.setattr(group_glance, "_pending", {})
+    monkeypatch.setenv("CASPER_QQ_ACCOUNT", "11111")
+    rooms = [contacts.upsert("11111", contacts.NewContact(
+        scene="group", alias="模拟群", peer=str(20000+i), enabled=True, trigger="glance"
+    )) for i in range(2)]
+    calls = []
+
+    def read(self, prompt, **options):
+        calls.append(prompt)
+        return CodexResult("SKIP" if len(calls) == 1 else "合唱")
+
+    monkeypatch.setattr(CodexRunner, "run", read)
+    one, two = rooms
+    group_glance.offer(one, "0", "早前的消息")
+    group_glance._pending[one]["0"] = (-3601, "早前的消息")
+    group_glance.offer(two, "1", "唱歌")
+    group_glance.offer(two, "2", "撤回")
+    group_glance.discard(two, "2")
+    assert not asyncio.run(group_glance.glance())
+    assert len(calls) == 1 and "唱歌" in calls[0] and "撤回" not in calls[0]
+    group_glance.offer(one, "3", "第一个群")
+    group_glance.offer(two, "4", "第二个群")
+    assert asyncio.run(group_glance.glance())[1] == one
+    group_glance.offer(one, "5", "又有新消息")
+    assert asyncio.run(group_glance.glance())[1] == two
+    assert "第二个群" not in calls[1] and "第一个群" not in calls[2]
+    with database() as db:
+        db.execute("INSERT INTO runtime_preferences VALUES ('qq_paused:11111','1')")
+    assert not asyncio.run(group_glance.glance()) and len(calls) == 3
