@@ -78,6 +78,7 @@ async def status():
             latest = db.execute(
                 """SELECT state,elapsed,cached,tokens,arrived,
                 CASE WHEN s.id=? THEN 'owner' ELSE s.scene END AS audience,
+                json_extract(metrics,'$.files') files,json_extract(metrics,'$.files_confirmed') files_confirmed,
                 json_extract(metrics,'$.ms.first_ack') first_ack,json_extract(metrics,'$.ms.queue') queued_ms FROM bot_deliveries d
                 JOIN channel_sessions s ON s.id=d.session WHERE account=? AND d.state!='query' ORDER BY d.rowid DESC LIMIT 1""",
                 (cfg["owner_session"], link.account),

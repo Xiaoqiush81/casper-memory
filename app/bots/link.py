@@ -523,13 +523,29 @@ class Link:
         finally:
             trace.notify = None
             turn_metrics.current.reset(token)
-        await self.publish(job, turn, cfg, valid, trace)
+        sent = False
+        try:
+            await self.publish(job, turn, cfg, valid, trace)
+            sent = True
+        finally:
+            # Keep partial confirmations on a timeout. Never replay an uncertain send.
+            with database() as db:
+                if sent and sid == cfg["owner_session"]:
+                    db.execute("DELETE FROM delivery_progress WHERE message_id=?", (turn.message["id"],))
+                db.execute(
+                    """UPDATE bot_deliveries SET metrics=?,phase=CASE WHEN ? THEN NULL ELSE phase END
+                       WHERE session=? AND remote=?""",
+                    (json.dumps(trace.data), sent, sid, remote),
+                )
         return "sent", getattr(turn, "usage", None) or {}
 
     async def publish(self, job, turn, cfg, valid, trace):
         """Confirm text and attachments in order for both requested and proactive replies."""
         sid, peer, remote = job["session"], job["peer"], job["remote"]
         guest = sid != cfg["owner_session"]
+        files = turn.message.get("attachments", []) if job["scene"] == "friend" and (guest or cfg["media"]) else []
+        if files:
+            trace.data.update(files=len(files), files_confirmed=0)
         with database() as db:
             db.execute(
                 "UPDATE bot_deliveries SET state='sending',metrics=? WHERE session=? AND remote=?",
@@ -549,6 +565,7 @@ class Link:
             else:
                 confirmed = turn.message["content"].index(part, confirmed) + len(part)
                 confirm_text(turn.message["id"], confirmed)
+
         def can_upload(db):
             if not valid(db):
                 return False
@@ -557,15 +574,8 @@ class Link:
             row = contacts.settings(db, self.account, "friend", peer)
             return row and row["id"] == sid and contacts.policy(row).deliverables
 
-        if job["scene"] == "friend" and (guest or cfg["media"]):
-            for item in turn.message.get("attachments", []):
-                await self.send(peer, "", False, can_upload, attachment=item)
-                trace.stamp("first_ack")
+        for item in files:
+            await self.send(peer, "", False, can_upload, attachment=item)
+            trace.data["files_confirmed"] += 1
+            trace.stamp("first_ack")
         trace.stamp("sent")
-        with database() as db:
-            if not guest:
-                db.execute("DELETE FROM delivery_progress WHERE message_id=?", (turn.message["id"],))
-            db.execute(
-                "UPDATE bot_deliveries SET metrics=?,phase=NULL WHERE session=? AND remote=?",
-                (json.dumps(trace.data), sid, remote),
-            )

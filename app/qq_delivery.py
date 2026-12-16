@@ -87,6 +87,9 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
     confirmed = 0
     sticker = getattr(turn, "sticker", None)
     only_sticker = sticker and turn.message["content"] == "[表情]"
+    files = [] if sticker else turn.message.get("attachments", [])
+    if files:
+        trace.data.update(files=len(files), files_confirmed=0)
     for part in () if only_sticker else bubbles(turn.message):
         ack = await send_part(client, binding, qq_text(part), authorize=still_sending)
         if ack is None:
@@ -99,19 +102,20 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
             contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
         elif turn.message["id"]:
             confirm_text(turn.message["id"], confirmed)
-    if not sticker and turn.message.get("attachments"):
+    if files:
         from fastapi import UploadFile
 
         from .qq_account import upload_to
         from .services.attachments import attachment_stream
 
-        for item in turn.message["attachments"]:
+        for item in files:
             with attachment_stream(item) as body:
                 await upload_to(
                     binding.contact()["id"],
                     UploadFile(body, filename=item["name"]),
                     authorize=still_sending, task=binding.guest,
                 )
+            trace.data["files_confirmed"] += 1
             trace.stamp("first_ack")
     if sticker:
         from .qq_stickers import send

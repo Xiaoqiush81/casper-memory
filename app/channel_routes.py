@@ -244,6 +244,8 @@ def events(
                         "model",
                         "plugins",
                         "worker",
+                        "files",
+                        "files_confirmed",
                         "estimated",
                         "omitted",
                         "excerpt",

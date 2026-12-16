@@ -820,7 +820,8 @@ def test_selected_branch_and_later_push(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["telegram", "discord"])
-def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, kind):
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, kind, interrupt):
     from app import people
     from app.services.attachments import attachment_stream
     from app.services.codex_runner import CodexResult, CodexRunner
@@ -846,6 +847,8 @@ def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, 
     async def upload(peer, item):
         with attachment_stream(item) as stream:
             uploads.append((peer, item["name"], stream.read()))
+        if interrupt and len(uploads) == 2:
+            raise TimeoutError("second file")
         return 1
 
     monkeypatch.setattr(CodexRunner, "run", run)
@@ -860,6 +863,11 @@ def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, 
         assert not folders and not uploads
         people.save(data.model_copy(update={"id": person, "deliverables": True}))
         assert people.people()["capabilities"][kind] == (await routes.status())[-1]["capabilities"]
+        await link.receive(Incoming("22222", "22222", "3", "/委派 发报告"))
+        await drain(link)
+        latest = next(b["latest"] for b in await routes.status() if b["kind"] == kind)
+        assert latest["state"] == ("unknown" if interrupt else "sent")
+        assert latest["files"] == 2 and latest["files_confirmed"] == (1 if interrupt else 2)
         await link.receive(Incoming("22222", "22222", "3", "/委派 发报告"))
         await drain(link)
         assert len(folders) == 1 and not folders[0].exists()

@@ -1440,6 +1440,8 @@ def test_text_ack_survives_attachment_timeout(binding, monkeypatch):
     assert recent_history(binding.chat)[-1]["content"] == "收到🐷"
     with database() as db:
         assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "unknown"
+        details = json.loads(db.execute("SELECT details FROM qq_events").fetchone()[0])
+        assert details["files"] == 1 and details["files_confirmed"] == 0
 
 
 @pytest.mark.parametrize("during_login", [False, True])
@@ -1693,6 +1695,9 @@ def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, m
 
     asyncio.run(check())
     assert len(uploads) == 1 and uploads[0]["user_id"] == 10009 and uploads[0]["name"] == "结果.txt"
+    with database() as db:
+        details = json.loads(db.execute("SELECT details FROM qq_events WHERE event_id='91'").fetchone()[0])
+        assert details["files"] == details["files_confirmed"] == 1
     contacts.upsert(binding.account, cfg.model_copy(update={"deliverables": False}), sid)
     with pytest.raises(HTTPException):
         qq_account.upload_target(binding, sid, False, task=True)

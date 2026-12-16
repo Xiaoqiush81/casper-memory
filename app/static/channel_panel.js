@@ -3,7 +3,7 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=133";
+import { showBots } from "./bots.js?v=134";
 
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
@@ -57,6 +57,7 @@ function record(row) {
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
       " · 输出 " + (o ?? "—") + (i!=null && c!=null?" · 未缓存 "+Math.max(0,i-c):"") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
   }
+  if (row.files) lines.push("附件已确认 " + row.files_confirmed + "/" + row.files + " 份");
   if (row.estimated) lines.push("本地文本估算 " + row.estimated + " tokens（不含模型自身开销）");
   if (row.omitted!=null) lines.push("最近窗口内省略 "+row.omitted+" 条"+(row.excerpt?"，另有 1 条保留首尾":""));
   if (row.plugins) lines.push("已用插件 " + Object.entries(row.plugins).filter(([,v])=>v==="included")

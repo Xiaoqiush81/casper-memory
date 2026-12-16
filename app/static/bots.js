@@ -152,6 +152,7 @@ function render(bot,host){
     card.append(el("small","最近一次 · "+(audience ? audience+" · " : "")+states[state]+(elapsed!=null?" · "+(elapsed/1000).toFixed(1)+" 秒":"")+
       (queued_ms!=null?" · 排队 "+(queued_ms/1000).toFixed(1)+" 秒":"")+
       (first_ack!=null?" · 首次送达 "+(first_ack/1000).toFixed(1)+" 秒":"")+
+      (bot.latest.files?" · 附件已确认 "+bot.latest.files_confirmed+"/"+bot.latest.files+" 份":"")+
       (tokens?" · 输入 "+tokens+" · 缓存命中 "+Math.round(100*cached/tokens)+"%":"")));
   }
   host.append(card);

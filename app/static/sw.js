@@ -1,5 +1,5 @@
 // One release owns its HTML and all static dependencies. Bump on every UI release.
-const CACHE = "casper-memory-v133";
+const CACHE = "casper-memory-v134";
 const ASSETS = [
   "/",
   ...[
