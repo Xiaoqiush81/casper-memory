@@ -150,3 +150,43 @@ def test_codex_chat_provider_uses_shared_runner_without_worker_actions():
     assert runner.calls[0][1:] == ("read-only", "test-model", "")
     assert "do not inspect files" in runner.calls[0][0]
     assert "已审核人格与记忆" in runner.calls[0][0]
+
+
+def test_codex_display_summary_is_separate(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from app.services import codex_server
+
+    events = iter([
+        ("item/reasoning/textDelta", {"delta": "private"}),
+        ("item/reasoning/summaryTextDelta", {"delta": "检查"}),
+        ("item/reasoning/summaryTextDelta", {"delta": "完成"}),
+        ("item/completed", {"item": {"type": "reasoning", "id": "extra",
+                                     "summary": ["已验证"], "content": ["private"]}}),
+        ("item/completed", {"item": {"type": "agentMessage", "text": "回复"}}),
+        ("turn/completed", {"turn": {"status": "completed"}}),
+    ])
+
+    def receive():
+        method, data = next(events)
+        return {"method": method, "params": dict(data, threadId="test")}
+
+    rpc = SimpleNamespace(request=lambda *args: {"thread": {"id": "test"}}, receive=receive)
+    monkeypatch.setattr(codex_server, "app_server", lambda *a, **kw: nullcontext(rpc))
+    runner = SimpleNamespace(timeout=10, workdir=".", executable="codex")
+    result = codex_server.stream_codex("test", runner, settings("codex-cli"), "disabled", print)
+    assert result.content == "回复"
+    assert result.reasoning_summary == "检查完成\n\n已验证"
+
+
+def test_responses_only_uses_public_summary(monkeypatch):
+    async def fake_post(*args):
+        return {"output_text": "回复", "output": [
+            {"type": "reasoning", "content": "private", "summary": [
+                {"type": "summary_text", "text": "核对完毕"},
+                {"type": "unknown", "text": "private"},
+            ]}
+        ]}
+    monkeypatch.setattr(provider_service, "_post_json", fake_post)
+    reply = asyncio.run(provider_service.OpenAIResponsesProvider(settings("openai-responses")).generate([], ""))
+    assert reply.reasoning_summary == "核对完毕"

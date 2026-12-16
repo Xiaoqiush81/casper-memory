@@ -246,7 +246,7 @@
   background: linear-gradient(#16325c28,#16325c28),var(--scene) 56% center / cover;
   -webkit-backdrop-filter: blur(2px) saturate(1.35); backdrop-filter: blur(2px) saturate(1.35);
 }
-[data-aero] body:has(dialog[open]) :is(.chat-panel,.sidebar,#library) > * { opacity: .15; }
+[data-aero] body:has(dialog[open]:not(#bubbleMenu,#messageEditor)) :is(.chat-panel,.sidebar,#library) > * { opacity: .15; }
 [data-aero] :is(.sidebar,.topbar,.message-label,.used-memory,.bubble,dialog button,dialog label,#choiceList) {
   text-shadow: var(--readable);
 }

@@ -139,7 +139,7 @@ function replyDetails(article, label, chat, { model, memories, usage, stats }, r
 }
 
 export function initMessageView({ elements, appendAttachments, state, reviewCandidates }) {
-  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats, breaks = [], arrival = null} = {}) {
+  function addMessage(role, content, {memories = [], model = "", target = elements.messages, attachments = [], usage, stats, edited = false, breaks = [], arrival = null} = {}) {
     elements.emptyState.hidden = true;
     const article = document.createElement("article");
     article.className = `message ${role}`;
@@ -147,6 +147,16 @@ export function initMessageView({ elements, appendAttachments, state, reviewCand
     label.className = "message-label";
     label.textContent = role === "user" ? "小猪" : "Casper";
     article.append(label);
+    if (!edited && role === "assistant" && typeof stats?.reasoning_summary === "string" && stats.reasoning_summary.trim()) {
+      const details = document.createElement("details");
+      details.className = "thought-summary";
+      const title = document.createElement("summary");
+      title.textContent = "思考摘要";
+      const body = document.createElement("p");
+      body.textContent = stats.reasoning_summary;
+      details.append(title, body);
+      article.append(details);
+    }
     // Old or edited messages without valid UTF-16 boundaries stay in one bubble.
     if (!Array.isArray(breaks) || breaks.length > 3 || !breaks.every((n, i) =>
       Number.isInteger(n) && n > (i ? breaks[i - 1] + 2 : 0) &&

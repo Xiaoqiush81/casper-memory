@@ -85,8 +85,9 @@ def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
         stamp("ready")
         inputs = [{"type":"text","text":prompt}, *({"type":"localImage","path":path} for path in images)]
         rpc.request(3, "turn/start", {"threadId": thread, "input": inputs,
-                                      "effort": settings.reasoning_effort or None})
+                                      "effort": settings.reasoning_effort or None, "summary": "auto"})
         answer, usage = "", {}
+        summaries = {}
         visible = None
         while True:
             event = rpc.receive()
@@ -100,6 +101,15 @@ def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
                 emit(data["delta"])
             elif method == "item/completed" and item.get("type") == "agentMessage" and item.get("phase") != "commentary":
                 answer = item["text"]
+            elif method == "item/reasoning/summaryTextDelta":
+                # Only the provider's display summary. Never collect raw reasoning events.
+                key = (data.get("itemId"), data.get("summaryIndex"))
+                summaries[key] = summaries.get(key, "") + data["delta"]
+            elif method == "item/completed" and item.get("type") == "reasoning":
+                # Some servers deliver the finished summary without streaming deltas.
+                for index, text in enumerate(item.get("summary") or []):
+                    if isinstance(text, str) and text.strip():
+                        summaries[item.get("id"), index] = text
             elif method == "thread/tokenUsage/updated":
                 totals = data["tokenUsage"]["total"]
                 usage = {"input_tokens": totals["inputTokens"], "output_tokens": totals["outputTokens"],
@@ -110,4 +120,4 @@ def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
                     reason = (turn.get("error") or {}).get("message", "没有收到完整回答")
                     raise RuntimeError(f"Codex 对话失败：{reason}")
                 stamp("completed")
-                return CodexResult(answer, thread, usage)
+                return CodexResult(answer, thread, usage, "\n\n".join(summaries.values()).strip()[:8000])

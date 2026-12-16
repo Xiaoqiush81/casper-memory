@@ -15,6 +15,7 @@ class CodexResult:
     content: str
     thread_id: str | None = None
     usage: dict[str, int] | None = None
+    reasoning_summary: str = ''
 
 
 class CodexRunner:

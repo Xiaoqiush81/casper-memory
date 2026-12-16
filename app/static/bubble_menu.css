@@ -1,0 +1,82 @@
+/* Keep all backdrop sampling off the scrolling transcript. */
+#bubbleMenu, #messageEditor {
+  --frost: color-mix(in srgb, var(--panel) 55%, transparent);
+  --bubble-edge: inset 0 1px 1px #ffffff96, inset 1px 0 1px #ffffff48,
+    inset 0 -1px 1px #ffffff54, inset 0 -4px 7px #22426813,
+    0 12px 32px #10283f26, 0 2px 5px #10283f12;
+}
+#bubbleMenu::backdrop, #messageEditor::backdrop {
+  background: rgba(18,32,54,.18);
+  -webkit-backdrop-filter: blur(7px) saturate(.93);
+  backdrop-filter: blur(7px) saturate(.93);
+}
+#bubbleMenu {
+  inset: 0; width: 100%; height: 100dvh; max-height: none; max-width: none;
+  padding: max(12px, env(safe-area-inset-top)) 0 max(12px, env(safe-area-inset-bottom));
+  margin: 0; border: none; border-radius: 0; box-shadow: none; background: transparent;
+  overflow: hidden; animation: none; transition: none; overscroll-behavior: contain;
+}
+#bubbleTools, #messageEditor {
+  background: linear-gradient(125deg,#ffffff38,transparent 42%,#ffffff12), var(--frost);
+  -webkit-backdrop-filter: saturate(1.65) blur(22px);
+  backdrop-filter: saturate(1.65) blur(22px);
+  border: 1px solid #ffffff42; box-shadow: var(--bubble-edge); color: var(--text);
+}
+#bubbleFocus, #bubbleTools { position: absolute; }
+#bubbleFocus .bubble {
+  margin: 0; max-width: none; overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: var(--bubble-edge); animation: none;
+}
+#bubbleTools {
+  width: min(190px, 100% - 24px); padding: 5px; border-radius: 23px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+#bubbleTools > .lens { opacity: .28; pointer-events: none; z-index: 0; }
+#bubbleTools button {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; gap: 13px; width: 100%; padding: 9px 13px;
+  font-size: .97rem; min-height: 44px; border-radius: 17px;
+  color: inherit; background: none; border: none; box-shadow: none; text-align: left;
+}
+#bubbleTools svg { width: 19px; height: 19px; stroke: currentColor; stroke-width: 1.65; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#bubbleTools button[data-action=remove] { color: color-mix(in srgb,#eb4756 75%,var(--text)); }
+#bubbleTools button[data-action=edit]::before {
+  content: ""; position: absolute; inset: -3px 12px auto; height: 1px;
+  background: color-mix(in srgb,var(--text) 15%,transparent);
+}
+#bubbleTools button[data-action=edit] { position: relative; margin-top: 6px; }
+@media (hover:hover) {
+  #bubbleTools button:hover { background: color-mix(in srgb,var(--text) 8%,transparent); }
+}
+#bubbleTools button:active { background: color-mix(in srgb,var(--accent) 18%,transparent); }
+#messageEditor {
+  width: min(560px, 100% - 28px); max-width: none; margin: auto;
+  border-radius: 28px; max-height: calc(100dvh - 32px); overscroll-behavior: contain;
+}
+#messageEditor .dialog-head {
+  background: transparent; border: none; position: static; padding: 15px 18px 0;
+  align-items: center; justify-content: space-between;
+}
+#messageEditor .dialog-head h2::before { display: none; }
+#messageEditor .message-editor { grid-template-columns: minmax(0,1fr); padding: 14px 18px 18px; gap: 12px; }
+#messageEditor textarea {
+  resize: vertical; height: clamp(110px, 27dvh, 330px); min-height: 72px;
+  max-height: 54dvh; line-height: 1.65; padding: 14px; border-radius: 18px;
+  background: color-mix(in srgb,var(--panel) 58%,transparent); user-select: text;
+}
+#messageEditor .message-editor > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#messageEditor .message-editor button { border-radius: 18px; }
+.thought-summary { max-width: min(100%, 660px); font-size: .85rem; color: var(--muted); }
+.thought-summary summary { cursor: pointer; padding: 6px 10px; }
+.thought-summary p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 10px 10px; line-height: 1.65; color: var(--text); }
+@media (pointer:coarse) {
+  .message[data-message] .bubble { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #bubbleMenu[open] #bubbleTools { animation: bubble-rise .26s cubic-bezier(.2,.86,.3,1.16); }
+  #bubbleMenu[open] #bubbleFocus { animation: bubble-rise .2s ease-out; }
+}
+@keyframes bubble-rise { from { opacity: 0; transform: scale(.93); } }
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  #bubbleTools, #messageEditor { background: var(--panel); }
+}

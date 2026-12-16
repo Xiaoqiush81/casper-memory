@@ -38,7 +38,7 @@ export function initEffects() {
     const { bindWater } = await import("./water.js?v=84");
     return () => bindWater(document.querySelector(".chat-panel"), () => light.checked, () => rain.checked);
   });
-  const glass = optionalEffect(async () => (await import("./glass.js?v=122")).initGlass);
+  const glass = optionalEffect(async () => (await import("./glass.js?v=128")).initGlass);
   function sync() {
     const aero = root.hasAttribute("data-aero");
     const moving = aero && !reduced.matches;

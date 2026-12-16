@@ -294,6 +294,8 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             trace.usage("worker", supervised.worker_usage)
     if supervised.worker_usage:
         context.stats["worker_usage"] = supervised.worker_usage
+    if selected is None and getattr(reply, "reasoning_summary", ""):
+        context.stats["reasoning_summary"] = reply.reasoning_summary
     if reply.provider == "codex-cli":
         turn_usage["provider"] = reply.provider
     if not turn_usage.get("requests"):

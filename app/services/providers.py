@@ -40,6 +40,7 @@ class ProviderReply:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_input_tokens: int = 0
+    reasoning_summary: str = ''
 
 
 class ModelProvider(Protocol):
@@ -178,6 +179,7 @@ class CodexChatProvider:
         usage = result.usage or {}
         return ProviderReply(
             content=result.content,
+            reasoning_summary=getattr(result, "reasoning_summary", ""),
             provider="codex-cli",
             input_tokens=usage.get("input_tokens", 0),
             cached_input_tokens=usage.get("cached_input_tokens", 0),
@@ -247,6 +249,13 @@ class OpenAIResponsesProvider:
         usage = data.get("usage", {})
         cached = (usage.get("input_tokens_details", {}) or {}).get("cached_tokens", 0)
         content = _response_text(data)
+        summary = "\n\n".join(
+            part["text"] for item in data.get("output") or []
+            if isinstance(item, dict) and item.get("type") == "reasoning"
+            for part in item.get("summary") or []
+            if isinstance(part, dict) and part.get("type") == "summary_text"
+            and isinstance(part.get("text"), str)
+        ).strip()[:8000]
         if not content:
             raise ValueError("Responses API 响应中没有助手文本")
         return ProviderReply(
@@ -256,6 +265,7 @@ class OpenAIResponsesProvider:
             input_tokens=int(usage.get("input_tokens", 0) or 0),
             output_tokens=int(usage.get("output_tokens", 0) or 0),
             cached_input_tokens=int(cached or 0),
+            reasoning_summary=summary,
         )
 
 

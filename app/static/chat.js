@@ -1,7 +1,8 @@
+import { initBubbleMenu } from "./bubble_menu.js?v=128";
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
 import { initAttachments } from "./attachments.js";
-import { initMessageView, renderContent } from "./message_view.js?v=86";
+import { initMessageView, renderContent } from "./message_view.js?v=128";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
   const { renderAttachments, releasePreviews, appendAttachments } = initAttachments({state, elements});
@@ -26,45 +27,27 @@ export function initChat({ state, elements, loadConversations, createConversatio
   syncReplyMode();
 
   const editor = $("#messageEditor");
-  function messageActions(article, message) {
-    article.dataset.message = message.id;
-    if (message.delivery === "pending") article.dataset.pending = "";
-    const label = article.querySelector(".message-label");
-    if (message.metadata?.edited) label.classList.add("edited");
-    const button = document.createElement("button");
-    button.className = "message-action";
-    button.textContent = "•••";
-    button.ariaLabel = "消息操作";
-    button.addEventListener("click", () => {
-      const imported = message.external_id != null;
-      editor.dataset.message = message.id;
-      $("#editText").value = [...article.querySelectorAll(".bubble")]
-        .map(bubble => bubble.dataset.source ?? bubble.textContent).join("\n\n");
-      $("#editText").readOnly = imported;
-      $("#saveMessage").hidden = imported;
-      $("#editNote").textContent = imported ? "导入原文只读。删除仅从小家的对话与检索中隐藏。" :
-        "只修改这一条，保留附件和后续回复。已提炼的记忆需另行管理。";
-      editor.showModal();
-    });
-    label.append(button);
-  }
-
+  const messageActions = initBubbleMenu(elements, state, updateMessage);
   async function updateMessage(remove) {
     const chat = state.currentId;
+    const id = editor.dataset.message;
+    const article = elements.messages.querySelector(`[data-message="${CSS.escape(id)}"]`);
+    if (!article || editor.dataset.chat !== String(chat)) return;
     const text = $("#editText").value.trim();
     if (remove && !confirm("从聊天和检索中删除这条消息？原始数据、已保存记忆和计费记录会保留。")) return;
     if (!remove && !text) return;
     try {
       await api(`/api/conversations/${chat}/messages/${editor.dataset.message}`,
         remove ? {method: "DELETE"} : {method: "PATCH", body: JSON.stringify({message: text})});
-      editor.close();
+      if (editor.dataset.message === id) editor.close();
       if (state.currentId !== chat) return;
-      const article = elements.messages.querySelector(`[data-message="${CSS.escape(editor.dataset.message)}"]`);
+      if (!article.isConnected) return;
       if (remove) {
         releasePreviews(article);
         article.remove();
         if (!elements.messages.querySelector(".message")) await reloadMessages(chat);
       } else {
+        article.querySelector(".thought-summary")?.remove();
         article.querySelectorAll(".bubble + .bubble").forEach(node => node.remove());
         renderContent(article.querySelector(".bubble"), text, article.classList.contains("assistant"));
         article.querySelector(".message-label").classList.add("edited");
@@ -73,15 +56,14 @@ export function initChat({ state, elements, loadConversations, createConversatio
       syncReplyMode();
       await loadConversations();
     } catch (error) {
-      $("#editNote").textContent = error.message;
+      if (remove) toast(error.message);
+      else $("#editNote").textContent = error.message;
     }
   }
-  $("#cancelEdit").onclick = () => editor.close();
-  $("#removeMessage").onclick = () => updateMessage(true);
-  $("#editMessageForm").onsubmit = event => { event.preventDefault(); updateMessage(false); };
-
   let pageRequest = 0;
   async function reloadMessages(conversationId, page) {
+    $("#bubbleMenu").close();
+    editor.close();
     pageRequest++;
     state.pending = false;
     syncReplyMode();
@@ -127,7 +109,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
     for (const message of messages) {
       const article = addMessage(message.role, message.content, {
         breaks: message.metadata?.breaks, target: fragment, model: message.metadata?.model, attachments: message.metadata?.attachments || [],
-        usage: message.metadata?.usage, stats: message.metadata?.context_stats,
+        usage: message.metadata?.usage, stats: message.metadata?.context_stats, edited: message.metadata?.edited,
       });
       article.classList.add("history-message");
       if (message.metadata?.proactive) article.querySelector(".message-label").append(" · 主动问候");
