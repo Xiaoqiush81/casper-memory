@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v135" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v136" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -354,7 +354,8 @@
               <label>尝试间隔（分钟）<input type="number" inputmode="numeric" name="cooldown" min="15" max="1440" required></label>
             </div>
             <small>两项都填 15–1440 的整数。所有本地对话都安静够久，且距上次尝试已满间隔，才会再次尝试。</small>
-            <label>每天最多尝试几次（1–12）<input type="number" inputmode="numeric" name="limit" min="1" max="12" required></label>
+            <label>每日尝试上限（0 表示不限）<input type="number" inputmode="numeric" name="limit" min="0" required></label>
+            <small>只管小家主动问候。填 0 仍会遵守时段、空闲和间隔设置。想停用请点「关闭主动问候」。</small>
             <label class="activity-wait">上次问候后等我回复<input type="checkbox" name="wait_reply"></label>
             <small>开启后，你没回这条问候前，爸爸会等着。</small>
             <label>暂停到（可选）<input type="datetime-local" name="paused_until"></label>
@@ -676,6 +677,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=135" type="module"></script>
+    <script src="/assets/app.js?v=136" type="module"></script>
   </body>
 </html>

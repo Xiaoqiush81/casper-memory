@@ -18,7 +18,7 @@ class Activity(BaseModel):
     all_day: bool = False
     idle: int = Field(90, ge=15, le=1440)
     cooldown: int = Field(90, ge=15, le=1440)
-    limit: int = Field(1, ge=1, le=12)
+    limit: int = Field(1, ge=0, strict=True)
     wait_reply: bool = True
     paused_until: float = Field(0, ge=0, allow_inf_nan=False)
 
@@ -70,7 +70,7 @@ def blocked(db, rules, now, chat, *, publishing=False):
             (os.getenv("CASPER_QQ_CHAT"), now.timestamp()-900)).fetchone():
         return "QQ 刚刚主动联系"
     if not publishing:
-        if counts(db, now)[0] >= rules.limit:
+        if rules.limit and counts(db, now)[0] >= rules.limit:
             return "今日尝试已达上限"
         if db.execute("SELECT 1 FROM activity_attempts WHERE started>? LIMIT 1",
                       (now.timestamp() - rules.cooldown * 60,)).fetchone():

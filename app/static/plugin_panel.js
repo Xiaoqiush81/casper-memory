@@ -64,7 +64,9 @@ export function initPluginPanel(state) {
     checkIn.textContent = !life?.enabled ? "先在「插件与回复」启用近期生活与约定"
       : !target ? "到目标对话的「对话选项」开启「在这里主动问候」"
       : (target === state.currentId ? "本对话" : "其他对话") + " · " + status;
-    $("#activityStats").textContent = "今天尝试 " + attempts + " 次，已发送 " + sent + " 次 · 电脑 " + zone;
+    $("#activityStats").textContent = "今天尝试 " + attempts + " 次，已发送 " + sent + " 次 · "
+      + (rules.limit === 0 ? "每日不限次" : "今天还可尝试 " + Math.max(0, rules.limit - attempts) + " 次")
+      + " · 电脑 " + zone;
     stop.hidden = !target;
     if (fill) {
       savedRules = rules;

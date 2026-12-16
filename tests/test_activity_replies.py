@@ -58,9 +58,24 @@ def test_minute_windows_and_all_day(chat):
         assert blocked(db, rules, now, chat) == "今日尝试已达上限"
 
 
-def test_activity_settings_round_trip(chat):
+def test_unlimited_activity_keeps_interval_and_counts(chat):
+    now = datetime.now()
+    rules = Activity(all_day=True, limit=0)
+    with pytest.raises(ValueError):
+        Activity(limit=-1)
+    with database() as db:
+        db.execute("UPDATE conversations SET updated_at=0")
+        db.execute("INSERT INTO activity_attempts(day,started) VALUES (?,?)",
+                   (now.date().isoformat(), now.timestamp()))
+        assert blocked(db, rules, now, chat) == "联系间隔内"
+        assert not blocked(db, rules, now + timedelta(minutes=rules.cooldown), chat)
+        assert counts(db, now) == (1, 0)
+
+
+@pytest.mark.parametrize("limit", [0, 8, 24])
+def test_activity_settings_round_trip(chat, limit):
     from app.plugin_routes import Preferences, save_preferences, settings
-    rules = Activity(start=22, start_minute=15, end=6, end_minute=40, all_day=True)
+    rules = Activity(start=22, start_minute=15, end=6, end_minute=40, all_day=True, limit=limit)
     save_preferences(Preferences(activity=rules, bubbles=2))
     result = settings()
     assert result["activity"]["rules"] == rules.model_dump()
