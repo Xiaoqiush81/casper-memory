@@ -107,3 +107,33 @@ test("tool switches stay expanded after saving and respect local limits", async 
   assert.equal(options.querySelectorAll("input")[1].focused, true);
   assert.equal(data.plugins[0].enabled, true);
 });
+
+const channelSource = readFileSync(__dirname + "/../app/static/channel_panel.js", "utf8");
+
+test("QQ timings separate model and tool work, and keep older records readable", () => {
+  const timings = vm.runInNewContext(channelSource.slice(channelSource.indexOf("const seconds ="),
+    channelSource.indexOf("function record(")) + "\ntimings");
+  const lines = timings({ model: 100, selected: 200, dispatch: 500, receipt: 2000,
+    generated: 3000, saved: 3100, sent: 3200 });
+  assert.ok(lines.includes("执行工具 1.50 秒"));
+  assert.ok(lines.includes("组织回复 1.00 秒"));
+  assert.ok(lines.includes("全部发送 0.10 秒"));
+  assert.deepEqual([...timings({ model: 150, generated: 450 })], ["生成回复 0.30 秒"]);
+});
+
+test("leaving the QQ console ignores a late result even if the request resolves", async () => {
+  let finish;
+  const api = () => new Promise(resolve => { finish = resolve; });
+  const { events, stopConsole } = vm.runInNewContext(
+    "let activeRead, jobsRead;" +
+    channelSource.slice(channelSource.indexOf("async function events("), channelSource.indexOf("const form =")) +
+    channelSource.slice(channelSource.indexOf("function stopConsole("), channelSource.indexOf("function stop()")) +
+    "\n({events,stopConsole})",
+    { api, jobs() {}, AbortController, URLSearchParams, FormData: class extends Map {},
+      filters: [], base: "", feedback: assert.fail, list: { replaceChildren: assert.fail } }
+  );
+  const read = events();
+  stopConsole();
+  finish({ items: [] });
+  await read;
+});

@@ -1045,7 +1045,22 @@ def test_multiple_results_keep_preview_bound_to_its_own_asset(owner_chat, monkey
     monkeypatch.setattr(runtime, "generate_supervised_reply", decide)
     monkeypatch.setattr("app.services.portraits.generate_image", draw)
     monkeypatch.setattr("app.plugins.image.generate_image", draw)
-    result = asyncio.run(runtime.run_turn(chat, "画一张鲸鱼，再给我预览小猪头像"))
+    async def measured_turn():
+        from app.services import turn_metrics
+
+        trace = turn_metrics.Metrics(0)
+        token = turn_metrics.current.set(trace)
+        try:
+            result = await runtime.run_turn(chat, "画一张鲸鱼，再给我预览小猪头像")
+        finally:
+            turn_metrics.current.reset(token)
+        times = [trace.data["ms"][key] for key in (
+            "context", "prepared", "model", "selected", "dispatch", "receipt", "generated", "saved"
+        )]
+        assert times == sorted(times)
+        return result
+
+    result = asyncio.run(measured_turn())
     assert [a["id"] for a in result.message["attachments"]] == [
         draw("鲸鱼"),
         draw("小猪"),

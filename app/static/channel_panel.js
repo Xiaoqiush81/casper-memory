@@ -8,8 +8,6 @@ import { showBots } from "./bots.js?v=118";
 const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
 const base = "/api/channels/qq";
 const labels = { draft:"留下草稿", skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
-const stages = { queue:"排队", context:"开始组装", model:"调用模型", ready:"模型就绪", first:"首字",
-  completed:"模型结束", generated:"返回小家", saved:"回复入库", first_ack:"首段确认", sent:"全部确认", error:"异常" };
 const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
 const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "暂无";
 const feedback = text => { $("#qqFeedback").textContent = text; };
@@ -19,12 +17,35 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); feedback("已复制诊断记录"); }
   catch { feedback("无法访问剪贴板，请展开详情后长按复制"); }
 }
+function timings(ms = {}) {
+  const lines = [];
+  function span(label, start, end) {
+    if (start != null && end >= start) lines.push(label + " " + seconds(end - start));
+  }
+  span("排队", 0, ms.queue);
+  span("准备上下文", ms.context, ms.prepared ?? ms.ready ?? ms.model);
+  span("等待工作区", ms.prepared ?? ms.ready, ms.model);
+  span("等待首字", ms.model, ms.first);
+  if (ms.selected != null) {
+    span("选择工具", ms.model, ms.selected);
+    span("准备参数", ms.selected, ms.dispatch);
+    span("执行工具", ms.dispatch, ms.receipt);
+    span("组织回复", ms.receipt, ms.generated);
+  } else {
+    span("生成回复", ms.model, ms.generated);
+  }
+  span("保存回复", ms.generated, ms.saved);
+  span("发送到首段确认", ms.saved ?? ms.generated, ms.first_ack);
+  span("全部发送", ms.saved ?? ms.generated, ms.sent);
+  return lines;
+}
+
 function record(row) {
   const box = el("article", null, "qqCard");
   const details = el("details");
   const heading = [row.alias,labels[row.state],seconds(row.ms?.sent ?? row.ms?.error)].join(" · ");
   const lines = [when(row.arrived), labels[row.state] + " · 已确认 " + row.parts + " 段",
-    row.model, ["draft","skipped"].includes(row.state) ? "" : row.error, ...Object.entries(row.ms || {}).map(([k,v]) => stages[k]+"  "+seconds(v))];
+    row.model, ["draft","skipped"].includes(row.state) ? "" : row.error, ...timings(row.ms)];
   for (const call of row.calls || []) {
     const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
@@ -32,9 +53,6 @@ function record(row) {
   }
   if (row.estimated) lines.push("本地文本估算 " + row.estimated + " tokens（不含模型自身开销）");
   if (row.omitted!=null) lines.push("最近窗口内省略 "+row.omitted+" 条"+(row.excerpt?"，另有 1 条保留首尾":""));
-  const ms=row.ms || {};
-  if (ms.ready!=null && ms.model>=ms.ready) lines.push("等待执行 "+seconds(ms.model-ms.ready));
-  if (ms.generated!=null && ms.model!=null) lines.push("模型调用 "+seconds(ms.generated-ms.model));
   if (row.plugins) lines.push("已用插件 " + Object.entries(row.plugins).filter(([,v])=>v==="included")
     .map(([k])=>({summary:"摘要",time:"时间",life:"生活"}[k])).join("、"));
   const text = lines.filter(Boolean).join("\n");
@@ -48,7 +66,7 @@ function record(row) {
 let jobsRead;
 async function jobs(){
   const host=$("#qqJobs");
-  if (!host || host.closest("section").hidden) return;
+  if (!sheet.open || document.hidden || !host || host.closest("section").hidden) return;
   jobsRead?.abort();
   const request=jobsRead=new AbortController();
   try {
@@ -76,18 +94,19 @@ async function jobs(){
 async function events(before=0) {
   if(!before) jobs();
   activeRead?.abort();
-  activeRead = new AbortController();
+  const request = activeRead = new AbortController();
   const params = new URLSearchParams(new FormData(filters));
   params.set("before",before);
   try {
-    const result = await api(base+"/events?"+params,{signal:activeRead.signal});
+    const result = await api(base+"/events?"+params,{signal:request.signal});
+    if (request.signal.aborted) return;
     if (!before) list.replaceChildren();
     list.append(...result.items.map(record));
     if (!list.childElementCount) list.append(el("small","暂无符合条件的新记录。启用诊断后才会记录耗时。"));
     page = result.next;
     $("#qqMore").hidden = !page;
     feedback("");
-  } catch (e) { if (e.name !== "AbortError") feedback(e.message); }
+  } catch (e) { if (!request.signal.aborted) feedback(e.message); }
 }
 const form = $("#qqEdit"), history = $("#qqHistory");
 let editing, scene;
@@ -355,6 +374,7 @@ async function refresh(full=false) {
   const request = snapshotRead = new AbortController();
   try {
     const data = await api(base,{signal:request.signal});
+    if (request.signal.aborted) return;
     updateSpace(data.contacts);
     rhythm(data);
     const status=$("#qqSpaceStatus");
@@ -402,15 +422,18 @@ async function refresh(full=false) {
       health.append(actions);
     }
     if (full || !$("#qqPeers").childElementCount) contacts(data);
-  } catch(e) { if (e.name !== "AbortError") $("#qqHealth").textContent = e.message; }
+  } catch(e) { if (!request.signal.aborted) $("#qqHealth").textContent = e.message; }
   finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
 }
-function stop() {
+function stopConsole() {
   jobsRead?.abort();
+  activeRead?.abort();
+}
+function stop() {
+  stopConsole();
   clearTimeout(timer);
   snapshotRead?.abort();
   snapshotRead = timer = null;
-  activeRead?.abort();
 }
 const looksUrl = base+"/looks";
 async function looks() {
@@ -528,6 +551,7 @@ const select = panel(sheet,tabs,name=>{
     stop();
     showBots(botList);
   } else {
+    if (name!=="控制台") stopConsole();
     botList?.replaceChildren();
     if (!timer && !snapshotRead) refresh(true);
   }

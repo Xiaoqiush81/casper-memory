@@ -212,7 +212,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if trace := turn_metrics.current.get():
         trace.data.update(user_id=user_id, estimated=context.stats.get("estimated_text_tokens"),
                           plugins=context.stats.get("plugins"))
-        trace.stamp("model")
+        trace.stamp("prepared")
     turn_usage = {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0}
 
     def _track_reply(reply) -> None:
@@ -240,6 +240,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             with database() as db:
                 if not action_active(db):
                     raise ValueError("权限已变化")
+        turn_metrics.stamp("model")
         with _stage("模型回复"):
             supervised = await generate_supervised_reply(
                 settings,
@@ -258,6 +259,7 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     if selected is not None:
         receipt = None
         if selected:
+            turn_metrics.stamp("selected")
             # Only the names cross from the full chat. Compose outbound data without recall or workers.
             check_budget(settings)
             isolated = action_context(history, images, actions.guidance(selected))
@@ -266,7 +268,9 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
                     settings, isolated.history, isolated.system, worker_mode="disabled",
                     worker=worker, explicit=False, on_reply=_track_reply, lookup=None,
                 )
+                turn_metrics.stamp("dispatch")
                 receipt = await actions.dispatch(selected, user_id, composed.reply.content)
+                turn_metrics.stamp("receipt")
         if receipt and allow_media:
             tool_media = receipt.attachments
         operation_result = receipt.text if receipt else "这次没有执行。请说明要直接完成的操作。"
