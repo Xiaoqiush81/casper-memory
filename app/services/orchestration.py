@@ -38,6 +38,8 @@ def capability_prompt(provider, mode, explicit):
     prompt = ""
     if delegates(provider, mode, explicit):
         prompt = "\n\n" + _SUPERVISOR_PROTOCOL
+        if mode == "workspace-write":
+            prompt += "\nGitHub repository operations, PRs and issues are available to the delegated worker. Relay only the user's explicit request."
         if provider == "codex-cli":
             prompt += "\nThe user explicitly requested /委派. Delegate their task once, then review."
     return prompt + (
@@ -64,6 +66,8 @@ async def generate_supervised_reply(
     direct = None
     if worker_mode != "disabled" and not delegate:
         direct = CodexChatProvider(settings, mode=worker_mode, write_dirs=write_dirs)
+        if github := getattr(getattr(worker, "runner", None), "github", None):
+            direct.runner.github = github
 
     async def generate(history, context):
         if direct:

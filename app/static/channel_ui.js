@@ -99,7 +99,7 @@ function projectPicker(scope, selected, projects, boxes, outputLimit) {
   });
   scope.append(el("strong","工作范围"), load, search, all, status, list,
     el("small", "可运行本机命令、修改和提交代码" + (outputLimit ? "、回传成果" : "") +
-    "。可写仓库还能推送主线和新分支。副本不会自动同步。只给信任的人开放，项目范围不能隔离所有文件读取。"));
+    "。可用你的 GitHub 身份提交、评论或关闭 Issue、提 PR、审查和查 CI。仓库允许时还能推送主线和合并 PR。副本不自动同步。仅授权信任的人，项目范围不能隔离所有文件读取。"));
   update();
 }
 

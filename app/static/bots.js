@@ -1,6 +1,6 @@
-import {showPeople} from "./people.js?v=139";
+import {showPeople} from "./people.js?v=140";
 import {api} from "./ui.js";
-import {button,el} from "./channel_ui.js?v=139";
+import {button,el} from "./channel_ui.js?v=140";
 
 const base="/api/channels/bots";
 const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",expired:"消息已过期或权限有变化"};
@@ -109,7 +109,7 @@ function render(bot,host){
       worker.add(new Option(text,value,false,value===p.worker));
     }
     label.append(worker);
-    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务用 /委派 加空格，发 /任务 可直接查进度。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
+    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务用 /委派 加空格，发 /任务 可直接查进度。「可修改工作区」也能用你的 GitHub 身份处理 PR 和 Issue。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
   }
   if(worker && bot.directories?.length){
     const extra=el("details",null,"qqCard"), list=el("div",null,"botForm");

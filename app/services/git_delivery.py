@@ -74,7 +74,7 @@ def push(path, url, sha, branch):
     github_git(path, "push", "--no-follow-tags", url, f"{sha}:refs/heads/{branch}")
 
 
-def publish(operations: list[Operation], allowed, heads, valid):
+def publish(operations: list[Operation], allowed, heads, valid, *, remote_url=None, published=None):
     """Preflight the full manifest, then report each irreversible step separately."""
     plan = []
     try:
@@ -134,7 +134,7 @@ def publish(operations: list[Operation], allowed, heads, valid):
                         f"{name} 的改动与交付清单不符或包含环境文件，没有提交或推送。"
                     )
             plan.append(
-                (path, branch, title, files, remote(name) if action == "push" else None)
+                (path, branch, title, files, (remote_url or remote(name)) if action == "push" else None)
             )
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return "交付清单、版本或远端核对失败，没有提交。请检查副本。"
@@ -179,6 +179,8 @@ def publish(operations: list[Operation], allowed, heads, valid):
             try:
                 push(path, url, sha, branch)
                 reports[-1] += f"，已推送到 {branch}"
+                if published is not None:
+                    published.append(sha)
             except (OSError, subprocess.SubprocessError):
                 reports.append(
                     f"{path.name} 推送未确认，保留本地提交。请核对远端，后续停止。"

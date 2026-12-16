@@ -1,5 +1,5 @@
 import {api} from "./ui.js";
-import {el,button,collaboration,prepareProjects} from "./channel_ui.js?v=139";
+import {el,button,collaboration,prepareProjects} from "./channel_ui.js?v=140";
 
 const base="/api/channels/people";
 
@@ -106,7 +106,7 @@ function person(host,data,item={}){
     const permissions=readCollaboration();
     if(!permissions)return;
     if((permissions.workspace||shared.checked)&&!confirm("确认这些账号属于同一个人，并按当前设置开放记忆或电脑任务？"
-      + (permissions.trusted ? "\n全部关联账号可使用本机 Git 身份推送和回传成果。" : "")))return;
+      + (permissions.trusted ? "\n全部关联账号可用你的 GitHub 身份推送、发 Issue、提交或合并 PR，并回传成果。" : "")))return;
     save.disabled=true;
     try{
       const values={id:item.id||"",alias:alias.value,note:bio.value,

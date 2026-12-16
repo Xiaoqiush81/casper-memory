@@ -33,6 +33,7 @@ class CodexRunner:
         self.workdir = Path(workdir).resolve()
         self.timeout = timeout
         self.write_dirs = write_dirs
+        self.github = None
 
     def run(
         self,
@@ -55,6 +56,13 @@ class CodexRunner:
             raise RuntimeError(f"Codex 工作目录不存在：{self.workdir}")
         if sandbox not in {"read-only", "workspace-write"}:
             raise ValueError(f"不支持的 Codex sandbox：{sandbox}")
+
+        if self.github and sandbox == "workspace-write" and not isolated:
+            from types import SimpleNamespace
+            from .codex_server import stream_codex
+
+            settings = SimpleNamespace(model=model, reasoning_effort=reasoning_effort)
+            return stream_codex(prompt, self, settings, sandbox, lambda _: None)
 
         with tempfile.TemporaryDirectory(prefix="casper-codex-") as temp_dir:
             output_path = Path(temp_dir) / "answer.txt"

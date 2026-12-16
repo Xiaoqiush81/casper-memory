@@ -46,8 +46,12 @@ def prepare(name):
         return
     if target.exists():
         raise ValueError("同名路径已存在，未覆盖。")
+    clone(target, url)
+
+
+def clone(target, url):
     # The staging parent has no .git, so a partial clone never appears in the panel.
-    with TemporaryDirectory(dir=root) as folder:
+    with TemporaryDirectory(dir=target.parent) as folder:
         path = Path(folder) / "repo"
         git_delivery.github_git(folder, "clone", "--no-recurse-submodules", url, "repo", timeout=90)
         try:

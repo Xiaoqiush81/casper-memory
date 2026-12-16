@@ -6,6 +6,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
+from ..db import database
 from ..plugins import actions
 from . import exports, checkouts, stickers, turn_metrics
 from .animation import vision_asset
@@ -213,10 +214,17 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             turn_usage["estimated_cost"] = None if cost is None or previous is None else previous + cost
 
     worker = CodexWorker(write_dirs=roots)
+    if mode == "workspace-write" and action_active:
+        from .github_tools import GitHub
+
+        def active():
+            with database() as db:
+                return bool(action_active(db))
+
+        worker.runner.github = GitHub(active, roots=(worker.workdir, *roots))
     guard = checkouts.lock(worker.workdir) if mode == "workspace-write" else nullcontext()
     async with guard:
         if mode != "disabled" and action_active:
-            from ..db import database
             with database() as db:
                 if not action_active(db):
                     raise ValueError("权限已变化")

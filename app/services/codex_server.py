@@ -1,4 +1,5 @@
 """Short-lived stdio connections shared by the model picker and interactive chat."""
+import asyncio
 import json
 import queue
 import subprocess
@@ -6,13 +7,14 @@ import threading
 import time
 from contextlib import contextmanager
 
-from .turn_metrics import stamp
+from .turn_metrics import current, stamp
 from .codex_runner import CodexResult
 
 
 class _Connection:
     def __init__(self, process, timeout):
         self.process = process
+        self.tool = None
         self.deadline = time.monotonic() + timeout
         self.events = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
@@ -39,7 +41,10 @@ class _Connection:
         if event is None:
             raise RuntimeError("Codex 连接提前结束")
         if "method" in event and "id" in event:
-            self.send({"id": event["id"], "error": {"code": -32601, "message": "Interactive requests unavailable"}})
+            if self.tool and event["method"] == "item/tool/call":
+                self.send({"id": event["id"], "result": self.tool(event["params"])})
+            else:
+                self.send({"id": event["id"], "error": {"code": -32601, "message": "Interactive requests unavailable"}})
         return event
 
     def request(self, key, method, params):
@@ -53,7 +58,7 @@ class _Connection:
 
 
 @contextmanager
-def app_server(timeout, *, search=False, cwd=None, executable="codex"):
+def app_server(timeout, *, search=False, cwd=None, executable="codex", tools=False):
     command = [executable, "app-server", "--listen", "stdio://"]
     if search:
         command += ["-c", 'web_search="live"']
@@ -61,7 +66,8 @@ def app_server(timeout, *, search=False, cwd=None, executable="codex"):
                                stderr=subprocess.DEVNULL, text=True, encoding="utf8", bufsize=1)
     try:
         rpc = _Connection(process, timeout)
-        rpc.request(1, "initialize", {"clientInfo": {"name": "casper-memory", "version": "0.1.0"}})
+        rpc.request(1, "initialize", {"clientInfo": {"name": "casper-memory", "version": "0.1.0"},
+                                      "capabilities": {"experimentalApi": tools}})
         rpc.send({"method": "initialized"})
         yield rpc
     finally:
@@ -74,14 +80,20 @@ def app_server(timeout, *, search=False, cwd=None, executable="codex"):
 
 
 def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
-    with app_server(runner.timeout, search=mode != "disabled", cwd=runner.workdir, executable=runner.executable) as rpc:
+    github = getattr(runner, "github", None) if mode == "workspace-write" else None
+    with app_server(runner.timeout, search=mode != "disabled", cwd=runner.workdir,
+                    executable=runner.executable, tools=bool(github)) as rpc:
         params = {
             "ephemeral": True, "model": settings.model or None, "cwd": str(runner.workdir),
             "approvalPolicy": "never", "sandbox": "workspace-write" if mode == "workspace-write" else "read-only",
         }
         if mode == "workspace-write" and runner.write_dirs:
             params["config"] = {"sandbox_workspace_write.writable_roots": list(map(str, runner.write_dirs))}
+        if github:
+            params["dynamicTools"] = [github.spec()]
         thread = rpc.request(2, "thread/start", params)["thread"]["id"]
+        if github:
+            rpc.tool = lambda call: github.handle(call, thread)
         stamp("ready")
         inputs = [{"type":"text","text":prompt}, *({"type":"localImage","path":path} for path in images)]
         rpc.request(3, "turn/start", {"threadId": thread, "input": inputs,
@@ -95,6 +107,10 @@ def stream_codex(prompt, runner, settings, mode, emit, *, images=()):
             if data.get("threadId") != thread:
                 continue
             item = data.get("item", {})
+            if method == "item/completed" and github and item.get("type") in ("commandExecution", "fileChange"):
+                if (trace := current.get()) and trace.notify:
+                    phase = "changed" if item["type"] == "fileChange" else "command"
+                    asyncio.run_coroutine_threadsafe(trace.progress(phase), trace.loop)
             if method == "item/started" and item.get("type") == "agentMessage":
                 visible = item["id"] if item.get("phase") != "commentary" else None
             elif method == "item/agentMessage/delta" and visible and data.get("itemId") == visible:

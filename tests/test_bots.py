@@ -951,3 +951,43 @@ def test_bot_owner_queries_qq_while_busy_without_forwarding_history(bot, monkeyp
                 assert not recent_history(row["chat"])
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("account", ["10001", "telegram:55555", "discord:77777"])
+def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account):
+    from app.services import github_tools, git_delivery
+    from app.services.codex_runner import CodexRunner, CodexResult
+
+    root = tmp_path / "copies"
+    monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))
+    monkeypatch.setenv("CASPER_CODEX_WORKDIR", str(tmp_path / "owner"))
+    (root / "team@demo" / ".git").mkdir(parents=True)
+    monkeypatch.setattr(git_delivery, "snapshot", lambda path: "abc")
+    contacts.upsert(account, contacts.ChannelContact(scene="friend", peer="22222", alias="测试",
+                    enabled=True, trusted=True, workspace="team@demo"))
+    with database() as db:
+        row = contacts.settings(db, account, "friend", "22222")
+
+    calls = []
+
+    def api(endpoint, method="GET", **fields):
+        calls.append((endpoint, method))
+        if method == "GET":
+            return [{"title":"already known", "number":1}]
+        return {"html_url":"https://github.com/team/demo/issues/42"}
+
+    def run(self, prompt, **kwargs):
+        assert kwargs["isolated"] and kwargs["collaboration"]
+        assert "github" in kwargs["output_schema"]["properties"]
+        if not calls:
+            req = github_tools.Request(repo="team/demo", action="issue_list")
+        else:
+            assert "already known" in prompt
+            req = github_tools.Request(repo="team/demo", action="issue_create", title="missing", body="test")
+        return CodexResult(json.dumps({"reply":"", "git":[], "github":[req.model_dump()]}))
+
+    monkeypatch.setattr(github_tools, "api", api)
+    monkeypatch.setattr(CodexRunner, "run", run)
+    result = asyncio.run(guest_chat.guest_turn(row, "event", "/委派 先查看再发 Issue", "好友"))
+    assert calls == [("repos/team/demo/issues", "GET"), ("repos/team/demo/issues", "POST")]
+    assert "https://github.com/team/demo/issues/42" in result.message["content"]
