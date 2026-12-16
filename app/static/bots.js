@@ -121,6 +121,9 @@ function render(bot,host){
   card.append(form);
   if(bot.bound){
     card.append(el("small",tg?"添加群后，用 /ask@机器人用户名 加空格提问。群 ID 以负号开头。":"填写服务器里的文字频道 ID，在消息开头 @ 机器人提问。"));
+    if(bot.ownerLatest && bot.latest?.audience !== "owner"){
+      card.append(el("small","主号上次投递 · "+states[bot.ownerLatest]));
+    }
     for(const item of [...bot.groups,{}])group(card,item,save);
     const unlink=button("解除绑定",()=>{
       if(confirm("解除主号绑定并暂停这个平台的好友和群聊？已有记录保留。"))save("/unlink",null,unlink);
@@ -129,7 +132,8 @@ function render(bot,host){
   }
   if(bot.latest){
     const {state,elapsed,tokens,cached,first_ack,queued_ms}=bot.latest;
-    card.append(el("small","最近一次 · "+states[state]+(elapsed!=null?" · "+(elapsed/1000).toFixed(1)+" 秒":"")+
+    const audience = {owner:"主号私聊",friend:"好友私聊",group:"群聊"}[bot.latest.audience];
+    card.append(el("small","最近一次 · "+(audience ? audience+" · " : "")+states[state]+(elapsed!=null?" · "+(elapsed/1000).toFixed(1)+" 秒":"")+
       (queued_ms!=null?" · 排队 "+(queued_ms/1000).toFixed(1)+" 秒":"")+
       (first_ack!=null?" · 首次送达 "+(first_ack/1000).toFixed(1)+" 秒":"")+
       (tokens?" · 输入 "+tokens+" · 缓存命中 "+Math.round(100*cached/tokens)+"%":"")));

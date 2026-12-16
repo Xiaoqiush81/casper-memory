@@ -18,6 +18,7 @@ def chats(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "personality.json"))
     monkeypatch.setenv("CASPER_CROSS_WINDOW_RECALL", "1")
+    monkeypatch.setattr("app.bots.configured_bots", lambda: {"telegram": "22222", "discord": "33333"})
     initialize()
     ids = [
         create_conversation(name)["id"]
@@ -73,14 +74,17 @@ def test_chinese_index_tracks_edits_and_deletes(chats):
 
 
 def test_only_selected_window_sees_snapshot(chats, monkeypatch):
-    a, b, qq, _tg, _dc, guest = chats
+    a, b, qq, tg, dc, guest = chats
     append_user_message(qq, "想两个头像方案")
     reply = save_reply(qq, "海月或松饼", {"operation_result": "仅受理，未核实"}, [])
     append_user_message(guest, "访客秘密")
     assert not selection(guest)["options"]
-    assert [r["id"] for r in selection(a)["options"]] == [qq]
+    options = {r["id"]: r["anchor"] for r in selection(a)["options"]}
+    assert options == {qq: reply["id"], tg: None, dc: None}
+    assert not exchange(a, "telegram")
     selection(a, reply["id"])
     append_user_message(qq, "后来又换成猫咪")
+    assert selection(a)["snapshot"] == reply["id"]
     ctx = ask(a, "第二个")
     assert all(x in str(ctx.history) for x in ["松饼", "仅受理"])
     assert "猫咪" not in str(ctx.history)
@@ -94,6 +98,39 @@ def test_only_selected_window_sees_snapshot(chats, monkeypatch):
     monkeypatch.setenv("CASPER_CROSS_WINDOW_RECALL", "1")
     selection(a, "")
     assert not exchange(a)
+
+
+def test_owner_chats_do_not_inherit_home_questions(chats, monkeypatch):
+    from app.services import recall
+
+    a, _, qq, tg, dc, _guest = chats
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "life")
+    old = append_user_message(a, "暗号是什么！")
+    monkeypatch.setattr(recall, "semantic_match", lambda q, rows: dict(rows[0], semantic_score=0.9))
+    for chat, word in ((qq, "松饼"), (tg, "鸡蛋"), (dc, "芒果")):
+        ctx = ask(chat, "暗号是" + word)
+        assert old["content"] not in str(ctx.history)
+        assert old["id"] not in str(ctx.stats["parts"])
+        assert old["content"] in ctx.lookup("@home")
+    monkeypatch.setattr("app.bots.configured_bots", lambda: {"discord": "99999"})
+    assert not exchange(a, "telegram") and not exchange(a, "discord")
+
+
+def test_explicit_source_takes_priority_over_other_windows(chats, monkeypatch):
+    a, b, _, tg, dc, _guest = chats
+    monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "time,life")
+    old = append_user_message(b, "早餐暗号是栗子，明天要去看牙")
+    for source, code in ((tg, "鸡蛋"), (dc, "芒果")):
+        msg = append_user_message(source, "早餐暗号是" + code)
+        selection(a, msg["id"])
+        ctx = ask(a, "早餐暗号是什么？")
+        assert code in str(ctx.history)
+        assert "栗子" not in str(ctx.history)
+        assert "栗子" not in ctx.lookup("早餐暗号")
+        assert old["id"] not in str(ctx.stats["parts"])
+        assert not ctx.stats["cross_window_chars_sent"]
+    selection(a, "")
+    assert "栗子" in str(ask(a, "早餐暗号").history)
 
 
 def test_split_experience_and_cooldown(chats, monkeypatch):

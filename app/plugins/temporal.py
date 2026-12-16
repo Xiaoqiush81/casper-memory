@@ -44,7 +44,7 @@ def provide(conversation_id, before, query, spare, *, current, displaced=0):
             return None
 
         # One indexed lookup per allowed window, without reading message bodies.
-        scope, params = history_scope(db, conversation_id)
+        scope, params = ("0", {}) if current.get("handoff") else history_scope(db, conversation_id)
         peer = db.execute(f"""
             SELECT max((SELECT m.created_at FROM visible_messages m
                         WHERE m.conversation_id=c.id AND m.role IN ('user','assistant')

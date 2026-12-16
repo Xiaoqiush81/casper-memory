@@ -57,7 +57,7 @@ def build_system_context(core_memories: list[dict], project_instructions: str) -
     sections = [
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
-        "历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
+        "历史里的提问不等于双方约定。用户首次告知的内容按新信息理解，没有依据时不要判对错或擅自改动。历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
         ("操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
         "追问不代表重做。问怎么看时简短说明查看路径和限制，说完就停，不追加道歉、自责或检讨。"),
         CHAT_MEMORY,
@@ -77,14 +77,15 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         retrieve_active_memories(query, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
+    handoff = exchange(conversation_id)
     cross_excerpts = []
-    if history_query:
+    if history_query and not handoff:
         cross_excerpts = search_history(history_query, conversation_id, known=known, automatic=True)
     opening = []
-    if len(history) == 1 and resume:
+    if len(history) == 1 and resume and not handoff:
         opening = opening_history(conversation_id, known)
     parts = ContextParts(remaining)
-    parts.fit("接续", exchange(conversation_id), lambda items: handoff_text(items, conversation_id))
+    parts.fit("接续", handoff, lambda items: handoff_text(items, conversation_id))
     attachment_chars = 0
     text_files = [item for item in attachments if not item["media_type"].startswith("image/")]
     sent = 0
@@ -121,7 +122,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     # Don't let an inferred topic drown out the latest decision on “继续”.
     context_stats["plugins"] = add_context_parts(
         parts, conversation_id, cursor, history_query, displaced,
-        current={**history[-1], "resume_timeline": resume,
+        current={**history[-1], "resume_timeline": resume, "handoff": bool(handoff),
                  "cross": {s for part in parts.reports if part["label"] == "跨窗" for s in part["sources"]},
                  "included": {m["id"] for m in history} |
                              {s for part in parts.reports for s in part.get("sources", [])}},
@@ -145,7 +146,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
 
     def lookup(query: str) -> str:
         check_budget(settings)
-        part = lookup_history(conversation_id, query, cursor, visible, content)
+        part = lookup_history(conversation_id, query, cursor, visible, content, handoff=bool(handoff))
         if not part:
             return "没有找到可读取的相关记录。"
         parts.reports.append(part.metadata())

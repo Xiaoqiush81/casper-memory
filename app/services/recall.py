@@ -65,9 +65,11 @@ RECEIPT = """CASE WHEN m.role='assistant' AND json_valid(m.metadata_json)
 def owner_chats(db):
     """Resolve current bindings, never aliases or past accounts."""
     from .. import HAS_QQ
-    chats = [r[0] for r in db.execute("""SELECT s.chat FROM channel_sessions s
+    from ..bots import configured_bots
+    accounts = {f"{kind}:{identity}" for kind, identity in configured_bots().items()}
+    chats = [r[0] for r in db.execute("""SELECT s.chat,s.account FROM channel_sessions s
         JOIN bot_links b ON b.owner_session=s.id AND b.account=s.account
-        WHERE s.enabled AND b.enabled AND s.scene='friend'""")]
+        WHERE s.enabled AND b.enabled AND s.scene='friend'""") if r[1] in accounts]
     if HAS_QQ:
         from ..qq import enabled, owner
         binding = owner()
@@ -90,7 +92,11 @@ def history_scope(db, chat, before=None, *, channels=False):
     params = {"project": current["project_id"]}
     web = f"({allowed}) AND NOT EXISTS (SELECT 1 FROM channel_sessions cs WHERE cs.chat=c.id)"
     is_channel = db.execute("SELECT 1 FROM channel_sessions WHERE chat=?", (chat,)).fetchone()
-    owners = owner_chats(db) if is_channel or channels else []
+    # An external chat has its own timeline. Only explicit handoffs may
+    # cross the boundary in either direction, including life and time plugins.
+    if is_channel and not channels:
+        return "0", params
+    owners = owner_chats(db) if channels else []
     if is_channel and chat not in owners:
         return "0", {}
     if channels and allowed != "0" and not current["history_only"]:
@@ -100,13 +106,15 @@ def history_scope(db, chat, before=None, *, channels=False):
     return f"c.id != :chat AND ({web})", params
 
 
-def recent_user_rows(chat, *, include_current=False):
+def recent_user_rows(chat, *, include_current=False, local_only=False):
     """A bounded week of visible user evidence for opening and continuity."""
     with database() as db:
         scope, params = history_scope(db, chat)
         if not params:
             return []
-        if include_current:
+        if local_only:
+            scope = "c.id=:chat"
+        elif include_current:
             scope = f"c.id=:chat OR ({scope})"
         return db.execute(f"""
             SELECT m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title,

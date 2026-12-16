@@ -19,7 +19,7 @@ def choices(db, chat):
           (SELECT m.id FROM visible_messages m WHERE m.conversation_id=c.id
            AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS anchor
         FROM active_conversations c LEFT JOIN channel_sessions s ON s.chat=c.id
-        WHERE {scope} AND anchor IS NOT NULL
+        WHERE ({scope}) AND (s.account IS NOT NULL OR anchor IS NOT NULL)
         ORDER BY s.account IS NOT NULL DESC,c.updated_at DESC
     """, dict(params, chat=chat))
     return [{"id": r["id"], "title": r["title"][:60], "anchor": r["anchor"],
@@ -37,17 +37,21 @@ def selection(chat, anchor=None):
             db.execute("DELETE FROM runtime_preferences WHERE key=?", (key,))
             if anchor:
                 db.execute("INSERT INTO runtime_preferences VALUES (?,?)", (key, anchor))
-        chosen = db.execute("""SELECT c.id FROM runtime_preferences p
+        chosen = db.execute("""SELECT c.id,m.id AS anchor FROM runtime_preferences p
             JOIN visible_messages m ON m.id=p.value JOIN active_conversations c ON c.id=m.conversation_id
             WHERE p.key=?""", (key,)).fetchone()
-        return {"options": options, "selected": next((r["id"] for r in options
-                if chosen and chosen["id"] == r["id"]), "")}
+        selected = next((r for r in options if chosen and chosen["id"] == r["id"]), None)
+        return {
+            "options": options,
+            "selected": selected["id"] if selected else "",
+            "snapshot": chosen["anchor"] if selected else "",
+        }
 
 
 def exchange(chat, platform=None):
     with database() as db:
         if platform:
-            anchor = next((r["anchor"] for r in choices(db, chat) if r["platform"] == platform), None)
+            anchor = next((r["anchor"] for r in choices(db, chat) if r["platform"] == platform and r["anchor"]), None)
         else:
             saved = db.execute("SELECT value FROM runtime_preferences WHERE key=?", ("handoff." + chat,)).fetchone()
             anchor = saved[0] if saved else None
@@ -69,17 +73,17 @@ def handoff_text(items, chat):
             + history_context(reversed(items), chat))
 
 
-def lookup_history(chat, query, cursor, visible, question):
+def lookup_history(chat, query, cursor, visible, question, *, handoff=False):
     if query.lower() in {"@qq", "@telegram", "@discord", "@home"}:
         rows = exchange(chat, query[1:].lower())
         if rows:
             return ContextPart("接续", handoff_text(rows, chat), [r["id"] for r in rows])
         return None
     local = search_history(query, chat, before=cursor, known=visible, question=question)
-    peers = search_history(query, chat, known=visible) if len(local) < 3 else []
+    peers = search_history(query, chat, known=visible) if not handoff and len(local) < 3 else []
     hits = (local + peers)[:3]
     if not hits:
-        rows = recent_user_rows(chat, include_current=True)
+        rows = recent_user_rows(chat, include_current=True, local_only=handoff)
         match = related_recent(query, rows, known=visible | {question.strip()})
         if match:
             hits = [match]

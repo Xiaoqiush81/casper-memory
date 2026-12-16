@@ -34,7 +34,7 @@ def _topic(text):
 
 def provide(conversation_id, before, query, spare, *, current, displaced=0):
     check_in = before == current["id"] or CHECK_IN.search(current["content"])
-    rows = recent_user_rows(conversation_id, include_current=True)
+    rows = recent_user_rows(conversation_id, include_current=True, local_only=current.get("handoff"))
     plans = recent_plans(conversation_id, spare, current=current, check_in=check_in, rows=rows)
     if plans or not query or spare < 80:
         return plans

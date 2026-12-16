@@ -87,6 +87,42 @@ def test_binding_and_dedupe(bot, monkeypatch):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+def test_from_empty_binding_to_visible_handoff(bot, monkeypatch, kind):
+    from app.services.continuity import exchange, selection
+    from app.services.conversation_history import create_conversation
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    async def generate(*args, **kwargs):
+        return SupervisedReply(ProviderReply("收到了", "demo", "test"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
+    monkeypatch.setattr("app.bots.configured_bots", lambda: {kind: "55555"})
+    monkeypatch.setenv("CASPER_CROSS_WINDOW_RECALL", "1")
+    link = Link(kind, "55555", Fake())
+    link.ready("55555", "test")
+    monkeypatch.setattr(routes, "links", {kind: link})
+    home = create_conversation()["id"]
+
+    async def check():
+        await pair(link)
+        [empty] = selection(home)["options"]
+        assert empty["platform"] == kind and empty["anchor"] is None
+        await link.receive(Incoming("12345", "12345", "2", "暗号是芒果"))
+        await drain(link)
+        [ready] = selection(home)["options"]
+        assert ready["anchor"]
+        selection(home, ready["anchor"])
+        assert [r["content"] for r in exchange(home)] == ["收到了", "暗号是芒果"]
+        status = (await routes.status())[0]
+        assert status["latest"]["audience"] == "owner" and status["ownerLatest"] == "sent"
+        await routes.unlink(kind)
+        assert not exchange(home) and not selection(home)["options"]
+
+    asyncio.run(check())
+
+
 def test_room_uses_guest_only(bot, monkeypatch):
     async def guest(row, mid, text, speaker):
         contacts.remember(row["id"], mid, speaker, text)
@@ -106,7 +142,9 @@ def test_room_uses_guest_only(bot, monkeypatch):
         assert bot.adapter.sent[1:] == [("-888", "公开回复", True)]
         with database() as db:
             assert db.execute("select count(*) from channel_history").fetchone()[0] == 2
-        room = (await routes.status())[0]["groups"][0]
+        status = (await routes.status())[0]
+        assert status["latest"]["audience"] == "group" and status["ownerLatest"] == "sent"
+        room = status["groups"][0]
         routes.remove_group("telegram", room["id"])
         assert not (await routes.status())[0]["groups"]
         other = Link("discord", "55555", Fake())
@@ -466,6 +504,7 @@ def test_owner_idle_checkin(bot, monkeypatch):
 
 def test_album_one_turn(bot, monkeypatch):
     from io import BytesIO
+
     from app.bots.transport import telegram_events
 
     updates = [
@@ -517,6 +556,7 @@ def test_progress_milestones():
 
 def test_live_task_query_and_two_project_push(bot, tmp_path, monkeypatch):
     import threading
+
     from app import people
     from app.services import checkouts, git_delivery
     from app.services.codex_runner import CodexResult, CodexRunner

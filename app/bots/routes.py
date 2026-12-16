@@ -8,9 +8,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import get_settings
 from ..db import database
 from ..services import contacts
+from . import configured_bots
 from .link import Link
 from .transport import Discord, Telegram
 
@@ -19,16 +19,12 @@ links: dict[str, Link] = {}
 
 
 def restore():
-    if not get_settings().app_token or os.getenv("CASPER_BOTS_ENABLED") != "1":
-        return
-    for kind, adapter in (("telegram", Telegram), ("discord", Discord)):
-        prefix = "CASPER_" + kind.upper()
-        secret = os.getenv(prefix + "_TOKEN")
-        identity = os.getenv(prefix + "_ID", "")
-        if secret and identity.isdecimal():
-            link = Link(kind, identity, adapter(secret, os.getenv("CASPER_BOT_PROXY")))
-            links[kind] = link
-            link.start()
+    for kind, identity in configured_bots().items():
+        adapter = {"telegram": Telegram, "discord": Discord}[kind]
+        secret = os.environ["CASPER_" + kind.upper() + "_TOKEN"]
+        link = Link(kind, identity, adapter(secret, os.getenv("CASPER_BOT_PROXY")))
+        links[kind] = link
+        link.start()
 
 
 def schedule():
@@ -64,7 +60,9 @@ async def status():
     with database() as db:
         for kind, link in list(links.items()):
             cfg = db.execute(
-                """SELECT b.*,s.peer,p.options FROM bot_links b
+                """SELECT b.*,s.peer,p.options,
+                (SELECT state FROM bot_deliveries WHERE session=s.id AND state!='query'
+                 ORDER BY rowid DESC LIMIT 1) AS owner_latest FROM bot_links b
                 LEFT JOIN channel_sessions s ON s.id=b.owner_session AND s.account=b.account
                 LEFT JOIN channel_policy p ON p.session=s.id WHERE b.account=?""",
                 (link.account,),
@@ -76,9 +74,10 @@ async def status():
             )
             latest = db.execute(
                 """SELECT state,elapsed,cached,tokens,arrived,
+                CASE WHEN s.id=? THEN 'owner' ELSE s.scene END AS audience,
                 json_extract(metrics,'$.ms.first_ack') first_ack,json_extract(metrics,'$.ms.queue') queued_ms FROM bot_deliveries d
                 JOIN channel_sessions s ON s.id=d.session WHERE account=? AND d.state!='query' ORDER BY d.rowid DESC LIMIT 1""",
-                (link.account,),
+                (cfg["owner_session"], link.account),
             ).fetchone()
             preferences = Options(
                 enabled=bool(cfg["enabled"]),
@@ -99,6 +98,7 @@ async def status():
                     "name": link.username,
                     "online": link.online,
                     "bound": (cfg["peer"] or "")[-4:],
+                    "ownerLatest": cfg["owner_latest"],
                     "latest": dict(latest) if latest else None,
                     "preferences": preferences.model_dump(),
                     "groups": [

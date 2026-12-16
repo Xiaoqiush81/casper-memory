@@ -226,7 +226,7 @@ initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
 $("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=129")).openChannels(); }
+  try { (await import("./channel_panel.js?v=131")).openChannels(); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);
@@ -265,10 +265,23 @@ checkIn.onchange = async () => {
 };
 
 const handoff = $("#handoff");
-function renderHandoff({options, selected}) {
+function renderHandoff({options, selected, snapshot}) {
   const names = {qq:"QQ", telegram:"Telegram", discord:"Discord"};
-  handoff.replaceChildren(new Option("不接续", ""), ...options.map(row =>
-    new Option(names[row.platform] || row.title, row.anchor, false, row.id === selected)));
+  const items = [new Option("不接续", "")];
+  for (const row of options) {
+    const name = names[row.platform] || row.title;
+    if (!row.anchor) {
+      const empty = new Option(name + " · 暂无记录，先私聊机器人", "");
+      empty.disabled = true;
+      items.push(empty);
+      continue;
+    }
+    const current = row.id === selected;
+    const newer = current && snapshot && snapshot !== row.anchor;
+    if (newer) items.push(new Option(name + " · 上次选的位置", snapshot, false, true));
+    items.push(new Option(newer ? name + " · 接到最新" : name, row.anchor, false, current && !newer));
+  }
+  handoff.replaceChildren(...items);
   $("#handoffOption").hidden = $("#handoffHint").hidden = !options.length;
 }
 async function loadHandoff(id) {
