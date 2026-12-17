@@ -3,9 +3,9 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=151";
 import { $, api, button, el } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=151";
+import { showBots } from "./bots.js?v=152";
 
-import { startConsole, stopConsole } from "./log_console.js?v=151";
+import { startConsole, stopConsole } from "./log_console.js?v=152";
 const sheet = $("#channelSheet");
 const base = "/api/channels/qq";
 for (const input of sheet.querySelectorAll(".file-picker input")) {

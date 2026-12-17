@@ -6,8 +6,7 @@ import time
 
 from .db import database
 from .services import contacts
-from .services.conversation_history import confirm_text
-from .services.reply_style import bubbles
+from .services.channel_delivery import deliver_reply
 
 status = {"connected": False, "checked": None, "matched": None}
 
@@ -90,44 +89,33 @@ def qq_text(text):
 async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_file):
     mid = key[2]
     row = binding.contact() if binding.guest else None
-    confirmed = 0
     sticker = getattr(turn, "sticker", None)
-    only_sticker = sticker and turn.message["content"] == "[表情]"
     files = [] if sticker else turn.message.get("attachments", [])
-    if files:
-        trace.data.update(files=len(files), files_confirmed=0)
-    for part in () if only_sticker else bubbles(turn.message):
-        if confirmed:
+
+    async def text(part):
+        if trace.data.get("acks"):
             await asyncio.sleep(0.35)
-        ack = await send_part(client, binding, qq_text(part), authorize=still_sending)
-        if ack is None:
-            return False
-        trace.data.setdefault("acks", []).append(ack)
-        trace.data.setdefault("spans", []).append([confirmed + (2 if confirmed else 0), len(part)])
-        trace.stamp("first_ack")
-        # SQLite substr counts code points, including one per emoji.
-        confirmed += len(part) + (2 if confirmed else 0)
-        if binding.guest and not isolated_file:
-            contacts.remember(row["id"], mid + ":" + str(confirmed), "Casper", part)
-        elif turn.message["id"]:
-            confirm_text(turn.message["id"], confirmed)
-    if files:
+        return await send_part(client, binding, qq_text(part), authorize=still_sending)
+
+    def remember(index, end, part):
+        contacts.remember(row["id"], f"{mid}:{end}", "Casper", part)
+
+    async def upload(item):
         from fastapi import UploadFile
 
         from .qq_account import upload_to
         from .services.attachments import attachment_stream
 
-        for item in files:
-            with attachment_stream(item) as body:
-                receipt = await upload_to(
-                    binding.contact()["id"],
-                    UploadFile(body, filename=item["name"]),
-                    authorize=still_sending, task=binding.guest,
-                )
-            if receipt and receipt.get("message_id"):
-                trace.data.setdefault("file_acks", []).append(str(receipt["message_id"]))
-            trace.data["files_confirmed"] += 1
-            trace.stamp("first_ack")
+        with attachment_stream(item) as body:
+            receipt = await upload_to(
+                binding.contact()["id"], UploadFile(body, filename=item["name"]),
+                authorize=still_sending, task=binding.guest,
+            )
+        return receipt.get("message_id")
+
+    if not await deliver_reply(turn, trace, text, files, upload,
+                               remember=remember if binding.guest and not isolated_file else None):
+        return False
     if sticker:
         from .qq_stickers import send
 

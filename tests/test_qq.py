@@ -221,6 +221,40 @@ def local_client(sent):
     return httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(request))
 
 
+def test_owner_recall_during_start_notification_stops_worker(binding, monkeypatch):
+    from app import channel_jobs
+    from app.services import turn_metrics
+
+    monkeypatch.setenv("CASPER_QQ_CODEX_MODE", "read-only")
+    assert qq.bind_owner()
+    calls = []
+
+    async def run(*args, **kwargs):
+        await turn_metrics.current.get().progress("running")
+        calls.append("worker")
+
+    async def recall(*args, **kwargs):
+        # A freshly bound QQ owner has no separate contact policy yet.
+        job, = channel_jobs.jobs()
+        calls.append((job["phase"], job["can_cancel"]))
+        qq.recall_notice(EVENT | {"notice_type": "friend_recall"}, binding.account)
+        return 1
+
+    monkeypatch.setattr(qq, "run_turn", run)
+    monkeypatch.setattr(qq, "send_part", recall)
+
+    async def check():
+        async with local_client([]) as client:
+            with pytest.raises(ValueError, match="权限已变化"):
+                await qq.handle(binding, ("-17", "/委派 检查"), client)
+        assert calls == [("running", False)]
+        assert not channel_jobs.jobs()
+        with database() as db:
+            assert db.execute("SELECT state FROM qq_receipts").fetchone()[0] == "failed"
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 def test_private_workspace(binding, monkeypatch, tmp_path, explicit):
     from dataclasses import replace
@@ -1300,7 +1334,7 @@ def test_observe_selective_and_memory_suggestions(binding, monkeypatch):
 
 def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tmp_path):
     from fastapi import HTTPException
-    from app import qq_jobs
+    from app import channel_jobs
     from app.services import contacts as c
 
     root = tmp_path / "copies"
@@ -1327,21 +1361,23 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
 
     target, first = item(1)
     qq.enqueue(target, first)
-    queued = qq_jobs.jobs()[0]
+    queued = channel_jobs.jobs()[0]
     assert queued["phase"] == "queued" and "模拟" not in str(queued)
-    qq_jobs.cancel(queued["key"])
+    channel_jobs.cancel(queued["key"])
     qq.enqueue(target, first)
-    assert not qq_jobs.jobs()
+    assert not channel_jobs.jobs()
+    from app.services.channel_log import read_logs
+    assert len(read_logs(binding.account, state="cancelled")["items"]) == 1
     with pytest.raises(HTTPException):
-        qq_jobs.cancel(queued["key"])
+        channel_jobs.cancel(queued["key"])
     ran = []
 
     def run(self, *args, **kwargs):
         ran.append(1)
-        active = qq_jobs.jobs()[0]
+        active = channel_jobs.jobs()[0]
         assert active["phase"] == "running"
         with pytest.raises(HTTPException):
-            qq_jobs.cancel(active["key"])
+            channel_jobs.cancel(active["key"])
         return CodexResult("done")
 
     monkeypatch.setattr(CodexRunner, "run", run)
@@ -1354,10 +1390,10 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
                 async with lock:
                     pending = asyncio.create_task(qq.handle(*item(n), client))
                     await asyncio.sleep(0)
-                    waiting = qq_jobs.jobs()[0]
+                    waiting = channel_jobs.jobs()[0]
                     assert waiting["phase"] == "waiting"
                     if n == 2:
-                        qq_jobs.cancel(waiting["key"])
+                        channel_jobs.cancel(waiting["key"])
                     else:
                         qq.recall_notice(
                             EVENT
@@ -1367,7 +1403,7 @@ def test_delegations_cancel_before_execution_and_recall(binding, monkeypatch, tm
                 await pending
             assert not ran
             await qq.handle(*item(4), client)
-            assert ran == [1] and not qq_jobs.jobs()
+            assert ran == [1] and not channel_jobs.jobs()
 
     asyncio.run(exercise())
 

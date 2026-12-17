@@ -2,6 +2,7 @@ import { $, api, button, el } from "./ui.js";
 
 const filters = $("#qqFilters"), list = $("#qqEvents"), follow = $("#logFollow");
 const base = "/api/channels/qq";
+const jobsPath = "/api/channels/jobs";
 const labels = Object.fromEntries(Array.from(filters.elements.state.options, o => [o.value,o.text]));
 const sources = Object.fromEntries(Array.from(filters.elements.source.options, o => [o.value,o.text]));
 const actions = {
@@ -55,7 +56,7 @@ function record(row) {
   const note = [row.verb || actions[row.action] || row.model || row.action, hit,
     duration != null && seconds(duration), row.count != null && row.count + " 条", posts.length === 1 && posts[0].author,
     row.autonomous && row.alias !== "自主活动" && "自主活动",
-    row.error && !["skipped","draft"].includes(row.state) && row.error].filter(Boolean).join("  ");
+    row.error && !["skipped","draft","cancelled"].includes(row.state) && row.error].filter(Boolean).join("  ");
   const lines = [row.parts != null && "已确认 " + row.parts + " 段", ...timings(row.ms)];
   if (row.recipient) lines.push([row.recipient, row.message_id && "消息编号 " + row.message_id,
     row.verified ? "已核对收件人和网址，未核实已读" : "未核实已读"].filter(Boolean).join(" · "));
@@ -121,23 +122,22 @@ async function jobs(){
   jobsRead?.abort();
   const request=jobsRead=new AbortController();
   try {
-    const data=await api(base+"/jobs",{signal:request.signal,cache:"no-store"});
+    const data=await api(jobsPath,{signal:request.signal,cache:"no-store"});
     if(request.signal.aborted) return;
     host.hidden=!data.length;
     host.replaceChildren(...data.map(job=>{
       const card=el("article",null,"qqCard");
-      const phase={queued:"消息排队",preparing:"准备委派",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果",git:"核对并交付 Git 改动"}[job.phase];
-      card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
-      if(["waiting","queued"].includes(job.phase)) card.append(button("取消等待",async e=>{
+      card.append(el("strong",job.alias+" · "+job.status),el("small",when(job.arrived)));
+      if(job.can_cancel) card.append(button("取消等待",async e=>{
         if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
         e.currentTarget.disabled=true;
         try {
-          await api(base+"/jobs/"+job.key,{method:"DELETE"});
+          await api(jobsPath+"/"+job.key,{method:"DELETE"});
           feedback("已取消等待，没有启动电脑任务。");
         } catch(error) {feedback(error.message);}
         await jobs();
       }));
-      else card.append(el("small","已经交给电脑执行，关闭面板不会中止任务。"));
+      else card.append(el("small","关闭面板不会中止任务。"));
       return card;
     }));
   } catch(error) { if(!request.signal.aborted) feedback(error.message); }
@@ -176,7 +176,7 @@ async function events(before="") {
   const request = activeRead = new AbortController();
   const params = new URLSearchParams(new FormData(filters));
   params.set("before",before);
-  if (!before && $("#openChannels").dataset.qq !== "false") jobs();
+  if (!before) jobs();
   try {
     const result = await api("/api/channels/logs?"+params,{signal:request.signal,cache:"no-store"});
     if (request.signal.aborted || !visible()) return;

@@ -5,10 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from app.bots import routes
-from app.bots.link import Link, parts
+from app.bots.link import Link
 from app.bots.transport import Incoming, telegram_message
 from app.db import database, initialize
 from app.services import contacts, guest_chat, runtime, turn_metrics
+from app.services.channel_delivery import parts
 
 
 class Fake:
@@ -43,6 +44,138 @@ async def pair(link):
     await drain(link)
     assert link.config()["owner_session"]
     return code
+
+
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+@pytest.mark.parametrize("failure", ["missing", "cancel", "revoked"])
+def test_interrupted_reply_keeps_confirmed_prefix(bot, monkeypatch, kind, failure):
+    from app.services import channel_log
+    from app.services.conversation_history import recent_history, save_reply
+
+    link = Link(kind, "66666", Fake())
+    link.ready("66666", "test")
+    monkeypatch.setattr(channel_log.bots, "configured_bots", lambda: {kind: "66666"})
+    attempts = []
+
+    async def generate(chat, *args, **kwargs):
+        message = save_reply(chat, "好🐷\n\n好🐷", {}, [], pending_delivery=True)
+        return SimpleNamespace(message={**message, "breaks": [3]},
+                               usage={"input_tokens": 42, "cached_input_tokens": 21})
+
+    async def send(peer, text, group):
+        attempts.append(text)
+        if len(attempts) == 1:
+            if failure == "revoked":
+                with database() as db:
+                    db.execute("UPDATE bot_links SET revision=revision+1")
+            return 11
+        if failure == "cancel":
+            raise asyncio.CancelledError
+        return 0
+
+    async def check():
+        await pair(link)
+        link.adapter.send = send
+        event = Incoming("12345", "12345", "2", "在吗")
+        await link.receive(event)
+        await asyncio.gather(*link.queues.values(), return_exceptions=True)
+        await link.receive(event)
+        await drain(link)
+        with database() as db:
+            row = db.execute("""SELECT d.*,s.chat FROM bot_deliveries d JOIN channel_sessions s
+                                ON d.session=s.id WHERE remote='2'""").fetchone()
+        assert row["state"] == ("expired" if failure == "revoked" else "unknown")
+        assert (row["tokens"], row["cached"]) == (42, 21)
+        assert recent_history(row["chat"])[-1]["content"] == "好🐷"
+        assert attempts == ["好🐷"] * (1 if failure == "revoked" else 2)
+        latest = channel_log.read_logs("", source=kind)["items"][0]
+        assert latest["parts"] == 1 and "first_ack" in latest["ms"]
+
+    monkeypatch.setattr(runtime, "run_turn", generate)
+    asyncio.run(check())
+
+
+def test_generation_failure_keeps_delegation_metrics(bot, monkeypatch):
+    async def fail(*args, **kwargs):
+        turn_metrics.stamp("prepared")
+        raise RuntimeError("private error text")
+
+    async def check():
+        await pair(bot)
+        with database() as db:
+            db.execute("UPDATE bot_links SET worker='read-only'")
+        await bot.receive(Incoming("12345", "12345", "2", "/委派 任务"))
+        await drain(bot)
+        with database() as db:
+            row = db.execute("SELECT state,metrics FROM bot_deliveries WHERE remote='2'").fetchone()
+        assert row["state"] == "failed"
+        data = json.loads(row["metrics"])
+        assert data["delegation"] and "prepared" in data["ms"]
+        assert data["error"] == "RuntimeError" and "private" not in row["metrics"]
+
+    monkeypatch.setattr(runtime, "run_turn", fail)
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("kind", ["telegram", "discord"])
+def test_cancel_during_wait_stays_terminal_and_quiet(bot, monkeypatch, kind):
+    from app import channel_jobs
+    from app.services import channel_log
+
+    link = Link(kind, "66666", Fake())
+    link.ready("66666", "test")
+    monkeypatch.setattr(channel_log.bots, "configured_bots", lambda: {kind: link.bot_id})
+    events = []
+
+    async def work(*args, **kwargs):
+        trace = turn_metrics.current.get()
+        await trace.progress("waiting")
+        job, = channel_jobs.jobs()
+        events.append((job["phase"], job["can_cancel"]))
+        channel_jobs.cancel(job["key"])
+        await trace.progress("running")
+        events.append("started")
+
+    async def check():
+        await pair(link)
+        link.adapter.sent.clear()
+        with database() as db:
+            db.execute("UPDATE bot_links SET worker='read-only',progress=0")
+        await link.receive(Incoming("12345", "12345", "2", "/委派 测试"))
+        await drain(link)
+        assert events == [("waiting", True)]
+        assert not link.adapter.sent and not channel_jobs.jobs()
+        assert len(channel_log.read_logs("", state="cancelled")["items"]) == 1
+
+    monkeypatch.setattr(runtime, "run_turn", work)
+    asyncio.run(check())
+
+
+def test_job_panel_without_qq_uses_same_command_and_cancellation_as_worker(bot, monkeypatch):
+    from app import channel_jobs
+
+    from app.services import channel_log
+
+    monkeypatch.setattr(channel_jobs, "HAS_QQ", False)
+    monkeypatch.setattr(channel_log.bots, "configured_bots", lambda: {"telegram": bot.bot_id})
+
+    async def check():
+        await pair(bot)
+        monkeypatch.setattr(bot, "wake", lambda sid: None)
+        for remote, text in (("a", "/委派其他"), ("b", "  /委派  检查")):
+            await bot.receive(Incoming("12345", "12345", remote, text))
+        job, = channel_jobs.jobs()
+        assert job["phase"] == "queued" and job["can_cancel"] and "检查" not in str(job)
+        channel_jobs.cancel(job["key"])
+        assert not channel_jobs.jobs()
+        with database() as db:
+            rows = dict(db.execute("SELECT remote,state FROM bot_deliveries"))
+            assert rows["a"] == "queued" and rows["b"] == "cancelled"
+            assert "已取消等待" in contacts.task_result(db, bot.config()["owner_session"], None)
+        assert len(channel_log.read_logs("", state="cancelled")["items"]) == 1
+        assert (await routes.status())[0]["ownerLatest"] == "cancelled"
+
+    asyncio.run(check())
 
 
 def test_binding_and_dedupe(bot, monkeypatch):
@@ -536,7 +669,7 @@ def test_role_is_shared_across_three_private_accounts(bot, monkeypatch, tmp_path
 def test_shared_person(bot, monkeypatch, tmp_path):
     from fastapi import HTTPException
 
-    from app import people, qq_jobs
+    from app import channel_jobs, people
     from app.services.codex_runner import CodexResult, CodexRunner
 
     project = tmp_path / "projects" / "el"
@@ -604,8 +737,8 @@ def test_shared_person(bot, monkeypatch, tmp_path):
         assert people.history(person, items[-1]["id"])["items"] == items[:1]
         assert not people.history("unknown")["items"]
         await other.receive(Incoming("33333", "33333", "8", "/委派 检查"))
-        job = next(j for j in qq_jobs.jobs() if j["key"].startswith("bot-"))
-        qq_jobs.cancel(job["key"])
+        job = next(j for j in channel_jobs.jobs() if j["key"].startswith("bot-"))
+        channel_jobs.cancel(job["key"])
         await drain(other)
         assert len(seen) == 1
         people.disable(person)
@@ -1000,8 +1133,8 @@ def test_bot_owner_queries_qq_while_busy_without_forwarding_history(bot, monkeyp
 @pytest.mark.parametrize("account", ["10001", "telegram:55555", "discord:77777"])
 @pytest.mark.parametrize("revoke", [False, True])
 def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account, revoke):
-    from app.services import github_tools, git_delivery
-    from app.services.codex_runner import CodexRunner, CodexResult
+    from app.services import git_delivery, github_tools
+    from app.services.codex_runner import CodexResult, CodexRunner
 
     root = tmp_path / "copies"
     monkeypatch.setenv("CASPER_QQ_WORKSPACES", str(root))

@@ -2,7 +2,7 @@ import {showPeople} from "./people.js?v=151";
 import { api, button, el } from "./ui.js";
 
 const base="/api/channels/bots";
-const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",expired:"消息已过期或权限有变化"};
+const states={queued:"排队中",running:"正在处理",sending:"发送中",sent:"已发送",failed:"处理失败",unknown:"结果待核对",skipped:"未执行",cancelled:"已取消等待",expired:"消息已过期或权限有变化"};
 function input(form,title,type,value){
   const label=el("label",title), node=el("input");
   node.type=type;

@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from . import HAS_QQ
 from .api_errors import api_errors
 from .bots import routes as bots
+from .channel_jobs import router as jobs_router
 from .config import ROOT, get_settings
 from .db import database, initialize
 from .memory_routes import router as memory_router
@@ -101,12 +102,14 @@ def require_app_token(authorization: str | None = Header(default=None)) -> None:
 api = APIRouter(dependencies=[Depends(require_app_token)])
 for router in (memory_router, provider_router, push_router, plugin_router, bots.router, people_router):
     api.include_router(router)
+api.include_router(jobs_router, prefix="/api/channels")
 
 
 if HAS_QQ:
     from . import qq
     from .channel_routes import qq_routers
 
+    api.include_router(jobs_router, prefix="/api/channels/qq", include_in_schema=False)
     for router in qq_routers():
         api.include_router(router)
 

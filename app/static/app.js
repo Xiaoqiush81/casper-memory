@@ -229,7 +229,7 @@ bindFeedback();
 initPluginPanel(state);
 $("#openConsole").onclick = $("#openChannels").onclick = async event => {
   const logs = event.currentTarget.id === "openConsole";
-  try { (await import("./channel_panel.js?v=151")).openChannels(logs); }
+  try { (await import("./channel_panel.js?v=152")).openChannels(logs); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);

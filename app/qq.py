@@ -14,15 +14,15 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from . import qq_background, qq_media
-from .plugins import enabled_plugins, group_glance
-from .services.activity import policy as activity_policy
 from .db import database
+from .plugins import enabled_plugins, group_glance
+from .qq_delivery import deliver, result, send_part, status, verify_account
+from .services import channel_tasks, contacts, guest_chat, turn_metrics
+from .services.activity import policy as activity_policy
 from .services.channel_events import group_key
 from .services.channels import DELIVERY
-from .services import channel_tasks, contacts, guest_chat, turn_metrics
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
-from .qq_delivery import deliver, result as result, send_part, status, verify_account
 from .services.runtime import run_turn
 from .services.social import group_interest
 
@@ -395,9 +395,13 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         return current(db, "generating")
 
     def mark(state, *, delivered=None):
-        # A recall or cancellation that claimed the receipt first must stay terminal.
+        # A late worker notification must never reopen a sending or cancelled job.
         with database() as db:
-            if not db.execute(
+            if state == "generating":
+                db.execute("BEGIN IMMEDIATE")
+                if not generating(db):
+                    return False
+            elif not db.execute(
                 """UPDATE qq_receipts SET state=? WHERE account=? AND peer=? AND event_id=?
                 AND state IN ('generating','sending')""",
                 (state, *key),
@@ -416,18 +420,13 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             trace.data["phase"] = phase
         return mark("generating")
 
-    async def notify(phase):
-        # Only observable transitions. No model reasoning, commands or file names.
+    async def send_progress(text):
         from .qq_controls import read
 
-        if not trace.should_report(phase):
-            return
-        if not progress(phase) or not read(binding.account).progress:
-            return
-        try:
-            await send_part(client, binding, turn_metrics.PROGRESS[phase], authorize=generating)
-        except (ValueError, KeyError, TypeError, httpx.HTTPError):
-            log.warning("QQ progress update not confirmed")
+        if read(binding.account).progress:
+            await send_part(client, binding, text, authorize=generating)
+
+    notify = channel_tasks.progress_reporter(trace, progress, generating, send_progress)
 
     from .services.typing_status import Indicator
 
@@ -556,6 +555,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         if indicator:
             indicator.stop()
             indicator = None
+        trace.notify = None
         if not mark("sending"):
             return
         trace.data.pop("phase", None)
@@ -578,6 +578,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
     finally:
         if indicator:
             indicator.stop()
+        trace.notify = None
         turn_metrics.current.reset(token)
 
 
@@ -756,7 +757,7 @@ async def listen(*, http_port=3000, ws_port=3001):
                                 if channel_tasks.is_query(target.scene, item[1], refs):
                                     try:
                                         await handle(target, item, client)
-                                    except Exception as exc:
+                                    except Exception as exc:  # noqa: BLE001 - keep listening if a status reply fails
                                         log.warning("Task status unavailable (%s)", type(exc).__name__)
                                     continue
                                 enqueue(target, item, refs, reply=reply_id(event))

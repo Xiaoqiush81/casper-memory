@@ -1,15 +1,16 @@
 """Read a timeline of existing receipts, without copying chats or server logs."""
 import json
-from contextlib import contextmanager
 import time
+from contextlib import contextmanager
 
 from .. import bots
 from ..db import database
 
+
 @contextmanager
 def observation(account, kind, label, *, autonomous=False):
     started = time.time()
-    trace = dict(account=account, label=label, autonomous=autonomous)
+    trace = {"account": account, "label": label, "autonomous": autonomous}
     outcome = "failed"
     try:
         yield trace
@@ -29,7 +30,7 @@ def observation(account, kind, label, *, autonomous=False):
 QQ = """
     SELECT 'qq' source,e.seq seq,e.arrived arrived,s.id contact,s.alias alias,
            CASE json_extract(e.details,'$.error') WHEN 'Skipped' THEN 'skipped'
-             WHEN 'Draft' THEN 'draft' ELSE r.state END state,e.details info,NULL elapsed
+             WHEN 'Draft' THEN 'draft' WHEN 'Cancelled' THEN 'cancelled' ELSE r.state END state,e.details info,NULL elapsed
     FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
     JOIN channel_sessions s ON s.chat=e.chat AND s.account=e.account
     WHERE e.account=:account AND e.arrived>=:since
@@ -74,8 +75,8 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
     legacy = qq_before is not None
     sources = QQ if legacy else QQ + " UNION ALL " + OTHER
     order = "seq DESC" if legacy else "arrived DESC,source DESC,seq DESC"
-    params = dict(account=account, since=time.time()-min(hours or 720, 720)*3600,
-                  bots=json.dumps([f"{k}:{v}" for k, v in bots.configured_bots().items()]))
+    params = {"account": account, "since": time.time()-min(hours or 720, 720)*3600,
+                  "bots": json.dumps([f"{k}:{v}" for k, v in bots.configured_bots().items()])}
     tests = []
     for column, value in (("source", source), ("state", state), ("contact", contact)):
         if value:
@@ -121,7 +122,7 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
             item["calls"] = [{k: v for k, v in call.items() if k in
                 ("kind","input_tokens","output_tokens","cached_input_tokens")}
                 for call in data["calls"] if isinstance(call, dict)]
-        if r["source"] == "qq":
+        if r["source"] in ("qq", "telegram", "discord"):
             item["parts"] = len(data.get("acks", []))
         if r["elapsed"] is not None:
             item["elapsed"] = r["elapsed"]

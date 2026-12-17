@@ -851,6 +851,7 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
 
     async def upload(sid, file, *, authorize, task=False):
         uploads.append(file.filename)
+        return {"ok": True, "message_id": -987}
 
     monkeypatch.setattr(qq_account, "upload_to", upload)
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
@@ -883,6 +884,10 @@ def test_qq_new_avatar_and_preview(owner_chat, scoped, monkeypatch):
             await qq.handle(binding, ("101", "先预览，给自己换一张新的头像"), client)
             assert not any(action == "set_qq_avatar" for action, _ in sent)
             assert len(uploads) == 1
+            from app.db import database
+            with database() as db:
+                info = db.execute("SELECT details FROM qq_events WHERE event_id='101'").fetchone()[0]
+            assert json.loads(info)["file_acks"] == ["-987"]
             await qq.handle(binding, ("102", "直接换"), client)
             assert len(uploads) == 1
             assert sum(action == "set_qq_avatar" for action, _ in sent) == 1
