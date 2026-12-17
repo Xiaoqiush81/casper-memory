@@ -116,6 +116,10 @@ def telegram_events(updates, username):
 
 class Telegram:
     limit = 4096
+    typing_interval = 4
+
+    async def typing(self, peer, group, recording):
+        await self.call("sendChatAction", chat_id=peer, action="record_voice" if recording else "typing")
 
     def __init__(self, token, proxy):
         self.base = "https://api.telegram.org/bot" + token + "/"
@@ -209,7 +213,7 @@ def guest_media_type(event, rules):
         raise ValueError("附件类型或大小不支持")
     image = mime.startswith("image/")
     if not (rules.media if image or mime in AUDIO.values() else rules.files):
-        raise PermissionError("这个会话还没开启" + ("看图" if image else "读取文本附件") + "，这组消息没有交给模型。")
+        raise PermissionError("这个会话还没开启" + ("看图和转写语音" if image or mime in AUDIO.values() else "读取文本附件") + "，这组消息没有交给模型。")
     return image
 
 
@@ -239,6 +243,13 @@ async def store_media(adapter, event):
 
 class Discord:
     limit = 2000
+    typing_interval = 8
+
+    async def typing(self, peer, group, recording):
+        import discord
+        channel = (self.client.get_partial_messageable(int(peer)) if group
+                   else await self.client.create_dm(discord.Object(id=int(peer))))
+        await channel.typing()
 
     def __init__(self, token, proxy):
         self.token = token

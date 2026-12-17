@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=147" />
+    <link rel="stylesheet" href="/assets/styles.css?v=149" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=128" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -65,6 +65,7 @@
           <button class="plain" id="parentProject" aria-label="返回所属项目" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 11h18"/></svg></button>
           <button class="chat-heading" id="modelButton" aria-label="查看模型接口">
             <h1 id="chatTitle">新对话</h1>
+            <span id="turnStatus" role="status" hidden></span>
             <span id="modelLabel">正在连接本地运行时</span>
           </button>
           <span id="billingWarning" role="status" hidden></span>
@@ -90,7 +91,7 @@
             <div class="attachment-bar" id="attachmentBar">
               <span id="pendingAttachments" aria-live="polite"></span>
             </div>
-            <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发消息" required></textarea>
+            <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发消息"></textarea>
             <button type="button" class="plain composer-attach" id="attachButton" aria-label="添加图片或文件" title="最多 4 个附件，每个 16 MB"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
             <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.json,.csv,.mp3,.wav,.ogg,.m4a,.webm,.mp4" multiple hidden />
             <button class="send-button" id="generateNow" type="button" aria-label="开始生成" hidden>生成</button>
@@ -133,7 +134,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v147" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v149" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -189,7 +190,7 @@
             <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
             <small>填 0 不限，每天零点重算，失败也计一次。主号只算主动问候，好友和群聊还算日常回复。</small>
             <div id="qqWorkspace" class="collaboration"></div>
-            <label><input name="media" type="checkbox">允许收发图片</label>
+            <label><input name="media" type="checkbox">允许收发图片和语音（识别访客语音需配置转写）</label>
             <label><input name="files" type="checkbox">允许收发文本文件</label>
             <small>私聊明文文件最多读前一万字，仅本次阅读，不带入记忆或派工。敏感资料请勿通过明文传输。</small>
             <label><input name="remember" type="checkbox">保留独立聊天记录</label>
@@ -240,14 +241,14 @@
               </details>
               <details class="qqCard">
                 <summary>聊天和委派</summary>
-                <label><input name="messaging" type="checkbox">允许转发消息、单张图片或文本文件</label>
+                <label><input name="messaging" type="checkbox">QQ 基础互动可发消息、附件和空间链接或卡片</label>
                 <small>在小家或主号私聊说「给小蓝发消息：明天见」。只发给已启用、备注唯一的联系人，附件还要有收发权限。</small>
-                <label><input name="social" type="checkbox">允许 Casper 查看群历史、浏览和管理 QQ 空间</label>
+                <label><input name="social" type="checkbox">QQ 基础互动可看群历史、浏览和管理空间。Snow 的历史查询、转发和群管理由「插件管理 → Snow」单独控制</label>
                 <small>主号可以让 Casper 看已加入的群。自动看群只看选过「空闲看看」的群。</small>
-                <small>适用于小家、已绑定主号和自主活动。可查好友、看评论、回复、管理说说及使用空友爱看。由 QQ 决定实际可访问范围。</small>
+                <small>可查好友、看评论、回复、管理说说及使用空友爱看。指定未登记的说说读者需同时开「QQ 基础互动」和此项。由 QQ 决定实际可访问范围。</small>
                 <label><input name="progress" type="checkbox">委派时发简短进度</label>
                 <small>只报告排队、开始、核对结果等实际进展，不发工作日志。</small>
-                <label><input name="space" type="checkbox">允许我在小家或主号私聊里叫 Casper 发空间</label>
+                <label><input name="space" type="checkbox">允许「聊天发说说」发布说说和设置默认可见范围</label>
               </details>
               <details class="qqCard">
                 <summary>表情包</summary>
@@ -258,7 +259,7 @@
               </details>
               <details class="qqCard">
                 <summary>账号装扮</summary>
-                <label><input name="profile" type="checkbox">允许从聊天换头像、昵称、签名和群名片</label>
+                <label><input name="profile" type="checkbox">QQ 基础互动可换头像、昵称、签名和自己的群名片。Snow 的群成员名片管理另设</label>
                 <small>例如「粑粑，自己换个头像和昵称」。可以附一张图，也可以让爸爸用 Codex 画新头像（消耗生图额度）。想先看就说「先预览」。只改小号资料，不跟着改各群名片。</small>
                 <label><input name="auto_look" type="checkbox">每天自动换一套装扮</label>
                 <label><input name="choose_look" type="checkbox">让模型自己选，也可以决定今天不换</label>
@@ -667,6 +668,8 @@
           <label><span>模型</span><select id="providerModelSelect"><option value="__manual__">手动填写模型 ID…</option></select><input id="providerModelInput" maxlength="160" placeholder="填服务商的模型 ID，如 deepseek-chat" autocomplete="off" required /></label>
           <label><span>API 地址</span><input id="providerBaseInput" type="url" maxlength="500" placeholder="https://example.com/v1" required /></label>
           <label><span>API Key</span><input id="providerKeyInput" type="password" maxlength="1000" autocomplete="new-password" placeholder="编辑时留空会保留原密钥" /></label>
+          <label><input type="checkbox" id="providerAudio">模型直接听语音</label>
+          <small>仅适用于支持 input_audio 的 OpenAI 兼容聊天接口。开启后，小家和绑定主号的录音会直接交给此模型。关闭或接口不支持时，使用已配置的语音转写。</small>
           <label><span>推理强度</span><select id="providerReasoningEffort"><option value="">供应商默认</option><option value="none">无</option><option value="minimal">极低</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">极高</option><option value="max">最大</option></select></label>
           <label><span>计费币种</span><select id="providerCurrency"><option value="USD">美元 USD</option><option value="CNY">人民币 CNY</option></select></label>
           <label><span>输入单价 / 百万 token</span><input id="providerInputPrice" type="number" min="0" step="0.000001" placeholder="已知 OpenAI 模型可自动识别" /></label>
@@ -738,6 +741,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=147" type="module"></script>
+    <script src="/assets/app.js?v=149" type="module"></script>
   </body>
 </html>

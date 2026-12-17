@@ -89,8 +89,8 @@ export function initAttachments({ state, elements }) {
       const stop = () => stream?.getTracks().forEach(track => track.stop());
       try {
         const status = await api("/api/plugins");
-        if (!status.voice?.listen || !status.tools.some(t => t.id === "voice" && t.enabled))
-          throw new Error("请在插件管理里查看语音转写配置。也可以直接上传音频。");
+        if (!status.native_audio && !(status.voice?.listen && status.tools.some(t => t.id === "voice" && t.enabled)))
+          throw new Error("请在模型档案开启直接听语音，或在插件管理配置并开启语音转写。");
         if (state.attachments.length >= state.maxFiles) throw new Error("请先发送本轮附件");
         const chat = state.currentId;
         stream = await navigator.mediaDevices.getUserMedia({audio:true});

@@ -398,7 +398,7 @@ class Link:
                     await send(str(exc))
                     return "skipped", {}
                 except ValueError:
-                    await send("请发图片或文本附件，每个最大 16 MB。")
+                    await send("请发图片、语音或文本附件，每个最大 16 MB。")
                     return "skipped", {}
             try:
                 for i, item in enumerate(event.media):
@@ -426,7 +426,7 @@ class Link:
                 KeyError,
                 TypeError,
             ):
-                await send("这组附件没读全，暂时没交给模型。请发图片或文本文件，每个最大 16 MB。")
+                await send("这组附件没读全，暂时没交给模型。请检查附件格式、语音转写设置和大小，每个最大 16 MB。")
                 return "failed", {}
         text = (event.text.strip() or "请看看这些附件。") if event else ""
         guest_files = {"images": images, "excerpts": excerpts} if images or excerpts else {}
@@ -462,6 +462,17 @@ class Link:
                     if not valid(db):
                         raise ValueError("委派权限已变化")
 
+        from ..services.typing_status import Indicator
+
+        async def typing(recording):
+            with database() as db:
+                if not self.online or not valid(db):
+                    return
+            await self.adapter.typing(peer, group, recording)
+
+        indicator = None
+        if not anchor and hasattr(self.adapter, "typing"):
+            indicator = Indicator(typing, self.adapter.typing_interval)
         token = turn_metrics.current.set(trace)
         try:
             if anchor:
@@ -520,6 +531,8 @@ class Link:
                 await send("这次处理没完成。如果涉及外部操作，请先核对结果，避免重复。")
             return "failed", {}
         finally:
+            if indicator:
+                indicator.stop()
             trace.notify = None
             turn_metrics.current.reset(token)
         sent = False

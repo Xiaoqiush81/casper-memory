@@ -1,7 +1,7 @@
 import { initBubbleMenu } from "./bubble_menu.js?v=128";
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
-import { initAttachments } from "./attachments.js?v=147";
+import { initAttachments } from "./attachments.js?v=148";
 import { initMessageView, renderContent } from "./message_view.js?v=128";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
@@ -60,6 +60,11 @@ export function initChat({ state, elements, loadConversations, createConversatio
       else $("#editNote").textContent = error.message;
     }
   }
+  function showStatus(text) {
+    const label = $("#turnStatus");
+    label.hidden = !text;
+    label.textContent = text;
+  }
   const next = $("#sendNext");
   const mic = $("#voiceNote");
   let queued = null;
@@ -85,6 +90,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
   async function reloadMessages(conversationId, page) {
     $("#bubbleMenu").close();
     editor.close();
+    showStatus("");
     resetNext();
     pageRequest++;
     state.pending = false;
@@ -215,8 +221,12 @@ export function initChat({ state, elements, loadConversations, createConversatio
       output.appendData(text);
       if (pinned) list.scrollTop = list.scrollHeight;
     });
-    function onDelta(text) {
-      if (sameView()) stream.push(text);
+    if (!queue) showStatus("正在输入…");
+    function onDelta(text, status) {
+      if (!sameView()) return;
+      if (status === "recording") return showStatus("正在录音…");
+      showStatus("");
+      stream.push(text);
     }
     try {
       const result = generate
@@ -277,6 +287,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
       }
     } finally {
       stream.cancel();
+      showStatus("");
       elements.send.disabled = false;
       elements.send.ariaBusy = "false";
       mic.disabled = false;

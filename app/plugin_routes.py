@@ -15,6 +15,7 @@ from .plugins import (
 )
 from .plugins import voice
 from .services.activity import Activity, snapshot
+from .services.chat_engine import active_engine
 from .services.reply_style import reply_style
 
 router = APIRouter(prefix="/api/plugins")
@@ -32,7 +33,11 @@ def settings():
         enabled = enabled_plugins(db) | enabled_plugins(db, tools=True)
         allowed |= allowed_plugins(tools=True)
         selected = proactive.target(db)
+        audio = db.execute(
+            "SELECT 1 FROM provider_profiles WHERE is_active AND native_audio AND provider='openai-compatible'"
+        ).fetchone()
     return {
+        "native_audio": bool(audio) and active_engine() == "api",
         "voice": voice.settings(),
         "plugins": [
             {"id": name, "enabled": name in enabled, "available": name in allowed}

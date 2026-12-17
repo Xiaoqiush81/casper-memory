@@ -96,15 +96,15 @@ test("tool switches stay expanded after saving and respect local limits", async 
     + "\ninitPluginPanel({})", { $, api, panel: () => () => {}, document: { createElement } });
   await $("#openPlugins").onclick();
   const options = $("#pluginOptions");
-  assert.equal(options.children.length, 2, $("#pluginFeedback").textContent);
-  options.children[1].open = true;
-  const [, image, space] = options.querySelectorAll("input");
+  assert.equal(options.children.length, 5, $("#pluginFeedback").textContent);
+  assert.equal(options.children.filter(c => c.tag === "label").length, 3);
+  const [image, space] = options.querySelectorAll("input");
   assert.equal(space.disabled, true);
   image.checked = false;
   await image.onchange();
   assert.equal(data.tools[0].enabled, false);
-  assert.equal(options.children[1].open, true);
-  assert.equal(options.querySelectorAll("input")[1].focused, true);
+  assert.equal(options.children.some(c => c.tag === "details"), false);
+  assert.equal(options.querySelectorAll("input")[0].focused, true);
   assert.equal(data.plugins[0].enabled, true);
 });
 

@@ -87,6 +87,7 @@ class PersonalityDocument(BaseModel):
 
 
 class ProviderProfileCreate(BaseModel):
+    native_audio: bool = False
     name: str = Field(min_length=1, max_length=80)
     provider: str = Field(pattern="^(openai-responses|openai-compatible)$")
     model: str = Field(min_length=1, max_length=160)
@@ -103,6 +104,7 @@ class ProviderProfileCreate(BaseModel):
 
 
 class ProviderProfileUpdate(BaseModel):
+    native_audio: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=80)
     provider: str | None = Field(
         default=None, pattern="^(openai-responses|openai-compatible)$"

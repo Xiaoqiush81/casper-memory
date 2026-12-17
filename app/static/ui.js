@@ -124,7 +124,8 @@ async function readTurn(body, onDelta) {
       const event = JSON.parse(line);
       if (event.error) throw new Error(event.error);
       if (event.result) return event.result;
-      onDelta(event.delta);
+      if (event.status) onDelta("", event.status);
+      else onDelta(event.delta);
     }
   }
 }

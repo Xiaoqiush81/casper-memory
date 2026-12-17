@@ -3,7 +3,7 @@ import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=140";
+import { showBots } from "./bots.js?v=148";
 
 import { startConsole, stopConsole } from "./log_console.js?v=147";
 const sheet = $("#channelSheet");

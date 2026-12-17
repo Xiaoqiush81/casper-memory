@@ -31,6 +31,7 @@ class Settings:
     api_key: str
     app_token: str
     reasoning_effort: str = ""
+    native_audio: bool = False
     input_price: float | None = None
     cached_input_price: float | None = None
     output_price: float | None = None

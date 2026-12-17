@@ -106,6 +106,10 @@ def test_snow_directory_authority_and_receipt(local, monkeypatch):
     assert "提交过" in invoke(act, "friend_poke", user_id="主号")
     assert requests == [("friend_poke", {"user_id": 67890})]
     set_enabled("account", False)
+    assert "friend_poke" in invoke(read, "消息")
+    assert "snow.act" in actions.offers("", [], lambda db: True, chat="home")
+    set_enabled("snow", False)
+    assert "snow.read" not in actions.offers("", [], lambda db: True, chat="home")
     assert "变化" in invoke(read, "get_group_list")
     with database() as db:
         assert db.execute("SELECT count(*) FROM activity_attempts WHERE outcome='accepted'").fetchone()[0] == 1
@@ -185,3 +189,76 @@ def test_qq_voice_needs_message_id(local, monkeypatch):
     with pytest.raises(HTTPException) as error:
         send()
     assert "核对" in error.value.detail
+
+
+@pytest.mark.parametrize("channel", ["home", "qq", "telegram", "discord"])
+def test_native_audio_turn_only(local, monkeypatch, channel):
+    from dataclasses import replace
+    from app.config import get_settings
+    from app.services import runtime, providers
+    from app.services.conversation_history import create_conversation
+
+    cfg = replace(get_settings(), provider="openai-compatible", model="test", native_audio=True,
+                  api_base="https://example.test/v1", api_key="test")
+    monkeypatch.setattr(runtime, "active_chat_settings", lambda: cfg)
+    requests = []
+
+    async def submit(settings, path, payload):
+        requests.append(payload["messages"])
+        return {"choices": [{"message": {"content": "听到了"}}]}
+
+    monkeypatch.setattr(providers, "_post_json", submit)
+    set_enabled("voice", False)
+    chat = create_conversation("test")["id"]
+    file = save_attachment(io.BytesIO(b"ID3hello"), "voice.mp3")
+    asyncio.run(runtime.run_turn(chat, "听一下", channel=channel, attachment_ids=[file["id"]]))
+    part = requests[0][-1]["content"][-1]
+    assert part == {"type":"input_audio", "input_audio":{"format":"mp3","data":"SUQzaGVsbG8="}}
+    asyncio.run(runtime.run_turn(chat, "再见", channel=channel))
+    assert "input_audio" not in str(requests[-1])
+
+
+def test_audio_rejection_not_network_retry(local, monkeypatch):
+    from app.services import audio_input
+    item = save_attachment(io.BytesIO(b"ID3hello"), "voice.mp3")
+    attempts = []
+
+    async def transcribe(body, name):
+        return "早安"
+
+    monkeypatch.setattr(voice, "transcribe", transcribe)
+    for status in (415, 500):
+        messages = [{"content":[{"type":"text", "text":"听听"}]}]
+        attempts.clear()
+
+        async def submit():
+            attempts.append(json.dumps(messages, ensure_ascii=False))
+            if len(attempts) == 1:
+                httpx.Response(status, request=httpx.Request("POST", "https://example.test")).raise_for_status()
+            return "ok"
+
+        call = audio_input.submit_audio([(0, [item])], messages, submit)
+        if status == 415:
+            assert asyncio.run(call) == "ok"
+            assert len(attempts) == 2 and "早安" in attempts[1] and "input_audio" not in attempts[1]
+        else:
+            with pytest.raises(httpx.HTTPStatusError):
+                asyncio.run(call)
+            assert len(attempts) == 1
+
+
+def test_indicator_switches_and_stops():
+    from app.services.typing_status import Indicator, recording
+
+    async def run():
+        states = asyncio.Queue()
+        indicator = Indicator(states.put, 5)
+        try:
+            assert await asyncio.wait_for(states.get(), 1) is False
+            recording()
+            assert await asyncio.wait_for(states.get(), 1) is True
+        finally:
+            indicator.stop()
+        await asyncio.sleep(0)
+        assert indicator.task.done()
+    asyncio.run(run())

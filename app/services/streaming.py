@@ -8,6 +8,14 @@ from .reply_style import BREAK, CAPTION
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+_status = ContextVar("chat_status", default=None)
+
+
+def recording_started():
+    if notify := _status.get():
+        notify()
+
+
 _output = ContextVar("chat_output", default=None)
 
 
@@ -44,6 +52,7 @@ def stream_reply(reply, *args):
 
         async def produce():
             _output.set(preview)
+            _status.set(lambda: queue.put_nowait({"status": "recording"}) if queue is not None else None)
             try:
                 result = await reply(*args)
                 return {"result": result}

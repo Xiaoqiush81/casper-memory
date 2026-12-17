@@ -129,6 +129,8 @@ def offer(text, images, active, files=(), *, chat=None):
             ).rowcount:
                 return "语音未启用或已处理过。"
         try:
+            from ..services.typing_status import recording
+            recording()
             audio = await synthesize(args["text"])
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             return "语音合成失败，请改用文字回答。原文 " + args["text"]

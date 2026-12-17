@@ -1,4 +1,4 @@
-import {showPeople} from "./people.js?v=140";
+import {showPeople} from "./people.js?v=148";
 import {api} from "./ui.js";
 import {button,el} from "./channel_ui.js?v=140";
 
@@ -26,7 +26,7 @@ function group(card,item,save,limit){
   Object.assign(days,{min:1,max:365});
   const daily=input(form,"每天最多回应几次","number",item.daily??30);
   Object.assign(daily,{min:0,max:500});
-  const media=input(form,"允许看群里的图片","checkbox",!!item.media);
+  const media=input(form,"允许看群里的图片和转写语音","checkbox",!!item.media);
   const files=input(form,"允许读群里的文本附件","checkbox",!!item.files);
   const enabled=input(form,"允许回应群内的 @","checkbox",!!item.enabled);
   const submit=el("button","保存群聊","ghost");
@@ -89,8 +89,8 @@ function render(bot,host){
   const directories=[];
   const hours={};
   if(bot.bound){
-    switches.media=input(form,"主号私聊收发图片和附件","checkbox",p.media);
-    switches.actions=input(form,"允许跨平台操作和接收转发","checkbox",p.actions);
+    switches.media=input(form,"主号私聊收发图片、语音和文件","checkbox",p.media);
+    switches.actions=input(form,"主号可用聊天工具（含语音回复）和接收转发","checkbox",p.actions);
     switches.progress=input(form,"委派时报告进度","checkbox",p.progress);
     const panel=el("details",null,"qqCard"), times=el("div",null,"botForm");
     panel.append(el("summary","主动联系 · "+(p.proactive?"已开启":"已关闭")),times);

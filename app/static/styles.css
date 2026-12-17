@@ -239,7 +239,7 @@ button { color: inherit; }
 .chat-heading { flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; margin-right: auto; padding: 4px 8px; border-radius: 12px; }
 #chatTitle, #modelLabel { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #chatTitle { margin: 0; font-size: 1.04rem; font-weight: 650; }
-#modelLabel { color: var(--muted); font-size: .76rem; }
+#modelLabel, #turnStatus { color: var(--muted); font-size: .76rem; }
 
 .pill {
   min-height: 32px; padding: 5px 12px; font-size: 0.8rem; font-weight: 550;
@@ -735,8 +735,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-#pluginOptions summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
-#pluginOptions details > label { margin-top: 8px; }
+#turnStatus:not([hidden]) + #modelLabel { display: none; }
+#pluginOptions > strong { margin: 10px 4px 0; }
 #pluginOptions input { flex: none; accent-color: var(--teal); }
 #pluginOptions label { cursor: pointer; }
 #pluginSheet small { display: block; font-size: .8rem; line-height: 1.5; }

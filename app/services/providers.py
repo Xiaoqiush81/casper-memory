@@ -11,7 +11,7 @@ import httpx
 
 from ..config import ROOT, Settings
 from ..plugins.actions import lookups
-from . import turn_metrics
+from . import audio_input, turn_metrics
 from .attachments import image_data_url
 from .billing import check_budget, record_usage
 from .codex_runner import CodexRunner
@@ -23,9 +23,9 @@ def api_history(history: list[dict], *, responses: bool = False) -> list[dict]:
     result = []
     for item in history:
         content = item['content']
-        if item.get('images'):
+        if item.get('images') or item.get('audio'):
             content = [{'type': 'input_text' if responses else 'text', 'text': content}]
-            for identifier in item['images']:
+            for identifier in item.get('images', ()):
                 url = image_data_url(identifier)
                 content.append({'type': 'input_image', 'image_url': url, 'detail': 'auto'} if responses else
                                {'type': 'image_url', 'image_url': {'url': url, 'detail': 'auto'}})
@@ -204,16 +204,21 @@ class OpenAICompatibleProvider:
     ) -> ProviderReply:
         _require_remote_settings(self.settings)
 
+        messages = api_history(history)
+        recordings = [(i, item["audio"]) for i, item in enumerate(history) if item.get("audio")]
         payload = {
             "model": self.settings.model,
             # Keep the broadest compatibility here. The dedicated Responses
             # adapter uses `instructions` for OpenAI's current API.
-            "messages": [{"role": "system", "content": system_context}, *api_history(history)],
+            "messages": [{"role": "system", "content": system_context}, *messages],
             "stream": False,
         }
         if self.settings.reasoning_effort:
             payload["reasoning_effort"] = self.settings.reasoning_effort
-        data = await _post_json(self.settings, "/chat/completions", payload)
+        async def submit():
+            return await _post_json(self.settings, "/chat/completions", payload)
+
+        data = await audio_input.submit_audio(recordings, messages, submit) if recordings else await submit()
         usage = data.get("usage", {})
         details = usage.get("prompt_tokens_details", {}) or {}
         cached = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))

@@ -15,7 +15,9 @@ for (const fails of [false, true]) {
     const messages = [], notices = [];
     const frames = new Map();
     const synced = [];
+    const statuses = [];
     const context = {
+      showStatus: value => statuses.push(value),
       mic: {getAttribute() {return "false"}}, next: {}, queued: null, resetNext() {},
       pageRequest: 1, syncMessages: async id => synced.push(id),
       state: { currentId: 'original', attachments: [] },
@@ -29,6 +31,8 @@ for (const fails of [false, true]) {
     vm.createContext(context);
     vm.runInContext(queueSource + '\n' + handler, context);
     const running = context.sendMessage({ preventDefault() {} });
+    preview("", "recording");
+    assert.deepEqual(statuses, ["正在输入…", "正在录音…"]);
     if (queued) preview('queued while original was active');
     context.pageRequest += 2;
     context.state.currentId = queued ? 'original' : 'other';
@@ -39,6 +43,7 @@ for (const fails of [false, true]) {
     if (fails) reject(new Error('network failed'));
     else resolve({ message: { content: 'reply' }, memories: [], model: 'test', provider: 'test' });
     await running;
+    assert.equal(statuses.at(-1), "");
     assert.deepEqual(notices, []);
     assert.deepEqual(synced, [context.state.currentId]);
     assert.equal(sent.conversation_id, 'original');

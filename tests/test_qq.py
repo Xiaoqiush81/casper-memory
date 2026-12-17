@@ -182,6 +182,9 @@ def test_no_retry_after_uncertain_send_or_account_mismatch(binding, wrong_accoun
                 200,
                 json=dict(status="ok", retcode=0, data={"user_id": 10001 + wrong_account}),
             )
+        if req.url.path == "/set_input_status":
+            raise httpx.ReadTimeout("typing unavailable")
+        assert req.url.path == "/send_private_msg"
         sent.append(req)
         if len(sent) == 1:
             return httpx.Response(200, json=dict(status="ok", retcode=0, data={"message_id": 11}))

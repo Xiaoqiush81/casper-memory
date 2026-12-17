@@ -118,6 +118,7 @@ def create_profile(payload: dict[str, Any]) -> dict[str, Any]:
     now = time.time()
     api_key = payload.pop("api_key")
     activate = payload.pop("activate", True)
+    payload.setdefault("native_audio", False)
     payload.setdefault("input_price", None)
     payload.setdefault("cached_input_price", None)
     payload.setdefault("output_price", None)
@@ -138,11 +139,11 @@ def create_profile(payload: dict[str, Any]) -> dict[str, Any]:
             connection.execute(
                 """
                 INSERT INTO provider_profiles(
-                    id, name, provider, model, api_base, reasoning_effort,
+                    id, name, provider, model, api_base, reasoning_effort, native_audio,
                     input_price, cached_input_price, output_price, currency,
                     is_active, created_at, updated_at
                 ) VALUES (
-                    :id, :name, :provider, :model, :api_base, :reasoning_effort,
+                    :id, :name, :provider, :model, :api_base, :reasoning_effort, :native_audio,
                     :input_price, :cached_input_price, :output_price, :currency,
                     :is_active, :created_at, :updated_at
                 )
@@ -228,6 +229,7 @@ def runtime_settings(profile_id: str | None = None) -> Settings:
     return replace(
         base,
         provider=row["provider"],
+        native_audio=bool(row["native_audio"]),
         model=row["model"],
         api_base=row["api_base"],
         api_key=_unprotect(encrypted) if encrypted else "",

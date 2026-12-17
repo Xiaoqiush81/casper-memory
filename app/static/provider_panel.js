@@ -59,7 +59,14 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     resetModelPrices();
   }
 
+  function syncAudio() {
+    const field = $("#providerAudio");
+    field.disabled = $("#providerType").value !== "openai-compatible";
+    if (field.disabled) field.checked = false;
+  }
+  $("#providerType").addEventListener("change", syncAudio);
   function applyProviderPreset() {
+    $("#providerAudio").checked = false;
     const preset = $("#providerPreset").value;
     const name = $("#providerProfileName");
     const type = $("#providerType");
@@ -91,6 +98,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       base.value = "";
       hint.textContent = "自定义档案不会预填任何服务商地址。";
     }
+    syncAudio();
     resetModelPrices();
   }
 
@@ -158,6 +166,8 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
     $("#providerBaseInput").dataset.savedBase = profile.api_base;
     $("#providerKeyInput").value = "";
     $("#providerKeyInput").required = false;
+    $("#providerAudio").checked = Boolean(profile.native_audio);
+    syncAudio();
     $("#providerReasoningEffort").value = profile.reasoning_effort || "";
     $("#providerCurrency").value = profile.currency || "USD";
     $("#providerInputPrice").value = profile.input_price ?? "";
@@ -358,6 +368,7 @@ export function initProviderPanel({ elements, closeSidebar, refreshHealth }) {
       provider: $("#providerType").value,
       model: $("#providerModelInput").value.trim(),
       api_base: $("#providerBaseInput").value.trim(),
+      native_audio: $("#providerType").value === "openai-compatible" && $("#providerAudio").checked,
       reasoning_effort: $("#providerReasoningEffort").value,
       currency: $("#providerCurrency").value,
     };

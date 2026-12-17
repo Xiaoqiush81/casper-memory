@@ -65,7 +65,7 @@ function person(host,data,item={}){
   for(const [kind,peer] of peers){
     if(kind==="qq")continue;
     const {name,max_files}=data.capabilities[kind];
-    const media=field(name+" · 允许看图",!!item.attachments?.[kind]?.media,"checkbox");
+    const media=field(name+" · 允许看图和转写语音",!!item.attachments?.[kind]?.media,"checkbox");
     const files=field(name+" · 允许读文本（每轮最多 "+max_files+" 个附件）",!!item.attachments?.[kind]?.files,"checkbox");
     const sync=()=>{media.parentElement.hidden=files.parentElement.hidden=!peer.value.trim();};
     peer.addEventListener("input",sync);

@@ -2,15 +2,15 @@ import { panel } from "./panels.js?v=79";
 import { $, api } from "./ui.js";
 
 const plugins = {
-  voice: ["语音消息", "识别收到的语音，或用选定音色回复。音频或朗读文字会发给对应服务商。"],
-  snow: ["QQ 扩展互动", "查消息、读公告和精华、贴表情、戳一戳、管理群与文件。沿用主号及 QQ 渠道设置。"],
+  voice: ["语音转写与合成", "把录音交给 ElevenLabs 转写，或把回复文字交给所选服务商合成。模型直接听音频在模型档案设置。"],
+  snow: ["Snow · QQ 扩展互动", "小号在线时可查私聊和群历史、转发、撤回、戳一戳、处理申请、改状态、管理表情、群成员、群名片和文件。独立授权，包含删除、移出群等操作。"],
   images: ["聊天画图", "在当前聊天生成新图。关闭后仍能使用单独授权的 QQ 头像功能。"],
   bots: ["跨平台转发", "向已绑定的 Telegram 或 Discord 主号转发消息和附件。"],
-  account: ["QQ 账号与互动", "按渠道权限修改资料、发送消息、查看或评论动态。"],
-  space: ["聊天发说说", "允许在聊天里发布 QQ 说说。自主发布由渠道管理单独控制。"],
+  account: ["QQ 基础互动", "按渠道设置发消息和附件、改资料、看群和操作空间。关闭不影响正常聊天和 Snow。"],
+  space: ["聊天发说说", "需开启渠道的发说说权限。可发布说说、修改默认可见范围。查未登记的读者需开 QQ 基础互动和好友查询。自主发布另设。"],
   summary: ["动态上下文压缩", "按剩余空间提取早期原话、决定与待办，不额外调用模型。"],
   time: ["时间感知", "需要时补充当地时间和上次聊天的间隔。"],
-  life: ["近期生活与约定", "参考近七天的安排和变动。有本地语义模型时，也会联想相关经历，不会自动写进长期记忆。"],
+  life: ["近期生活与约定", "参考近七天的安排和变动。有本地语义模型时，也会联想相关经历。关闭会暂停静默活动并解除小家主动问候。"],
 };
 const outcomes = {
   disabled: "未启用", empty: "未提供资料", no_budget: "预算不足",
@@ -118,15 +118,13 @@ export function initPluginPanel(state) {
         ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
       form.hidden = false;
     }
-    const tools = document.createElement("details");
-    tools.open = Boolean(options.querySelector("details[open]"));
-    const title = document.createElement("summary");
     const entries = data.tools || [];
-    title.textContent = "聊天工具 · " + entries.filter(item => item.enabled).length + " / " + entries.length + " 已开启";
-    const note = document.createElement("small");
-    note.textContent = "只控制聊天里能调用哪些工具。账号连接和具体权限在渠道管理里设置。";
-    tools.append(title, note);
-    const rows = [...data.plugins, ...entries].map(({ id, enabled, available }, index) => {
+    const heading = (text, items) => {
+      const title = document.createElement("strong");
+      title.textContent = text + " · 已开 " + items.filter(item => item.enabled).length + " / " + items.length;
+      return title;
+    };
+    const rows = [...entries, ...data.plugins].map(({ id, enabled, available }, index) => {
       const label = document.createElement("label");
       const copy = document.createElement("span");
       const title = document.createElement("strong");
@@ -170,9 +168,8 @@ export function initPluginPanel(state) {
       label.append(copy, input);
       return label;
     });
-    tools.append(...rows.splice(data.plugins.length));
-    options.replaceChildren(...rows);
-    if (entries.length) options.append(tools);
+    const context = rows.splice(entries.length);
+    options.replaceChildren(heading("聊天工具", entries), ...rows, heading("上下文插件", data.plugins), ...context);
   }
 
   form.onsubmit = async event => {

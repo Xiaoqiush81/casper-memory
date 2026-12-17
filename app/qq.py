@@ -429,6 +429,17 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         except (ValueError, KeyError, TypeError, httpx.HTTPError):
             log.warning("QQ progress update not confirmed")
 
+    from .services.typing_status import Indicator
+
+    async def typing(recording):
+        with database() as db:
+            if not generating(db):
+                return
+        result(await client.post("/set_input_status", json={
+            "user_id": int(binding.peer), "event_type": int(recording),
+        }))
+
+    indicator = None
     token = turn_metrics.current.set(trace)
     failure = "failed"
     try:
@@ -456,6 +467,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             await send_part(client, binding, f'这组附件超过 {DELIVERY["qq"].max_files} 个，请分批发给我。', authorize=generating)
             mark("failed")
             return
+        if not idle and binding.scene == "friend":
+            indicator = Indicator(typing, 4)
         files, extra = await qq_media.receive(client, binding, refs or [])
         isolated_file = any(kind == "unverified" for kind, _ in extra)
         if isolated_file and files:
@@ -540,6 +553,9 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 return
             if not binding.guest:
                 turn.message = save_check_in(binding.chat, turn)
+        if indicator:
+            indicator.stop()
+            indicator = None
         if not mark("sending"):
             return
         trace.data.pop("phase", None)
@@ -560,6 +576,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         mark(failure)
         raise
     finally:
+        if indicator:
+            indicator.stop()
         turn_metrics.current.reset(token)
 
 
