@@ -25,3 +25,12 @@ def test_escaped_current_turn_is_never_truncated(monkeypatch):
     monkeypatch.setenv("CASPER_TEXT_TOKENS", "512")
     with pytest.raises(InputTooLong):
         guest_prompt("", [{"role": "user", "content": "\n" * 1500}])
+
+
+def test_github_results_share_the_budget_with_chat(monkeypatch):
+    monkeypatch.setenv("CASPER_TEXT_TOKENS", "300")
+    turns = [{"role": "user", "content": "无关旧消息" * 100}, {"role": "user", "content": "请核对这个问题"}]
+    prompt, stats = guest_prompt("协作", turns, ["旧查询", "最新查询" + "资料" * 10000])
+    assert "请核对这个问题" in prompt and "最新查询" in prompt and "已节选" in prompt
+    assert "旧查询" not in prompt and "无关旧消息" not in prompt
+    assert stats["estimated"] == estimate_tokens(prompt) <= 300

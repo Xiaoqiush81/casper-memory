@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from . import qq
 from .db import database
-from .services.contacts import delegated
+from .services.channel_tasks import delegated
 
 router = APIRouter(prefix="/api/channels/qq/jobs")
 

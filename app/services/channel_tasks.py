@@ -7,6 +7,10 @@ from .channels import DELIVERY, platform
 from .recall import owner_chats
 
 
+def is_query(scene, text, attachments):
+    return scene == "friend" and not attachments and text.strip() == "/任务"
+
+
 def delegated(text):
     return text.lstrip().split(maxsplit=1)[:1] == ["/委派"]
 

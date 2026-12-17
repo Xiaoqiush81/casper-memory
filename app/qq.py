@@ -19,7 +19,7 @@ from .services.activity import policy as activity_policy
 from .db import database
 from .services.channel_events import group_key
 from .services.channels import DELIVERY
-from .services import contacts, guest_chat, turn_metrics
+from .services import channel_tasks, contacts, guest_chat, turn_metrics
 from .services.context_budget import InputTooLong
 from .services.conversation_history import pending_messages
 from .qq_delivery import deliver, result as result, send_part, status, verify_account
@@ -444,7 +444,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
     failure = "failed"
     try:
         # HTTP and WS may be attached to different accounts. Never send as a different user.
-        if binding.scene == "friend" and not refs and text.strip() == "/任务":
+        if channel_tasks.is_query(binding.scene, text, refs):
             row = binding.contact()
             policy = contacts.policy(row) if binding.guest else None
             trace.data["query"] = True
@@ -519,7 +519,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                     mark("failed")
                     return
             else:
-                if contacts.delegated(incoming[1]):
+                if channel_tasks.delegated(incoming[1]):
                     from .services.codex_worker import configured_worker_mode
 
                     if configured_worker_mode("qq") == "disabled":
@@ -753,7 +753,7 @@ async def listen(*, http_port=3000, ws_port=3001):
                                     not rules or rules.media,
                                     not rules or rules.files,
                                 )
-                                if target.scene == "friend" and item[1].strip() == "/任务" and not refs:
+                                if channel_tasks.is_query(target.scene, item[1], refs):
                                     try:
                                         await handle(target, item, client)
                                     except Exception as exc:

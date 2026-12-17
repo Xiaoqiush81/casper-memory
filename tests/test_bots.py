@@ -155,6 +155,34 @@ def test_room_uses_guest_only(bot, monkeypatch):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("kind,peer", [("telegram", "-888"), ("discord", "888")])
+def test_room_skip_never_enters_publish(bot, monkeypatch, kind, peer):
+    from app.services.codex_runner import CodexResult, CodexRunner
+
+    link = Link(kind, "55555", Fake())
+    routes.links[kind] = link
+    link.ready("55555", "demo")
+
+    def run(self, prompt, **options):
+        assert "[[SKIP]]" in prompt and options["sandbox"] == "read-only"
+        return CodexResult("[[SKIP]]")
+
+    async def check():
+        await pair(link)
+        await routes.group(kind, routes.Room(peer=peer, alias="测试", enabled=True))
+        with database() as db:
+            sid = contacts.settings(db, link.account, "group", peer)["id"]
+            db.execute("UPDATE channel_policy SET options=json_set(options,'$.trigger','selective') WHERE session=?", (sid,))
+        await link.receive(Incoming(peer, "12345", "2", "大家晚安", True))
+        await drain(link)
+        assert not link.adapter.sent[1:]
+        with database() as db:
+            assert db.execute("SELECT state FROM bot_deliveries WHERE session=?", (sid,)).fetchone()[0] == "skipped"
+
+    monkeypatch.setattr(CodexRunner, "run", run)
+    asyncio.run(check())
+
+
 def test_task_permissions(bot, monkeypatch):
     async def run(chat, text, channel, files, **kwargs):
         assert kwargs["worker_mode"] == "read-only"
@@ -628,8 +656,16 @@ def test_reviewed_local_patch(tmp_path):
 
 
 def test_owner_idle_checkin(bot, monkeypatch):
+    from datetime import datetime
+
+    from app.bots import link
     from app.plugins import proactive
     from app.services.conversation_history import save_reply
+
+    # Simulate an afternoon. Subtracting 30 minutes from wall time after midnight
+    # would otherwise move today's deliveries into yesterday's quota.
+    noon = datetime(2025, 1, 2, 12)
+    monkeypatch.setattr(link, "datetime", SimpleNamespace(now=lambda: noon))
 
     async def propose(chat, **kwargs):
         return SimpleNamespace(
@@ -651,8 +687,8 @@ def test_owner_idle_checkin(bot, monkeypatch):
 
         def age():
             with database() as db:
-                db.execute("UPDATE messages SET created_at=created_at-1800")
-                db.execute("UPDATE bot_deliveries SET arrived=arrived-1800")
+                db.execute("UPDATE messages SET created_at=min(created_at,?)-1800", (noon.timestamp(),))
+                db.execute("UPDATE bot_deliveries SET arrived=min(arrived,?)-1800", (noon.timestamp(),))
 
         age()
         bot.schedule()
@@ -914,8 +950,11 @@ def test_guest_task_files_are_ephemeral_and_private(bot, monkeypatch, tmp_path, 
         people.save(data.model_copy(update={"id": person, "trusted": True}))
         assert people.people()["people"][0]["trusted"]
         assert people.people()["capabilities"][kind] == (await routes.status())[-1]["capabilities"]
-        await link.receive(Incoming("22222", "22222", "3", "请检查项目并发报告"))
-        await drain(link)
+        from unittest.mock import patch
+        with patch.object(guest_chat, "history", wraps=contacts.history) as history:
+            await link.receive(Incoming("22222", "22222", "3", "请检查项目并发报告"))
+            await drain(link)
+            assert history.call_count == 1
         latest = next(b["latest"] for b in await routes.status() if b["kind"] == kind)
         assert latest["state"] == ("unknown" if interrupt else "sent")
         assert latest["files"] == 2 and latest["files_confirmed"] == (1 if interrupt else 2)
@@ -959,7 +998,8 @@ def test_bot_owner_queries_qq_while_busy_without_forwarding_history(bot, monkeyp
 
 
 @pytest.mark.parametrize("account", ["10001", "telegram:55555", "discord:77777"])
-def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account):
+@pytest.mark.parametrize("revoke", [False, True])
+def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account, revoke):
     from app.services import github_tools, git_delivery
     from app.services.codex_runner import CodexRunner, CodexResult
 
@@ -979,7 +1019,7 @@ def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account):
         calls.append((endpoint, method))
         if method == "GET":
             person = contacts.ChannelContact(scene="friend", peer="22222", alias="新备注", note="编辑显示信息",
-                                             enabled=True, trusted=True, workspace="team@demo")
+                                             enabled=not revoke, trusted=True, workspace="team@demo")
             contacts.upsert(account, person, row["id"])
             return [{"title":"already known", "number":1}]
         return {"html_url":"https://github.com/team/demo/issues/42"}
@@ -990,12 +1030,15 @@ def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account):
         if not calls:
             req = github_tools.Request(repo="team/demo", action="issue_list")
         else:
-            assert "already known" in prompt
+            assert not revoke and "already known" in prompt
             req = github_tools.Request(repo="team/demo", action="issue_create", title="missing", body="test")
         return CodexResult(json.dumps({"reply":"", "git":[], "github":[req.model_dump()]}))
 
     monkeypatch.setattr(github_tools, "api", api)
     monkeypatch.setattr(CodexRunner, "run", run)
     result = asyncio.run(guest_chat.guest_turn(row, "event", "/委派 先查看再发 Issue", "好友"))
+    if revoke:
+        assert result is None and calls == [("repos/team/demo/issues", "GET")]
+        return
     assert calls == [("repos/team/demo/issues", "GET"), ("repos/team/demo/issues", "POST")]
     assert "https://github.com/team/demo/issues/42" in result.message["content"]

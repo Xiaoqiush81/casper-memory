@@ -12,7 +12,7 @@ import aiohttp
 
 from ..db import database
 from ..services.channels import DELIVERY
-from ..services import contacts, guest_chat, runtime, turn_metrics
+from ..services import channel_tasks, contacts, guest_chat, runtime, turn_metrics
 from ..services.conversation_history import confirm_text
 from ..services.reply_style import bubbles
 from .transport import Incoming, guest_content, guest_media_type, store_media
@@ -38,18 +38,19 @@ def parts(message, limit):
 def idle_anchor(db, row, claimed=""):
     rules = contacts.policy(row)
     last = contacts.last_owner_reply(db, row["chat"])
-    if not contacts.idle_ready(rules, last, datetime.now()):
+    now = datetime.now()
+    if not contacts.idle_ready(rules, last, now):
         return
     if db.execute(
         """SELECT 1 FROM bot_deliveries WHERE session=? AND remote<>? AND
-        (state IN ('queued','running','sending') OR arrived>unixepoch()-?)""",
-        (row["id"], "idle:" + claimed, rules.idle * 60),
+        (state IN ('queued','running','sending') OR arrived>?)""",
+        (row["id"], "idle:" + claimed, now.timestamp() - rules.idle * 60),
     ).fetchone():
         return
     count = db.execute(
         """SELECT count(*) FROM bot_deliveries WHERE session=? AND remote LIKE 'idle:%'
-        AND remote<>? AND arrived>=unixepoch('now','localtime','start of day','utc')""",
-        (row["id"], "idle:" + claimed),
+        AND remote<>? AND arrived>=?""",
+        (row["id"], "idle:" + claimed, now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()),
     ).fetchone()[0]
     if count < rules.daily:
         return last[0]
@@ -210,7 +211,7 @@ class Link:
             ):
                 return
             sid = row["id"]
-            query = not event.group and not event.media and event.text.strip() == "/任务"
+            query = channel_tasks.is_query(row["scene"], event.text, event.media)
             if not owner and not query:
                 daily = contacts.policy(row).daily
                 if daily and contacts.daily_count(db, sid) >= daily:
@@ -499,10 +500,8 @@ class Link:
                 turn = await guest_chat.guest_turn(
                     row, "dm:" + remote, text, "好友", progress=record_phase, notify=notify, **guest_files
                 )
-                if turn is None:
-                    return "skipped", {}
             else:
-                delegate = contacts.delegated(text)
+                delegate = channel_tasks.delegated(text)
                 if delegate and cfg["worker"] == "disabled":
                     await send("这个账号的电脑委派还没开，可以在小家渠道管理里设置。")
                     return "skipped", {}
@@ -522,6 +521,8 @@ class Link:
                     worker_mode=cfg["worker"] if delegate else "disabled",
                     worker_dirs=json.loads(cfg["write_dirs"]) if delegate else (),
                 )
+            if turn is None:
+                return "skipped", {}
         except Exception as exc:  # noqa: BLE001 - isolate transport failures without logging credentials
             log.warning("%s generation interrupted (%s)", self.kind, type(exc).__name__)
             with database() as db:

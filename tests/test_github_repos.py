@@ -52,6 +52,9 @@ def test_import_once_no_partial_project_or_overwrite(copies, monkeypatch):
         (path / ".git").mkdir(parents=True)
         assert not contacts.workspaces()
         if len(calls) == 1:
+            obj = path / ".git" / "object"
+            obj.write_bytes(b"partial")
+            obj.chmod(0o444)
             raise subprocess.CalledProcessError(1, "git", stderr=b"private error")
 
     monkeypatch.setattr(git_delivery, "github_git", clone)

@@ -3,14 +3,15 @@
 import json
 import os
 
-from .context_budget import InputTooLong, estimate_tokens, text_budget
+from .context_budget import InputTooLong, estimate_tokens, fit_result, text_budget
 
 
-def guest_prompt(context, turns):
+def guest_prompt(context, turns, evidence=()):
     """Budget the serialized prompt, including escaping. Preserve the current turn verbatim."""
     remaining = text_budget() - estimate_tokens(context + "\n[]")
     chars = int(os.getenv("CASPER_HISTORY_CHARS", "24000"))
     selected = []
+    suffix = ""
     excerpt = False
 
     def encode(turn):
@@ -36,10 +37,19 @@ def guest_prompt(context, turns):
                     break
                 size //= 2
             break
-        selected.append(line)
         remaining -= cost
+        if not selected and evidence:
+            suffix = fit_result(evidence[-1], remaining)
+            remaining -= estimate_tokens(suffix)
+            for previous in reversed(evidence[:-1]):
+                size = estimate_tokens(previous)
+                if size > remaining:
+                    break
+                suffix = previous + suffix
+                remaining -= size
+        selected.append(line)
         chars -= len(raw)
-    prompt = context + "\n[" + ",".join(reversed(selected)) + "]"
+    prompt = context + "\n[" + ",".join(reversed(selected)) + "]" + suffix
     return prompt, {
         "estimated": estimate_tokens(prompt),
         "omitted": len(turns) - len(selected),

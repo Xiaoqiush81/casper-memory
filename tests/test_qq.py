@@ -558,6 +558,16 @@ def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
     assert runs[0][1:] == ("read-only", False)
     assert runs[1] == (work.resolve(), "workspace-write", True)
 
+    def revoke(self, prompt, **options):
+        assert options["sandbox"] == "read-only"
+        with database() as db:
+            db.execute("UPDATE channel_sessions SET enabled=0 WHERE id=?", (row["id"],))
+        return CodexResult('{"work":true,"reply":""}')
+
+    monkeypatch.setattr(CodexRunner, "run", revoke)
+    with pytest.raises(ValueError, match="权限已变更"):
+        asyncio.run(guest_chat.guest_turn(row, "3", "请帮忙编译", "好友"))
+
 
 def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
     from dataclasses import replace
@@ -590,7 +600,11 @@ def test_owner_check_in_off_by_default_no_fake_input(binding, monkeypatch):
             (binding.account, binding.peer, binding.chat),
         )
 
+    from app.services import stickers
+    monkeypatch.setattr(stickers, "choices", lambda: {1: {"label": "问候测试表情"}})
+
     async def fake(settings, history, system):
+        assert "问候测试表情" not in system and "问候测试表情" in history[-1]["content"]
         assert "主动问候" in system
         return ProviderReply("今天过得怎么样", "codex-cli", "test")
 

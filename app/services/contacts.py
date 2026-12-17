@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..db import database
 from ..models import CodexEffort
 from . import channel_tasks
-from .channel_tasks import delegated as delegated
 from .channel_events import Origin
 from .activity import Activity, recent_web_greeting
 from .context_budget import estimate_tokens, reference_budget

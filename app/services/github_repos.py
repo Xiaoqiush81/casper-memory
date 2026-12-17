@@ -1,10 +1,8 @@
 """Owner-selected GitHub repositories become ordinary collaboration checkouts."""
 
 import subprocess
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from . import contacts, git_delivery
+from . import checkouts, contacts, git_delivery
 
 
 def catalog():
@@ -45,8 +43,8 @@ def prepare(name):
 
 def clone(target, url):
     # The staging parent has no .git, so a partial clone never appears in the panel.
-    with TemporaryDirectory(dir=target.parent) as folder:
-        path = Path(folder) / "repo"
+    with checkouts.staging(target.parent) as folder:
+        path = folder / "repo"
         git_delivery.github_git(folder, "clone", "--no-recurse-submodules", url, "repo", timeout=90)
         try:
             git_delivery.snapshot(path)

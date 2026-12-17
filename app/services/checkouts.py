@@ -3,14 +3,38 @@
 import asyncio
 import hashlib
 import os
+import shutil
+import stat
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 _locks = {}
 
 
 def lock(path):
     return _locks.setdefault(Path(path).resolve(), asyncio.Lock())
+
+
+@contextmanager
+def staging(root):
+    """Inherit the selected Windows workspace ACL, including on files moved after a clone."""
+    folder = root / (".staging-" + uuid4().hex)
+    # On Windows a private tempfile directory excludes the separate Codex worker.
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+
+    def retry_readonly(func, path, error):
+        # Git keeps read-only objects even after an interrupted clone.
+        if os.name != "nt" or func is not os.unlink or not isinstance(error, PermissionError) or os.path.islink(path):
+            raise error
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, onexc=retry_readonly)
 
 
 def destination(name):
