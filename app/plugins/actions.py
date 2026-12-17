@@ -50,6 +50,7 @@ class Action:
     parameters: type[Arguments] | None = None
 
     lookup: bool = False
+    standalone: bool = False
 
     def guide(self):
         guide = self.name + " " + self.instructions
@@ -123,7 +124,7 @@ def select(actions, answer):
 
 def guidance(actions, *, native=False):
     batch = ""
-    if sum(not a.lookup for a in actions.values()) > 1:
+    if sum(not (a.lookup or a.standalone) for a in actions.values()) > 1:
         batch = '同一轮明确要求多个独立操作时可输出 {"calls":[完整调用对象,...]}，每种最多一次，最多三个。'
     return (
         batch
@@ -234,18 +235,19 @@ async def dispatch(actions, request_id, answer) -> Result:
             except ValidationError:
                 return Result("参数不完整或格式不对，未执行。")
         calls[name] = args
-    if len(calls) > 1 and "voice.note" in calls:
-        return Result("语音需要单独回复，本次未执行。")
+    if len(calls) > 1 and any(actions[n].standalone for n in calls):
+        return Result("该操作需单独调用，本次未执行。")
     if len(calls) > 1 and any(actions[n].lookup for n in calls):
         return Result("查询请单独执行，再决定后续操作。")
     results = [
         await invoke(actions[name], request_id, args) for name, args in calls.items()
     ]
+    if len(results) == 1 and results[0].kind in ("data", "reply"):
+        return results[0]
     return Result(
         "\n".join(r.text for r in results),
         tuple(item for r in results for item in r.attachments),
-        kind="data" if results[0].kind == "data" else "invoked",
-        vision=results[0].vision,
+        kind="invoked",
     )
 
 

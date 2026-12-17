@@ -13,6 +13,7 @@ from .context_budget import (
     bounded_history,
     bounded_memories,
     estimate_tokens,
+    followup_history,
     reference_budget,
 )
 from .continuity import daily_excerpt, exchange, handoff_text, lookup_history
@@ -42,16 +43,19 @@ class TurnContext:
     lookup: Callable[[str], str] | None
 
 
-def action_context(history, images, instructions):
+def action_history(history, images, instructions, evidence, vision):
     """Outbound composition sees this chat only, without private recall or worker tools."""
-    current, stats = bounded_history(history[-7:], instructions)
+    current, _ = bounded_history(history[-7:], instructions)
     for item in current:
         item.pop("id", None)
         item.pop("operation", None)
     if images:
         current[-1]["images"] = images
-    stats.update(images_sent=len(images), parts=[], plugins={})
-    return TurnContext(current, instructions, [], stats, None)
+    if evidence:
+        current = followup_history(current, instructions, evidence)
+    if vision:
+        current[-1]["images"] = list(vision)
+    return current
 
 
 def build_system_context(db, core_memories: list[dict], project_instructions: str, *, greeting=False) -> str:

@@ -90,6 +90,40 @@ def record_usage(
     return cost
 
 
+class TurnUsage:
+    """Account for each provider response once, including intermediate requests."""
+
+    def __init__(self, conversation_id, settings, trace):
+        self.chat = conversation_id
+        self.settings = settings
+        self.trace = trace
+        self.totals = None
+
+    def track(self, reply):
+        if self.trace:
+            self.trace.usage("chat", vars(reply))
+        if not (reply.input_tokens or reply.output_tokens):
+            return
+        cost = record_usage(
+            self.chat, reply.provider, reply.model, reply.input_tokens,
+            reply.output_tokens, reply.cached_input_tokens, settings=self.settings,
+        )
+        if self.totals is None:
+            self.totals = {
+                "requests": 0, "input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0,
+                "currency": self.settings.currency, "estimated_cost": 0,
+            }
+        totals = self.totals
+        if reply.provider == "codex-cli":
+            totals["provider"] = reply.provider
+        totals["requests"] += 1
+        totals["input_tokens"] += reply.input_tokens
+        totals["output_tokens"] += reply.output_tokens
+        totals["cached_input_tokens"] += reply.cached_input_tokens
+        previous = totals["estimated_cost"]
+        totals["estimated_cost"] = None if cost is None or previous is None else previous + cost
+
+
 def _budget_period(connection):
     prefs = dict(connection.execute("SELECT key, value FROM runtime_preferences WHERE key LIKE 'api_budget_%'"))
     monthly = prefs.get("api_budget_monthly") == "1"

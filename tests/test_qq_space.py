@@ -7,6 +7,7 @@ from fastapi import HTTPException, Response
 
 from app import qq, qq_account
 from app import qq_space as space
+from app.services.conversation_history import recent_history
 from app.services.reply_style import ReplyStyle
 
 
@@ -405,7 +406,7 @@ def test_home_and_qq_use_one_space_capability(owner_chat):
     )
     assert "已受理" in turn.message["content"] and not turn.worker_used
     assert "系统操作回执" not in turn.message["content"]
-    assert "系统操作回执" in runtime.recent_history(home)[-1]["content"]
+    assert "系统操作回执" in recent_history(home)[-1]["content"]
     assert sent == [
         (
             "send_qzone_msg",
@@ -980,7 +981,7 @@ def test_action_gets_chat_voice_without_losing_evidence(owner_chat, monkeypatch)
     assert turn.message["content"] == spoken + "\n\n爸爸只给你留了这条。"
     assert turn.message["breaks"] == [len(spoken)] and turn.caption == "放晴啦"
     assert turn.usage["output_tokens"] == 9
-    saved = runtime.recent_history(chat)[-1]["content"]
+    saved = recent_history(chat)[-1]["content"]
     assert spoken in saved and "仅小猪" in saved and "还没核实" in saved and "小号的空间" in saved
 
 
@@ -1002,7 +1003,7 @@ def test_failed_narration_does_not_repeat_post(owner_chat, monkeypatch, output):
     monkeypatch.setattr(runtime, "generate_reply", failed)
     turn = asyncio.run(runtime.run_turn(chat, "帮我发空间，只给我看：今天放晴了"))
     assert len(sent) == 1 and "已受理" in turn.message["content"]
-    assert runtime.recent_history(chat)[-1]["content"].count("已受理") == 1
+    assert recent_history(chat)[-1]["content"].count("已受理") == 1
 
 def test_generation_never_uses_paths_or_other_turns(owner_chat, monkeypatch, tmp_path):
     from app.services.codex_runner import CodexResult, CodexRunner
@@ -1211,7 +1212,7 @@ def test_space_skip_does_not_invent_failure_or_revive_old_task(owner_chat, monke
     turn = asyncio.run(runtime.run_turn(chat, "那我怎么看嘛"))
     assert not turn.context_stats["cross_window_chars_sent"]
     assert turn.message["content"] == "上条没发出去，空间里看不到。"
-    assert not runtime.recent_history(chat)[-1].get("operation")
+    assert not recent_history(chat)[-1].get("operation")
     assert not sent
 
 

@@ -6,7 +6,11 @@ import sqlite3
 from app.db import initialize
 from app.services import memory as memory_service
 from app.services import providers, runtime
-from app.services.conversation_history import create_conversation
+from app.services.conversation_history import (
+    append_user_message,
+    create_conversation,
+    recent_history,
+)
 from app.services.orchestration import SupervisedReply
 from app.services.subject import update_subject_state
 
@@ -62,9 +66,9 @@ def test_early_summary_is_scoped_and_fits_budget(tmp_path, monkeypatch):
     from app.plugins.summary import provide as earlier_summary
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation("one")["id"]
-    runtime.append_user_message(create_conversation("two")["id"], "决定使用其他配色。")
-    runtime.append_user_message(chat, "决定使用奶油晨光配色。")
-    current = runtime.append_user_message(chat, "配色怎么定的？")
+    append_user_message(create_conversation("two")["id"], "决定使用其他配色。")
+    append_user_message(chat, "决定使用奶油晨光配色。")
+    current = append_user_message(chat, "配色怎么定的？")
     assert earlier_summary(chat, current["id"], "配色", 0) is None
     part = earlier_summary(chat, current["id"], "配色", 200)
     assert len(part.sources) == 1 and "奶油晨光" in part.text and "其他配色" not in part.text
@@ -78,14 +82,14 @@ def test_deep_recall_and_scoped_followup(tmp_path, monkeypatch):
 
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation()["id"]
-    first = runtime.append_user_message(chat, "背景" * 500 + "星河暗号是蓝莓。")
+    first = append_user_message(chat, "背景" * 500 + "星河暗号是蓝莓。")
     for i in range(55):
-        runtime.append_user_message(chat, f"无关的对话内容 {i}")
+        append_user_message(chat, f"无关的对话内容 {i}")
     assert earlier_summary(chat, first["id"], "星河暗号", 384) is None
     peer = create_conversation()["id"]
-    runtime.append_user_message(peer, "上次决定下一步整理相册。")
+    append_user_message(peer, "上次决定下一步整理相册。")
     other = create_conversation(project_id=create_project("独立", history_only=True)["id"])["id"]
-    runtime.append_user_message(other, "星河暗号是苹果。")
+    append_user_message(other, "星河暗号是苹果。")
     assert search_history("继续", chat, opening=True)[0]["conversation_id"] == peer
     assert not search_history("星河暗号", chat)
     calls = []
@@ -110,7 +114,7 @@ def test_extract_reviewed_sources_and_paging(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_PROVIDER", "openai-compatible")
     conv = create_conversation("extract")
     for i in range(13):
-        runtime.append_user_message(conv["id"], f"原话{i}")
+        append_user_message(conv["id"], f"原话{i}")
 
     async def generate(settings, history, context):
         return providers.ProviderReply('[{"title":"偏好","content":"例子","source":1}]', "demo", "demo")
@@ -148,7 +152,7 @@ def test_four_layer_scheduling_and_two_char_chinese_recall(tmp_path, monkeypatch
 
     # Previous conversation for L4 cross-window recall
     old_conv = create_conversation("宅邸部署计划")
-    runtime.append_user_message(old_conv["id"], "上次我们决定把 Cloudflare Worker 的超时阈值调到 30 秒。")
+    append_user_message(old_conv["id"], "上次我们决定把 Cloudflare Worker 的超时阈值调到 30 秒。")
     new_conv = create_conversation("新窗口")
 
     captured: list[tuple[str, list[dict]]] = []
@@ -276,7 +280,7 @@ def test_pending_turn_uses_only_current_text_and_survives_failure(tmp_path, monk
     chat = create_conversation()["id"]
     peer = create_conversation()["id"]
     for text in ["旧的密码", "删除测试", "最后一条"]:
-        runtime.append_user_message(chat, text, pending=True)
+        append_user_message(chat, text, pending=True)
     first, second, last = pending_messages(chat)
     change_message(chat, first["id"], "新校验词")
     change_message(chat, second["id"], None)
@@ -313,8 +317,8 @@ def test_global_recall_opening_and_two_way_project_isolation(tmp_path, monkeypat
     project = create_project("旧事")["id"]
     peer = create_conversation(project_id=project)["id"]
     chat = create_conversation()["id"]
-    origin = runtime.append_user_message(peer, "第一次聊到龙胆，我们决定整理相册。")
-    runtime.append_user_message(peer, "下一步整理相册目录。")
+    origin = append_user_message(peer, "第一次聊到龙胆，我们决定整理相册。")
+    append_user_message(peer, "下一步整理相册目录。")
     assert search_history("还记得龙胆吗？", chat)[0]["id"] == origin["id"]
     assert topic_query("那她呢", [{"role":"user","content":"还记得龙胆吗"}, {}]) == "龙胆"
     followup = topic_query("那我常用的网名里那个数字和它有什么关系？一句话。",
@@ -325,7 +329,7 @@ def test_global_recall_opening_and_two_way_project_isolation(tmp_path, monkeypat
     update_conversation_record(peer, cross_recall=False)
     assert not opening_history(chat) and not search_history("龙胆", chat)
     update_conversation_record(peer, cross_recall=True)
-    runtime.append_user_message(peer, "又聊到龙胆。")
+    append_user_message(peer, "又聊到龙胆。")
     assert search_history("第一次聊到龙胆是什么时候？", chat)[0]["id"] == origin["id"]
     reply = save_reply(chat, "木星计划下周完成", {"context_stats":{"cross_sources":[origin["id"]]}}, [])
     assert "相册目录" in reply_sources(chat, reply["id"])[0]["next"]["content"]
@@ -356,8 +360,8 @@ def test_chat_proposal_is_sourced_and_review_only(tmp_path, monkeypatch):
         return SupervisedReply(providers.ProviderReply("好呀" + marker, "demo", "demo"))
 
     monkeypatch.setattr(runtime, "generate_supervised_reply", generate)
-    first = runtime.append_user_message(chat, "我喜欢薄荷绿", pending=True)
-    runtime.append_user_message(chat, "还有别的颜色吗", pending=True)
+    first = append_user_message(chat, "我喜欢薄荷绿", pending=True)
+    append_user_message(chat, "还有别的颜色吗", pending=True)
     reply = asyncio.run(runtime.run_turn(chat, None))
     assert reply.message["content"] == "好呀"
     assert reply.context_stats["proposed_memory"] == "颜色"
@@ -394,8 +398,8 @@ def test_long_decision_and_automatic_scope(tmp_path, monkeypatch):
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation()["id"]
     peer = create_conversation()["id"]
-    runtime.append_user_message(chat, "记录。" * 3100 + "我们决定蓝色花盆交给翠团子。" + "记录。" * 200)
-    cursor = runtime.append_user_message(chat, "继续")["id"]
+    append_user_message(chat, "记录。" * 3100 + "我们决定蓝色花盆交给翠团子。" + "记录。" * 200)
+    cursor = append_user_message(chat, "继续")["id"]
     assert "翠团子" in earlier_summary(chat, cursor, "", 384).text
     assert "翠团子" in search_history("蓝色花盆", peer)[0]["content"]
     update_conversation_record(chat, cross_recall=False)
@@ -416,8 +420,8 @@ def test_specific_topic_beats_generic_project(tmp_path, monkeypatch):
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation()["id"]
     peer = create_conversation()["id"]
-    runtime.append_user_message(peer, "这里讨论缓存命中和成本。")
-    runtime.append_user_message(peer, "记忆库的布局需要调整。")
+    append_user_message(peer, "这里讨论缓存命中和成本。")
+    append_user_message(peer, "记忆库的布局需要调整。")
     assert "缓存命中" in search_history("记忆库的缓存命中率怎么样", chat)[0]["content"]
 
 
@@ -431,9 +435,9 @@ def test_context_plugin_tracks_visible_history_and_can_be_disabled(tmp_path, mon
     monkeypatch.setenv("CASPER_HISTORY_CHARS", "30")
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary")
     chat = create_conversation()["id"]
-    old = runtime.append_user_message(chat, "背景" * 200 + "决定使用薄荷绿。")
+    old = append_user_message(chat, "背景" * 200 + "决定使用薄荷绿。")
     save_reply(chat, "已完成首页改色。下一步调整侧边栏。" + "背景" * 100, {}, [])
-    runtime.append_user_message(chat, "继续")
+    append_user_message(chat, "继续")
 
     def build():
         return prepare_context(chat, "继续", recent_history(chat), [], [], get_settings())
@@ -470,19 +474,19 @@ def test_followups_keep_receipt_without_reviving_old_tasks(tmp_path, monkeypatch
     monkeypatch.setenv("CASPER_HISTORY_CHARS", "400")
     chat = create_conversation()["id"]
     other = create_conversation()["id"]
-    runtime.append_user_message(other, "还没看到头像？这锅是粑粑的。")
-    runtime.append_user_message(chat, "头像决定改为海月。")
+    append_user_message(other, "还没看到头像？这锅是粑粑的。")
+    append_user_message(chat, "头像决定改为海月。")
     save_reply(chat, "还没看到头像？这锅是粑粑的。", {"operation_result": "仅受理头像，未核实"}, [])
-    runtime.append_user_message(chat, "旧闲聊" * 200)
-    runtime.append_user_message(chat, "发条说说")
+    append_user_message(chat, "旧闲聊" * 200)
+    append_user_message(chat, "发条说说")
     receipt = "小号说说已受理，主号可见范围未核实"
     result = save_reply(chat, "已提交。", {"operation_result": receipt}, [], pending_delivery=True)
-    assert receipt not in str(runtime.recent_history(chat))
+    assert receipt not in str(recent_history(chat))
     confirm_text(result["id"], len("已提交。"))
 
     def ask(text):
-        runtime.append_user_message(chat, text)
-        return prepare_context(chat, text, runtime.recent_history(chat), [], [], get_settings())
+        append_user_message(chat, text)
+        return prepare_context(chat, text, recent_history(chat), [], [], get_settings())
 
     first = ask("那我怎么看嘛？")
     for question in ["还是没看到呀", "我这边还没看到", "然后呢"]:
@@ -508,12 +512,12 @@ def test_no_unrelated_timeline_or_weak_match_on_topic_change(tmp_path, monkeypat
     monkeypatch.setenv("CASPER_HISTORY_CHARS", "80")
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "summary")
     chat = create_conversation()["id"]
-    runtime.append_user_message(chat, "头像决定换成月亮。")
-    runtime.append_user_message(chat, "闲聊" * 100)
-    runtime.append_user_message(create_conversation()["id"], "今天的头像改好了。")
+    append_user_message(chat, "头像决定换成月亮。")
+    append_user_message(chat, "闲聊" * 100)
+    append_user_message(create_conversation()["id"], "今天的头像改好了。")
     for question in ["今天的作业好难", "咪", "晚安"]:
-        runtime.append_user_message(chat, question)
-        ctx = prepare_context(chat, question, runtime.recent_history(chat), [], [], get_settings())
+        append_user_message(chat, question)
+        ctx = prepare_context(chat, question, recent_history(chat), [], [], get_settings())
         assert "头像" not in str(ctx.history)
         assert ctx.stats["plugins"]["summary"] == "empty"
 
@@ -524,10 +528,10 @@ def test_summary_revises_only_matching_user_decisions(tmp_path, monkeypatch):
 
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation()["id"]
-    original = runtime.append_user_message(chat, "首页决定用蓝色。")
-    side = runtime.append_user_message(chat, "侧栏决定用绿色。")
-    final = runtime.append_user_message(chat, "首页改为奶油色。")
-    cursor = runtime.append_user_message(chat, "继续")["id"]
+    original = append_user_message(chat, "首页决定用蓝色。")
+    side = append_user_message(chat, "侧栏决定用绿色。")
+    final = append_user_message(chat, "首页改为奶油色。")
+    cursor = append_user_message(chat, "继续")["id"]
     part = provide(chat, cursor, "", 384)
     assert part.sources == [side["id"], final["id"]]
     assert "蓝色" not in part.text and "绿色" in part.text and "奶油色" in part.text
@@ -547,10 +551,10 @@ def test_time_context_clock_scope_and_prefix(tmp_path, monkeypatch):
     monkeypatch.setenv("CASPER_CONTEXT_PLUGINS", "time")
     chat = create_conversation()["id"]
     peer = create_conversation()["id"]
-    prior = runtime.append_user_message(chat, "睡觉啦")
+    prior = append_user_message(chat, "睡觉啦")
     reply = save_reply(chat, "晚安", {}, [])
-    other = runtime.append_user_message(peer, "咪")
-    latest = runtime.append_user_message(chat, "咪")
+    other = append_user_message(peer, "咪")
+    latest = append_user_message(chat, "咪")
     now = datetime(2026, 12, 13, 9, 12)
     with sqlite3.connect(path) as db:
         for item, minutes in [(prior, 612), (reply, 610), (other, 20), (latest, 0)]:
@@ -591,7 +595,7 @@ def test_life_tracks_dates_updates_visibility_and_expiry(tmp_path, monkeypatch):
     today = date.today()
 
     def past(text, days):
-        item = runtime.append_user_message(peer, text)
+        item = append_user_message(peer, text)
         stamp = datetime.combine(today - timedelta(days=days), time(12)).timestamp()
         with sqlite3.connect(path) as db:
             db.execute("UPDATE messages SET created_at=? WHERE id=?", (stamp, item["id"]))
@@ -602,9 +606,9 @@ def test_life_tracks_dates_updates_visibility_and_expiry(tmp_path, monkeypatch):
     past("明天有考试。", 1)
     past("明天去看电影。", 4)
     past("这几天感冒了。", 1)
-    runtime.append_user_message(peer, "考试取消了。感冒好了。")
-    runtime.append_user_message(peer, "比如明天要去开会。明天去上课吗？今天好开心。")
-    current = runtime.append_user_message(chat, "今天有什么安排？")
+    append_user_message(peer, "考试取消了。感冒好了。")
+    append_user_message(peer, "比如明天要去开会。明天去上课吗？今天好开心。")
+    current = append_user_message(chat, "今天有什么安排？")
 
     def build():
         return provide(chat, current["id"], "", 220, current=current)
@@ -625,10 +629,10 @@ def test_life_distinguishes_shared_location_and_weekend(tmp_path, monkeypatch):
 
     _setup_db(tmp_path, monkeypatch)
     chat = create_conversation()["id"]
-    runtime.append_user_message(chat, "明天去医院拿药。")
-    runtime.append_user_message(chat, "明天去医院拔牙。")
-    runtime.append_user_message(chat, "周末去看电影。")
-    current = runtime.append_user_message(chat, "拔牙取消了。还有什么安排？")
+    append_user_message(chat, "明天去医院拿药。")
+    append_user_message(chat, "明天去医院拔牙。")
+    append_user_message(chat, "周末去看电影。")
+    current = append_user_message(chat, "拔牙取消了。还有什么安排？")
     part = provide(chat, current["id"], "", 220, current=current)
     saturday = date.today() + timedelta(days=5 - date.today().weekday())
     assert f"{saturday}至{saturday + timedelta(days=1)}" in part.text
@@ -661,9 +665,9 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
         calls.append(history)
         assert "拔牙" in history[-1]["content"]
         if len(calls) == 2:
-            runtime.append_user_message(create_conversation()["id"], "另一个窗口正在说话")
+            append_user_message(create_conversation()["id"], "另一个窗口正在说话")
         if len(calls) == 3:
-            runtime.append_user_message(chat, "今天改期啦")
+            append_user_message(chat, "今天改期啦")
         if len(calls) == 4:
             from app.plugins import set_enabled
             set_enabled("life", False)
@@ -676,7 +680,7 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
 
     monkeypatch.setattr(proactive, "datetime", Clock)
     monkeypatch.setattr(proactive, "generate_reply", generate)
-    runtime.append_user_message(chat, "早安")
+    append_user_message(chat, "早安")
     save_reply(chat, "早", {}, [])
     idle()
     assert not asyncio.run(proactive.check_in())
@@ -684,7 +688,7 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
     with sqlite3.connect(path) as db:
         db.execute("INSERT INTO runtime_preferences VALUES ('activity', ?)", ('{"wait_reply":false}',))
     assert not asyncio.run(proactive.check_in()) and not calls
-    runtime.append_user_message(chat, "今天下午要去拔牙。")
+    append_user_message(chat, "今天下午要去拔牙。")
     save_reply(chat, "收到", {}, [])
     idle()
     assert asyncio.run(proactive.check_in()) == chat
@@ -698,7 +702,7 @@ def test_proactive_check_in_is_opt_in_once_and_skips_stale_turns(tmp_path, monke
     messages = message_page(chat)
     assert len(messages) == 6 and messages[-1]["role"] == "user"
     assert messages[-2]["metadata"]["proactive"]
-    runtime.append_user_message(chat, "今天下午要去拔牙。")
+    append_user_message(chat, "今天下午要去拔牙。")
     save_reply(chat, "收到", {}, [])
     idle()
     assert not asyncio.run(proactive.check_in()) and len(calls) == 4
@@ -724,7 +728,7 @@ def test_long_history_and_pending_batch_budget(tmp_path, monkeypatch):
     chat = create_conversation("long history")["id"]
     for i in range(40):
         prefix = "项目最终确定使用松绿色。" if not i else str(i)
-        runtime.append_user_message(chat, prefix.ljust(10000, "甲"))
+        append_user_message(chat, prefix.ljust(10000, "甲"))
     result = asyncio.run(runtime.run_turn(chat, "继续"))
     assert result.context_stats["estimated_text_tokens"] <= 16384
     assert "松绿色" in sent[-1][-1]["content"]
@@ -734,7 +738,7 @@ def test_long_history_and_pending_batch_budget(tmp_path, monkeypatch):
     chat = create_conversation("batch")["id"]
     batch = [str(i).ljust(298, "乙") + str(i) for i in range(40)]
     for text in batch:
-        runtime.append_user_message(chat, text, pending=True)
+        append_user_message(chat, text, pending=True)
     joined = "\n\n".join(batch)
     query = topic_query(joined)
     assert len(query) <= 512 and query.startswith("0乙") and query.endswith("乙39")
@@ -744,7 +748,7 @@ def test_long_history_and_pending_batch_budget(tmp_path, monkeypatch):
     assert not runtime.pending_messages(chat)
 
     for i in range(40):
-        runtime.append_user_message(chat, "丙" * 10000, pending=True)
+        append_user_message(chat, "丙" * 10000, pending=True)
     with pytest.raises(ValueError, match="超过预算"):
         asyncio.run(runtime.run_turn(chat, None))
     assert len(sent) == 2

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import ROOT
+from ..db import database
+from . import checkouts
 from .codex_runner import CodexRunner
 
 
@@ -56,6 +59,24 @@ class CodexWorker:
         )
         result = self.runner.run(prompt, sandbox=sandbox)
         return WorkerReport(result.content, result.thread_id, result.usage)
+
+
+@asynccontextmanager
+async def owner_worker(mode, roots, action_active):
+    """Recheck the binding after queuing and again for each GitHub operation."""
+    def active():
+        with database() as db:
+            return bool(action_active(db))
+
+    worker = CodexWorker(write_dirs=roots)
+    writable = mode == "workspace-write"
+    async with checkouts.lock(worker.workdir) if writable else nullcontext():
+        if mode != "disabled" and action_active and not active():
+            raise ValueError("权限已变化")
+        if writable and action_active:
+            from .github_tools import GitHub
+            worker.runner.github = GitHub(active, roots=(worker.workdir, *roots))
+        yield worker
 
 
 def available_write_dirs() -> tuple[Path, ...]:

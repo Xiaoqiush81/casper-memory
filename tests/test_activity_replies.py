@@ -9,7 +9,7 @@ from app.db import database, initialize
 from app.plugins import proactive
 from app.services import runtime, streaming
 from app.services.activity import Activity, blocked, browse_count, counts, recent_web_greeting
-from app.services.conversation_history import create_conversation, message_page, save_reply, change_message
+from app.services.conversation_history import append_user_message, create_conversation, message_page, save_reply, change_message
 from app.services.orchestration import SupervisedReply
 from app.services.providers import ProviderReply
 from app.services.reply_style import ReplyStyle
@@ -86,7 +86,7 @@ def test_free_activity_does_not_double_publish(chat, monkeypatch):
     from app.services.chat_engine import set_active_engine
     set_active_engine("codex")
     proactive.configure(chat)
-    runtime.append_user_message(chat, "早")
+    append_user_message(chat, "早")
     save_reply(chat, "早", {}, [])
     now = datetime.now().replace(hour=12)
     monkeypatch.setattr(proactive, "datetime", type("Clock", (), {"now": lambda: now}))
@@ -161,10 +161,10 @@ def test_public_preview_and_fences():
 
 def test_incremental_summary_rechecks_scope_and_edits(chat):
     from app.plugins.summary import provide, _cached_fragments
-    first = runtime.append_user_message(chat, "封面决定用海盐蓝。")
+    first = append_user_message(chat, "封面决定用海盐蓝。")
     for i in range(110):
-        runtime.append_user_message(chat, f"日常闲聊 {i}")
-    cursor = runtime.append_user_message(chat, "继续")["id"]
+        append_user_message(chat, f"日常闲聊 {i}")
+    cursor = append_user_message(chat, "继续")["id"]
     part = provide(chat, cursor, "", 200)
     assert first["id"] in part.sources and "海盐蓝" in part.text
     hits = _cached_fragments.cache_info().hits
@@ -240,7 +240,7 @@ def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch, quiet_
 
     set_active_engine("codex")
     proactive.configure(chat)
-    runtime.append_user_message(chat, "小家私事")
+    append_user_message(chat, "小家私事")
     save_reply(chat, "私聊内容", {}, [])
     user = qq.owner()
     room = contacts.NewContact(scene="group", alias="音乐", peer="12345",

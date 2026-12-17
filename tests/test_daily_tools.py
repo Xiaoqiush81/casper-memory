@@ -8,7 +8,7 @@ import pytest
 from app import qq, qq_account, qq_media
 from app.bots.transport import telegram_message
 from app.db import initialize, database
-from app.plugins import actions, enabled_plugins, set_enabled, snow, voice
+from app.plugins import actions, enabled_plugins, set_enabled, voice
 from app.plugins.space_tools import Space
 from app.services.attachments import attachment_path, save_attachment
 
@@ -53,7 +53,13 @@ def test_voice_delivery(local, monkeypatch, provider):
     assert asyncio.run(voice.transcribe(audio, "a.mp3")) == "听见了"
     tool = voice.offer("", [], lambda db: True, chat="home")
     args = {"text": "早上好"}
-    result = asyncio.run(tool.execute("r", args))
+    call = {"action": "call", "name": tool.name, "args": args}
+    other = actions.Action("demo", "", lambda *_: pytest.fail("mixed calls must not run"))
+    tools = {tool.name: tool, other.name: other}
+    batch = {"calls": [call, {**call, "name": other.name}]}
+    assert asyncio.run(actions.dispatch(tools, "r", json.dumps(batch))).kind == "rejected"
+    result = asyncio.run(actions.dispatch(tools, "r", json.dumps(call)))
+    assert result.kind == "reply"
     assert result.text == args["text"] and result.attachments[0].target == "voice"
     assert attachment_path(result.attachments[0].asset).read_bytes() == audio
     assert "处理" in asyncio.run(tool.execute("r", args)) and len(calls) == 2

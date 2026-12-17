@@ -102,12 +102,8 @@ def bounded_history(history: list[dict], system: str = "", supplements: str = ""
     }
 
 
-def followup_history(history, system, result, *, request=None, previous=()):
-    """Reserve the current question and latest result before older evidence."""
-    prefix = [{"role": "assistant", "content": request}] if request else []
-    question = estimate_tokens(history[-1]["content"]) + 4 if history else 0
-    room = text_budget() - estimate_tokens(system) - question - 4
-    room -= sum(estimate_tokens(m["content"]) + 4 for m in prefix)
+def fit_result(result, room):
+    """Shorten tool evidence without implying the excerpt was the complete result."""
     if room < 64:
         raise ValueError("补查或复核空间不足，当前问题已保留。若已委派，请先检查任务结果，避免重复执行。")
     if estimate_tokens(result) > room:
@@ -121,6 +117,16 @@ def followup_history(history, system, result, *, request=None, previous=()):
             else:
                 hi = mid - 1
         result = result[:lo] + note
+    return result
+
+
+def followup_history(history, system, result, *, request=None, previous=()):
+    """Reserve the current question and latest result before older evidence."""
+    prefix = [{"role": "assistant", "content": request}] if request else []
+    question = estimate_tokens(history[-1]["content"]) + 4 if history else 0
+    room = text_budget() - estimate_tokens(system) - question - 4
+    room -= sum(estimate_tokens(m["content"]) + 4 for m in prefix)
+    result = fit_result(result, room)
     remaining = room - estimate_tokens(result)
     if sum(estimate_tokens(m["content"]) + 4 for m in previous) <= remaining:
         prefix = [*previous, *prefix]

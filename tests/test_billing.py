@@ -70,6 +70,30 @@ def test_multi_call_turn_cost_matches_ledger(tmp_path, monkeypatch):
         assert row["cached_input_tokens"] == 100
 
 
+def test_missing_token_counts_still_trace_exactly_once(tmp_path, monkeypatch):
+    import asyncio
+
+    from app.services import orchestration, providers, runtime, turn_metrics
+    from app.services.conversation_history import create_conversation
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_CODEX_MODE", "disabled")
+    initialize()
+
+    async def generate(*args):
+        return providers.ProviderReply("ok", "demo", "demo")
+
+    async def check():
+        trace = turn_metrics.Metrics(0)
+        turn_metrics.current.set(trace)
+        turn = await runtime.run_turn(create_conversation()["id"], "test")
+        assert turn.usage is None
+        assert len(trace.data["calls"]) == 1
+
+    monkeypatch.setattr(orchestration, "generate_reply", generate)
+    asyncio.run(check())
+
+
 def test_unknown_model_is_visible_as_unpriced(tmp_path, monkeypatch):
     path = tmp_path / "casper.db"
     initialize(path)

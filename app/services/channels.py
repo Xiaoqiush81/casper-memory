@@ -28,7 +28,7 @@ class Delivery:
 
 # Transport features never grant worker access. Guest sessions bypass this owner runtime.
 DELIVERY = {
-    "home": Delivery("小家", actions=True, exports=True, handoff=True, drafts=True, bubbles=True, caption=True),
+    "home": Delivery("小家", actions=True, exports=True, handoff=True, drafts=True, local_images=True, bubbles=True, caption=True),
     **{kind: Delivery(name, actions=True, exports=True, handoff=True, guest_outputs=True,
                       local_images=True, bubbles=True, requires_ack=True)
        for kind, name in (("qq", "QQ"), ("telegram", "Telegram"), ("discord", "Discord"))},

@@ -10,7 +10,7 @@ import httpx
 from pydantic import Field
 
 from . import enabled_plugins
-from .actions import Action, Arguments, Result
+from .actions import Action, Arguments, Attachment, Result
 from ..db import database
 from ..services.provider_profiles import _protect, _unprotect, _write_env_value
 from ..services.attachments import MAX_UPLOAD_BYTES, save_attachment
@@ -138,7 +138,7 @@ def offer(text, images, active, files=(), *, chat=None):
             if not active(db):
                 return "语音已停用，未发送。"
         item = await asyncio.to_thread(save_attachment, BytesIO(audio), "语音.mp3", generated=True)
-        return Result.with_attachment(args["text"], item["id"], "voice")
+        return Result(args["text"], (Attachment(item["id"], "voice"),), kind="reply")
 
     return Action("voice.note", "text 填当前对话中要说的完整原话，不写动作说明或 Markdown。单独使用，文字同步保留。",
-                  speak, "在当前聊天回复一条可播放的语音", Note)
+                  speak, "在当前聊天回复一条可播放的语音", Note, standalone=True)

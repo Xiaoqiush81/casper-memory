@@ -36,8 +36,8 @@ def frames(raw):
         return buf.getvalue()
 
 
-def vision_asset(asset):
-    if get_attachment(asset)["media_type"] not in {"image/gif", "image/webp"}:
+def vision_asset(asset, media_type=None):
+    if (media_type or get_attachment(asset)["media_type"]) not in {"image/gif", "image/webp"}:
         return asset
     raw = attachment_path(asset).read_bytes()
     preview = frames(raw)

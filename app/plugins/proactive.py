@@ -287,8 +287,8 @@ async def channel_check_in(chat, *, allow_draft=False, allow_media=True):
     plan = recent_plans(chat, 180)
     system, prompt = check_in_prompt("free", datetime.now(), style, plan)
     from ..services import stickers
-    menu=stickers.choices() if allow_media else {}
-    system+=stickers.prompt(menu)
+    menu = stickers.choices() if allow_media else {}
+    prompt += stickers.prompt(menu)
     if allow_draft:
         system += (
             "\n也可以放弃问候，写一条待审核的个人空间随笔。只写自己的小感想，不带对话原文、"

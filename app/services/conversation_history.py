@@ -188,10 +188,10 @@ def _insert_message(db, chat: str, role: str, content: str, metadata: dict) -> d
 
 
 def append_user_message(conversation_id: str, content: str, attachments: list[dict] | None = None,
-                        *, pending: bool = False) -> dict:
+                        *, pending: bool = False, connection=None) -> dict:
     if not content.strip():
         raise ValueError("消息不能为空")
-    with database() as db:
+    with (database() if connection is None else nullcontext(connection)) as db:
         if not db.execute("SELECT 1 FROM active_conversations WHERE id=?", (conversation_id,)).fetchone():
             raise KeyError(conversation_id)
         message = _insert_message(db, conversation_id, "user", content.strip(), {"attachments": attachments or []})
@@ -262,9 +262,22 @@ def pending_messages(chat: str) -> list[dict]:
                      "attachments": json.loads(r["metadata_json"])["attachments"]} for r in rows]
 
 
-def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]]:
-    with database() as connection:
-        rows = connection.execute(
+def begin_turn(conversation_id, content, attachments, drafts):
+    """Read the just-inserted message in the same transaction. Drafts stay pending until save_reply."""
+    if attachments:
+        content += '\n\n[附件：' + '、'.join(item['name'] for item in attachments) + ']'
+    if drafts:
+        history = recent_history(conversation_id, limit=23)
+        history.append({"id": drafts[0]["id"], "role": "user", "content": content})
+        return drafts[-1]["id"], history
+    with database() as db:
+        message = append_user_message(conversation_id, content, attachments, connection=db)
+        return message["id"], recent_history(conversation_id, connection=db)
+
+
+def recent_history(conversation_id: str, limit: int = 24, *, connection=None) -> list[dict[str, str]]:
+    with (database() if connection is None else nullcontext(connection)) as db:
+        rows = db.execute(
             """
             SELECT id, role,
                    CASE WHEN role='assistant' AND json_valid(metadata_json) THEN
