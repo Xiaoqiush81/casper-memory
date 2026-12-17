@@ -1,9 +1,28 @@
 """Read a timeline of existing receipts, without copying chats or server logs."""
 import json
+from contextlib import contextmanager
 import time
 
 from .. import bots
 from ..db import database
+
+@contextmanager
+def observation(account, kind, label, *, autonomous=False):
+    started = time.time()
+    trace = dict(account=account, label=label, autonomous=autonomous)
+    outcome = "failed"
+    try:
+        yield trace
+        outcome = "empty" if trace.get("count") == 0 else "read"
+    finally:
+        trace["elapsed"] = round((time.time() - started) * 1000)
+        with database() as db:
+            db.execute("""INSERT INTO activity_attempts(day,started,kind,outcome,details)
+                          VALUES (date(?,'unixepoch','localtime'),?,?,?,?)""",
+                       (started, started, kind, outcome, json.dumps(trace, ensure_ascii=False)))
+            db.execute("DELETE FROM activity_attempts WHERE kind IN ('group_read','space_read') AND started<?",
+                       (started - 30 * 86400,))
+
 
 # Only local runtime metadata, never message text, transport payloads or tool arguments.
 QQ = """
@@ -33,11 +52,16 @@ OTHER = """
       AND json_valid(m.metadata_json) AND json_extract(m.metadata_json,'$.usage') IS NOT NULL
       AND EXISTS (SELECT 1 FROM visible_messages v WHERE v.id=m.id)
     UNION ALL
-    SELECT 'activity',id,started,0,CASE kind WHEN 'browse' THEN '浏览群聊' ELSE '主动问候' END,
-           outcome,'{}',NULL FROM activity_attempts WHERE started>=:since AND message_id IS NULL
+    SELECT CASE WHEN kind='space_read' THEN 'space' ELSE 'activity' END,
+           CASE WHEN kind='space_read' THEN -id ELSE id END,started,coalesce(json_extract(details,'$.session'),0),
+           coalesce(json_extract(details,'$.label'),CASE kind WHEN 'browse' THEN '浏览群聊' ELSE '主动问候' END),
+           outcome,details,json_extract(details,'$.elapsed')
+    FROM activity_attempts WHERE started>=:since AND message_id IS NULL
+      AND coalesce(json_extract(details,'$.account'),:account)=:account
     UNION ALL
     SELECT 'space',rowid,created,0,CASE WHEN request_id GLOB 'auto:*' THEN '自主活动' ELSE '空间操作' END,
-           state,json_object('action',action),NULL FROM qq_space_actions
+           state,json_set(details,'$.action',action,'$.autonomous',request_id GLOB 'auto:*'),
+           json_extract(details,'$.elapsed') FROM qq_space_actions
     WHERE account=:account AND created>=:since
 """
 
@@ -54,7 +78,10 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
     tests = []
     for column, value in (("source", source), ("state", state), ("contact", contact)):
         if value:
-            tests.append(f"{column}=:{column}")
+            if column == "source" and value == "activity":
+                tests.append("(source='activity' OR (source='space' AND json_extract(info,'$.autonomous')))")
+            else:
+                tests.append(f"{column}=:{column}")
             params[column] = value
     if qq_before:
         tests.append("seq<:before")
@@ -70,7 +97,8 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
     if q.strip():
         tests.append("""instr(lower(alias||' '||source||' '||state||' '||
             coalesce(json_extract(info,'$.model'),'')||' '||coalesce(json_extract(info,'$.error'),'')||
-            ' '||coalesce(json_extract(info,'$.action'),'')),lower(:q))>0""")
+            ' '||coalesce(json_extract(info,'$.action'),'')||' '||coalesce(json_extract(info,'$.verb'),'')||
+            ' '||coalesce(json_extract(info,'$.posts'),'')),lower(:q))>0""")
         params["q"] = q.strip()
     where = " AND ".join(tests) or "1"
     with database() as db:
@@ -84,6 +112,10 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
                     "estimated", "omitted", "excerpt", "error", "action"):
             if data.get(key) is not None:
                 item[key] = data[key]
+        if r["source"] in ("activity", "space"):
+            for key in ("count", "posts", "autonomous", "verb"):
+                if key in data:
+                    item[key] = data[key]
         if data.get("calls"):
             item["calls"] = [{k: v for k, v in call.items() if k in
                 ("kind","input_tokens","output_tokens","cached_input_tokens")}

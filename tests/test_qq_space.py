@@ -1286,6 +1286,58 @@ def test_owner_browse_then_reply(owner_chat, scoped, monkeypatch, channel):
                                       "comment_id": "comment-2", "comment_uin": 10008})]
 
 
+def test_owner_group_history_without_live_events(owner_chat, scoped, monkeypatch):
+    from app.plugins import actions
+    from app.services.channel_log import read_logs
+
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "account")
+    _, sent, data = scoped
+    data["get_group_list"] = [{"group_id": 12345, "group_name": "游戏群"}]
+    data["get_group_msg_history"] = {"messages": [
+        dict(group_id=gid, message_id=i, time=100+i, message=[{"type":"text","data":{"text":body}}])
+        for gid, i, body in [(12345, 8, "前一天"), (12345, 9, "锚点"), (54321, 7, "其他群")]]}
+    tools = actions.offers("", [], lambda db: True)
+    lookup = tools["group.read"]
+    assert lookup.lookup
+    assert "游戏群" in asyncio.run(lookup.execute("list", {})).text
+    text = asyncio.run(lookup.execute("read", {"target":"游戏群", "before":9})).text
+    assert "前一天" in text and "锚点" not in text and "其他群" not in text
+    result = read_logs("10001", q="游戏群")["items"]
+    assert result[0]["count"] == 1 and result[0]["elapsed"] >= 0
+    assert "前一天" not in str(result) and not sent
+    assert not read_logs("10002", q="游戏群")["items"]
+
+
+def test_like_can_be_shared_from_a_later_turn(owner_chat, scoped):
+    from app.plugins.space_tools import Space
+    from app.services.channel_log import read_logs
+
+    binding, _, _ = owner_chat
+    _, sent, data = scoped
+    tid = "a" * 24
+    data["get_qzone_feeds"] = {"feeds":[dict(tid=tid, uin=10008, nickname="画家", time=1,
+        content="风景[em]e10314[/em]", images=["private-link"])]}
+    data["get_qzone_feed_detail"] = {"feed":{"tid":tid}}
+    data["get_qzone_share_ark"] = {"ark":"only-for-qq"}
+    view = Space(binding, lambda db: True, autonomous=True)
+    page = asyncio.run(view.read("read", {"view":"动态"}))
+    assert "[em]" not in page.text
+    asyncio.run(view.write("like", {"verb":"点赞","post":"p1"}))
+    logs = read_logs(binding.account, q="画家", source="activity")["items"]
+    assert len(logs) == 2 and all(r["posts"][0]["url"].endswith(tid) for r in logs)
+    assert "private-link" not in str(logs)
+    later = Space(binding, lambda db: True)
+    history = asyncio.run(later.read("query", {"view":"记录", "keyword":"点赞"}))
+    post = json.loads(history.text)["近期操作"][0]["原帖"][0]["post"]
+    asyncio.run(later.write("share", {"verb":"分享","post":post,"target":"画家"}))
+    assert [r[0] for r in sent] == ["like_qzone", "send_private_msg"]
+    assert sent[-1][1]["user_id"] == int(binding.peer)
+    assert "only-for-qq" not in str(read_logs(binding.account))
+    asyncio.run(later.write("url", {"verb":"发链接","post":post}))
+    assert sent[-1] == ("send_private_msg", {"user_id":10002, "message":[
+        {"type":"text", "data":{"text":f"https://user.qzone.qq.com/10008/mood/{tid}"}}]})
+
+
 def test_space_directory_and_public_references(owner_chat, scoped, monkeypatch):
     from app.plugins import actions
 

@@ -51,11 +51,20 @@ function record(row) {
   const inputs = calls.reduce((sum,c) => sum + (c.input_tokens || 0),0);
   const cached = calls.reduce((sum,c) => sum + (c.cached_input_tokens || 0),0);
   const hit = inputs && calls.every(c => c.cached_input_tokens != null) ? "缓存 " + Math.round(100*cached/inputs) + "%" : "";
-  const heading = [when(row.arrived), sources[row.source], row.alias, status,
-    duration != null && seconds(duration)].filter(Boolean).join("  ");
-  const note = [actions[row.action] || row.model || row.action, hit,
+  const heading = [when(row.arrived), sources[row.source], row.alias, status].filter(Boolean).join("  ");
+  const posts = row.posts || [];
+  const note = [row.verb || actions[row.action] || row.model || row.action, hit,
+    duration != null && seconds(duration), row.count != null && row.count + " 条", posts.length === 1 && posts[0].author,
+    row.autonomous && row.alias !== "自主活动" && "自主活动",
     row.error && !["skipped","draft"].includes(row.state) && row.error].filter(Boolean).join("  ");
-  const lines = [row.action, row.parts != null && "已确认 " + row.parts + " 段", ...timings(row.ms)];
+  const lines = [row.parts != null && "已确认 " + row.parts + " 段", ...timings(row.ms)];
+  if (row.state === "empty") lines.push("QQ 没返回可读记录。");
+  if (row.alias === "空间活动" && row.state === "skipped") lines.push("这次没有发说说或互动。");
+  if (row.state === "unchanged") lines.push("和上次相同，本次未调用模型。");
+  if (row.action === "群历史" || row.action === "实时群消息") {
+    if (row.state === "skipped") lines.push("已浏览，没选出话题。");
+    if (row.state === "ready") lines.push("选出了一个话题，未在群里发言。");
+  }
   for (const call of row.calls || []) {
     const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
     lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
@@ -67,11 +76,24 @@ function record(row) {
   const used = Object.entries(row.plugins || {}).filter(([,v])=>v==="included")
     .map(([k])=>({summary:"摘要",time:"时间",life:"生活"}[k] || k));
   if (used.length) lines.push("参考了 " + used.join("、"));
-  const text = [heading,note,...lines].filter(Boolean).join("\n");
   const summary = el("summary", heading);
   if (note) summary.append(el("span","\n"+note));
   box.dataset.state = row.state;
-  details.append(summary,el("pre",lines.filter(Boolean).join("\n")),button("复制这条",()=>copy(text)));
+  details.append(summary,el("pre",lines.filter(Boolean).join("\n")));
+  for (const post of posts) {
+    const item = el("div",null,"postSource");
+    item.append(el("strong",[post.author || "空间动态", post.time && when(post.time),
+      post.images && post.images + " 张图"].filter(Boolean).join(" · ")), el("div",post.title));
+    if (/^https:\/\/user\.qzone\.qq\.com\/\d+\/mood\/[a-f0-9]{24}$/i.test(post.url)) {
+      const link = el("a","打开原帖 ↗");
+      link.href=post.url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      item.append(link,button("复制链接",()=>copy(post.url)));
+    }
+    details.append(item);
+  }
+  details.append(button("复制这条",()=>copy(logText(box))));
   const check = el("input");
   check.type = "checkbox";
   check.setAttribute("aria-label","选择 " + heading);
@@ -83,6 +105,11 @@ function record(row) {
   summary.onclick = pause;
   box.append(check,details);
   return box;
+}
+
+function logText(row) {
+  const parts = [...row.querySelectorAll("summary,pre,.postSource strong,.postSource div,.postSource a")];
+  return parts.map(n=>n.href || n.textContent).filter(Boolean).join("\n");
 }
 
 let jobsRead;
@@ -156,16 +183,14 @@ async function events(before="") {
     const content = JSON.stringify(result.items);
     if (!before && lastPage === content) return updated();
     lastPage = before ? null : content;
-    const rows = result.items.reverse().map(record);
+    const rows = result.items.map(record);
     if (before) {
-      const oldHeight = list.scrollHeight;
-      list.prepend(...rows);
-      list.scrollTop += list.scrollHeight - oldHeight;
+      list.append(...rows);
     } else {
       list.replaceChildren(...rows);
       $("#qqCopy").textContent = "复制日志";
       if (!rows.length) list.append(el("p","没有符合条件的记录"));
-      list.scrollTop = list.scrollHeight;
+      list.scrollTop = 0;
     }
     page = result.next;
     $("#qqMore").hidden = !page;
@@ -196,7 +221,7 @@ export function startConsole(resume=false) {
 }
 follow.onclick=()=>paused ? startConsole() : pause();
 list.onscroll=()=>{
-  if (!paused && list.scrollHeight - list.clientHeight - list.scrollTop > 24) pause();
+  if (!paused && list.scrollTop > 24) pause();
 };
 filters.onsubmit=e=>{e.preventDefault(); startConsole();};
 filters.onchange=e=>{
@@ -216,7 +241,7 @@ $("#qqMore").onclick=()=>{pause();events(page);};
 $("#qqCopy").onclick=()=>{
   const selected = list.querySelectorAll("input:checked");
   const rows = selected.length ? Array.from(selected,i=>i.closest("article")) : [...list.querySelectorAll("article")];
-  copy(rows.map(row=>[row.querySelector("summary").textContent,row.querySelector("pre").textContent].filter(Boolean).join("\n")).join("\n"));
+  copy(rows.map(logText).join("\n"));
 };
 $("#logFilter").onclick=async e=>{
   const opts=$("#logOptions");

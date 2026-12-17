@@ -228,6 +228,12 @@ async def consider(binding):
         state = result["state"]
     finally:
         with database() as db:
+            if state in ("skipped", "failed"):
+                trace = dict(account=binding.account, label="空间活动", autonomous=True,
+                             elapsed=round((datetime.now()-now).total_seconds()*1000))
+                db.execute("""INSERT INTO activity_attempts(day,started,kind,outcome,details)
+                              VALUES (?,?,'space_read',?,?)""",
+                           (str(day), now.timestamp(), state, json.dumps(trace, ensure_ascii=False)))
             db.execute(
                 "UPDATE runtime_preferences SET value=? WHERE key=? AND value=?",
                 (f"{day}/{state}", key, f"{day}/pending"),

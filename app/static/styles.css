@@ -863,6 +863,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqEvents article:is([data-state=failed],[data-state=unknown],[data-state=expired]) { color:#ffbd9c; }
 #qqEvents pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; color:#c4dcf1; font:inherit; }
 #qqEvents pre:empty { display:none; }
+#qqEvents .postSource { margin:5px 0; padding:10px 12px 4px; border-radius:12px; background:#b7d7ee14; overflow-wrap:anywhere; }
+#qqEvents .postSource strong { color:#b4d3ea; font-weight:500; }
+#qqEvents .postSource a { display:inline-block; color:#92efd9; padding:10px 12px 10px 0; }
 #logLinks { display:flex; flex-wrap:wrap; gap:5px 14px; font-size:13px; line-height:1.5; }
 #logLinks span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; background:#c47a29; }
 #logLinks .online::before { background:#149775; }

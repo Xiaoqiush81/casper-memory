@@ -1,5 +1,7 @@
 """Manual interactions and scoped autonomous posts. Never retry an uncertain write."""
 
+import json
+import time
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -10,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import qq, qq_account
 from .db import database
 from .qq_media import encoded_image
-from .qq_space import PAGE, comment_key, key, read, resolve, rows, target
+from .qq_space import PAGE, comment_key, key, post_info, read, resolve, rows, target
 from .services import contacts
 
 router = APIRouter(prefix="/api/channels/qq/space")
@@ -28,7 +30,9 @@ class Interaction(BaseModel):
     offset: int = Field(default=0, ge=0, le=1000000)
 
 
-async def submit(request_id, sid, peer, action, params, *, authorize=None):
+async def submit(request_id, sid, peer, action, params, *, authorize=None, trace=None):
+    start = time.monotonic()
+    trace = dict(trace or {})
     account = qq.owner().account
     receipt = (account, str(request_id))
     async with qq_account.changing, qq_account.connection() as client:
@@ -44,20 +48,22 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
                 raise HTTPException(409, "发布授权或可见范围已变化，未发送")
             if not db.execute(
                 """INSERT OR IGNORE INTO qq_space_actions
-                    (account,request_id,action,state,summary) VALUES (?,?,?,'unknown',?)""",
+                    (account,request_id,action,state,summary,details) VALUES (?,?,?,'unknown',?,?)""",
                 (*receipt, action, (params.get("content") or params.get("reason") or "")[:240]
-                 if receipt[1].startswith("auto:") else ""),
+                 if receipt[1].startswith("auto:") else "", json.dumps(trace, ensure_ascii=False)),
             ).rowcount:
                 raise HTTPException(409, "这次操作已经提交，请在 QQ 核对，勿重复发送")
         try:
             qq.result(await client.post("/" + action, json=params))
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            return {"state": "unknown"}
-        state = "accepted"
+            state = "unknown"
+        else:
+            state = "accepted"
+        trace["elapsed"] = round((time.monotonic() - start) * 1000)
         with database() as db:
             db.execute(
-                "UPDATE qq_space_actions SET state=? WHERE account=? AND request_id=?",
-                (state, *receipt),
+                "UPDATE qq_space_actions SET state=?,details=? WHERE account=? AND request_id=?",
+                (state, json.dumps(trace, ensure_ascii=False), *receipt),
             )
         return {"state": state}
 
@@ -141,5 +147,6 @@ async def interaction(item, *, authorize=None):
     else:
         params["abstime"] = post["time"]
     return await submit(
-        item.request_id, item.sid, peer, item.action + "_qzone", params, authorize=authorize
+        item.request_id, item.sid, peer, item.action + "_qzone", params, authorize=authorize,
+        trace={"posts": [post_info(peer, post)]}
     )

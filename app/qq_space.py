@@ -1,5 +1,6 @@
 """Scoped Qzone reads. No feed cache or chat side effects."""
 
+import re
 from hashlib import sha256
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -36,6 +37,20 @@ async def read(action, sid=0, **params):
     if not isinstance(data, dict):
         raise HTTPException(502, "空间数据不完整，请稍后刷新")
     return data
+
+
+def plain(text):
+    return re.sub(r"\[em\]e\d+\[/em\]", "[表情]", text or "", flags=re.I)
+
+
+def post_info(peer, item):
+    info = {"author": (item.get("nickname") or "")[:60],
+            "title": plain(item.get("content"))[:80],
+            "images": item.get("image_count", len(item.get("images") or [])), "time": item.get("time")}
+    tid = item.get("tid") or ""
+    if str(peer).isdecimal() and re.fullmatch(r"[a-fA-F0-9]{24}", str(tid)):
+        info["url"] = f"https://user.qzone.qq.com/{peer}/mood/{tid}"
+    return info
 
 
 def key(item, sid=0):

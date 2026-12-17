@@ -199,6 +199,38 @@ def quiet_rooms(chat, monkeypatch):
     return group_glance
 
 
+def test_idle_history_read_once_and_trace_without_chat_text(quiet_rooms, monkeypatch):
+    from app import qq, qq_account
+    from app.services import contacts
+    from app.services.channel_log import read_logs
+
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "1")
+    monkeypatch.setattr(qq, "status", {"connected":True,"matched":True})
+    contacts.upsert("11111", contacts.NewContact(
+        scene="group", alias="绘画群", peer="20001", enabled=True, trigger="glance"))
+    calls = []
+
+    async def fetch(action, params):
+        assert action == "get_group_msg_history" and params["group_id"] == 20001
+        return {"messages":[dict(group_id=20001, message_id=7, user_id=20202, time=1,
+            message=[{"type":"text","data":{"text":"练习水彩"}}])]}
+
+    async def read(texts):
+        calls.append(texts)
+        return "水彩"
+
+    monkeypatch.setattr(qq_account, "read_account", fetch)
+    monkeypatch.setattr(quiet_rooms, "read", read)
+    asyncio.run(proactive.browse())
+    with database() as db:
+        db.execute("UPDATE activity_attempts SET started=started-3600 WHERE kind='browse'")
+    asyncio.run(proactive.browse())
+    rows = read_logs("11111", source="activity", q="绘画群")["items"]
+    assert [r["state"] for r in rows] == ["unchanged","ready"]
+    assert len(calls) == 1 and rows[1]["count"] == 1 and rows[1]["elapsed"] >= 0
+    assert "练习水彩" not in str(rows)
+
+
 def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch, quiet_rooms):
     from app import channel_routes, qq
     from app.plugins import group_glance

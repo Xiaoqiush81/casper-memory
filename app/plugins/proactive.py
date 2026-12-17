@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import json
+import time
 from datetime import datetime
 
 from ..db import database
@@ -53,18 +55,42 @@ async def browse():
         rules = policy(db)
         if browse_blocked(db, rules, now) or "life" not in enabled_plugins(db):
             return
-        batch = group_glance.take(db)
+        batch = group_glance.take(db) or group_glance.next_room(db)
         if not batch:
             return
         session, fresh = batch
+        account, peer, alias = db.execute(
+            "SELECT account,peer,alias FROM channel_sessions WHERE id=?", (session,)
+        ).fetchone()
+        trace = dict(account=account, session=session, label=alias, count=len(fresh),
+                     action="实时群消息" if fresh else "群历史", autonomous=True)
         attempt = db.execute(
-            "INSERT INTO activity_attempts(day,started,kind) VALUES (?,?,'browse')",
-            (now.date().isoformat(), now.timestamp()),
+            "INSERT INTO activity_attempts(day,started,kind,details) VALUES (?,?,'browse',?)",
+            (now.date().isoformat(), now.timestamp(), json.dumps(trace, ensure_ascii=False)),
         ).lastrowid
 
     outcome = "failed"
     try:
+        if not fresh:
+            fresh = await group_glance.history(peer)
+            trace["count"] = len(fresh)
+            if not fresh:
+                outcome = "empty"
+                return
+            with database() as db:
+                if (not group_glance.valid(db, session, list(fresh)) or not policy(db).browse
+                        or "life" not in enabled_plugins(db)):
+                    outcome = "cancelled"
+                    return
+                previous = db.execute("""SELECT json_extract(details,'$.last_id') FROM activity_attempts
+                    WHERE kind='browse' AND json_extract(details,'$.session')=?
+                    AND json_extract(details,'$.last_id') IS NOT NULL ORDER BY id DESC LIMIT 1""",
+                    (session,)).fetchone()
+                if previous and previous[0] == next(reversed(fresh)).rsplit(":", 1)[-1]:
+                    outcome = "unchanged"
+                    return
         topic = await group_glance.read(list(fresh.values()))
+        trace["last_id"] = next(reversed(fresh)).rsplit(":", 1)[-1]
         outcome = "skipped"
         if topic:
             ids = list(fresh)
@@ -79,7 +105,9 @@ async def browse():
                     outcome = "cancelled"
     finally:
         with database() as db:
-            db.execute("UPDATE activity_attempts SET outcome=? WHERE id=?", (outcome, attempt))
+            trace["elapsed"] = round((time.time() - now.timestamp()) * 1000)
+            db.execute("UPDATE activity_attempts SET outcome=?,details=? WHERE id=?",
+                       (outcome, json.dumps(trace, ensure_ascii=False), attempt))
 
 
 async def check_in(deliver=None):

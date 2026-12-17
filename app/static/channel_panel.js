@@ -5,7 +5,7 @@ import { panel, loadSection } from "./panels.js?v=79";
 
 import { showBots } from "./bots.js?v=140";
 
-import { startConsole, stopConsole } from "./log_console.js?v=144";
+import { startConsole, stopConsole } from "./log_console.js?v=146";
 const sheet = $("#channelSheet");
 const base = "/api/channels/qq";
 for (const input of sheet.querySelectorAll(".file-picker input")) {

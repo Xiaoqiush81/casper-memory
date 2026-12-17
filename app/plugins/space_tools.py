@@ -9,12 +9,13 @@ from pydantic import Field, model_validator
 
 from .. import qq, qq_account, qq_controls, qq_space_actions
 from ..db import database
-from ..qq_space import PAGE
+from ..qq_space import PAGE, plain, post_info
+from ..services.channel_log import observation
 from .actions import Action, Arguments, Result
 
 
 class Query(Arguments):
-    view: Literal["说说", "动态", "好友", "主页", "资料", "详情", "推荐", "推荐权限", "回复", "记录"] = "说说"
+    view: Literal["说说", "动态", "好友", "主页", "资料", "详情", "推荐", "推荐权限", "回复", "记录", "浏览记录"] = "说说"
     target: str = "小号"
     post: str = ""
     comment: str = ""
@@ -24,7 +25,7 @@ class Query(Arguments):
 
 class Interaction(Arguments):
     verb: Literal["点赞", "取消赞", "评论", "回复", "删除说说", "改可见", "改资料", "拉黑", "解除拉黑",
-                  "推", "取消推", "关注", "取消关注", "删除评论", "删除回复", "转发", "分享"]
+                  "推", "取消推", "关注", "取消关注", "删除评论", "删除回复", "转发", "分享", "发链接"]
     target: str = ""
     post: str = ""
     comment: str = ""
@@ -69,6 +70,7 @@ def rich(parts):
 def summary(item):
     info = item.get("cell_common") or {}
     return {
+        "uin": ((item.get("cell_user_info") or {}).get("user") or {}).get("uin"),
         "tid": info.get("feed_id"), "time": info.get("time"),
         "nickname": ((item.get("cell_user_info") or {}).get("user") or {}).get("nick"),
         "content": rich((item.get("cell_summary") or {}).get("summary")),
@@ -134,13 +136,15 @@ class Space:
 
     def tools(self):
         return [
-            Action("space.read", "查看 QQ 空间。view 动态=好友广场，推荐=空友爱看，好友=通讯录，记录=最近操作和自主活动，keyword 可搜自己的发文或评论片段，accepted 仅表示已受理，unknown 待核对。"
-                   "说说/主页/资料用 target 我(小猪)、小号、好友备注或 f 编号。详情用 post=p编号，回复续读用 comment=c编号。翻页只传 more=n编号。",
-                   self.read, "浏览 QQ 空间、好友动态/通讯录、推荐、评论。回顾自主活动用 view=记录，可传 keyword 搜正文", Query, lookup=True),
+            Action("space.read", "查看 QQ 空间。view 动态=好友广场，推荐=空友爱看，好友=通讯录，记录=最近操作和自主活动，keyword 可搜作者或内容片段，accepted 仅表示已受理，unknown 待核对。"
+                   "说说/主页/资料用 target 我(小猪)、小号、好友备注或 f 编号。详情用 post=p编号，回复续读用 comment=c编号。翻页只传 more=n编号。"
+                   "浏览记录=看过的动态。找刚赞过的用记录。要链接直接在回复里给出原帖 url，不必查通讯录。分享卡片用返回的 post。",
+                   self.read, "查看 QQ 空间、好友动态/通讯录、赞过或看过的原帖链接和自主活动", Query, lookup=True),
             Action("space.interact", "post 填本轮 p 编号，或给出 target 和 post=最新。评论回复写 content，回复用 comment=c编号，可带 reply=r编号。"
                    "普通评论可用 images 数组指定本轮图片序号，从1起。改可见用 scope，include/exclude 传 readers 好友备注或 f 编号。"
-                   "改资料用 name/description。拉黑用 target。分享给主号。若桥接返回分享提示，转达后获同意再填 confirmed=true。推荐动态才支持推、关注、转发、评论赞和删除评论回复。",
-                   self.write, "QQ 空间点赞评论回复、分享转发、关注推、改资料与可见范围、删帖、黑名单", Interaction),
+                   "改资料用 name/description。拉黑用 target。分享给主号。若桥接返回分享提示，转达后获同意再填 confirmed=true。推荐动态才支持推、关注、转发、评论赞和删除评论回复。"
+                   "给主号 QQ 发普通原帖链接用发链接，分享是发卡片，直接填记录查到的 post，不填作者。转发指转到空间。",
+                   self.write, "QQ 空间点赞评论回复、给主号发原帖链接或卡片、转发、关注推、改资料与可见范围、删帖、黑名单", Interaction),
         ]
 
     async def friends(self):
@@ -177,7 +181,17 @@ class Space:
             view, args, cursor = self.get(args["more"], "n")
         else:
             cursor = None
-        data, more = await self.page(view, args, cursor)
+        if view in ("记录", "浏览记录", "好友", "资料", "推荐权限"):
+            data, more = await self.page(view, args, cursor)
+        else:
+            with observation(self.binding.account, "space_read", "查看" + view, autonomous=self.autonomous) as trace:
+                data, more = await self.page(view, args, cursor)
+                self.check()
+                refs = [p["post"] for p in data.get("最近" + view, [])]
+                if data.get("post"):
+                    refs = [data["post"]]
+                trace["posts"] = [post_info(*self.get(key, "p")[:2]) for key in refs]
+                trace["count"] = len(refs) or len(data.get("回复", []))
         self.check()
         if more is not None:
             data["more"] = self.keep("n", (view, args, more))
@@ -185,13 +199,35 @@ class Space:
 
     async def page(self, view, args, cursor):
         pos = cursor or 0
-        if view == "记录":
+        if view in ("记录", "浏览记录"):
+            source = """SELECT action,state,summary,created,rowid,request_id LIKE 'auto:%',
+                details FROM qq_space_actions WHERE account=?""" if view == "记录" else """
+                SELECT json_extract(details,'$.label'),outcome,'',started,id,
+                    json_extract(details,'$.autonomous'),details FROM activity_attempts
+                    WHERE kind='space_read' AND json_array_length(details,'$.posts')>0 AND json_extract(details,'$.account')=?"""
             with database() as db:
-                events = db.execute("""SELECT action,state,summary,datetime(created,'unixepoch','localtime') AS time,
-                    request_id LIKE 'auto:%' AS autonomous FROM qq_space_actions
-                    WHERE account=? AND instr(summary,?)>0 ORDER BY created DESC,rowid DESC LIMIT 13 OFFSET ?""",
+                events = db.execute(f"""WITH log(action,state,summary,created,seq,autonomous,details) AS ({source})
+                    SELECT action,state,summary,datetime(created,'unixepoch','localtime') AS time,autonomous,details
+                    FROM log WHERE instr(summary||action||datetime(created,'unixepoch','localtime')
+                        ||coalesce(json_extract(details,'$.verb'),'')||coalesce(json_extract(details,'$.posts'),''),?)>0
+                    ORDER BY created DESC,seq DESC LIMIT 13 OFFSET ?""",
                     (self.binding.account, args.get("keyword", ""), pos)).fetchall()
-                return {"近期操作": [dict(e) for e in events[:12]]}, pos+12 if len(events)>12 else None
+            records = []
+            for event in events[:12]:
+                record = dict(event)
+                info = json.loads(record.pop("details"))
+                for post in info.get("posts", []):
+                    if url := post.get("url"):
+                        _, peer, _, tid = url.rsplit("/", 3)
+                        item = dict(tid=tid, nickname=post["author"], content=post["title"],
+                                    time=post["time"], image_count=post["images"])
+                        post["post"] = self.keep("p", (peer, item, None))
+                if info.get("posts"):
+                    record["原帖"] = info["posts"]
+                if info.get("verb"):
+                    record["操作"] = info["verb"]
+                records.append(record)
+            return {"近期操作" if view == "记录" else "浏览记录": records}, pos+12 if len(events)>12 else None
         if view == "好友":
             people = list((await self.friends()).items())
             return {"好友": {self.friend_key(peer): names for peer, names in people[pos:pos+20]}}, (
@@ -227,7 +263,8 @@ class Space:
             author = str(item.get("uin") or peer or "")
             ref = self.keep("p", (author, item, original if view == "推荐" else None))
             posts.append({"post": ref, "作者": item.get("nickname"), "时间": item.get("time"),
-                          "文字": (item.get("content") or "")[:210], "图片数": len(item.get("images") or []),
+                          "文字": plain(item.get("content"))[:210], "图片数": len(item.get("images") or []),
+                          "url": post_info(author, item).get("url"),
                           "评论数": item.get("comment_num", item.get("comment_count")), "可定位": bool(item.get("tid"))})
             if self.history and item.get("tid"):
                 if view == "推荐":
@@ -278,13 +315,13 @@ class Space:
         for row in rows:
             ref = self.keep("c", (post, row))
             comments.append({"comment": ref, **self.line(row), "回复": self.replies(ref, row)})
-        return {"post": post, "正文": (body or "")[:2000], "评论": comments}, more
+        return {"post": post, "正文": plain(body)[:2000], "评论": comments}, more
 
     @staticmethod
     def line(row):
         body = row.get("content")
         return {"作者": row.get("name") or (row.get("user") or {}).get("nick"),
-                "文字": (body if isinstance(body, str) else rich(body))[:220]}
+                "文字": plain(body if isinstance(body, str) else rich(body))[:220]}
 
     def replies(self, parent, row):
         return [{"reply": self.keep("r", (parent, r)), **self.line(r)}
@@ -293,6 +330,7 @@ class Space:
     async def write(self, rid, args):
         self.check()
         verb = args["verb"]
+        trace = {"verb": verb}
         if verb == "改资料":
             method = "set_qzone_profile"
             params = {k: args[k] for k in ("name", "description") if k in args}
@@ -307,6 +345,7 @@ class Space:
                     return "没看到可读的说说。"
                 ref = page["最近说说"][0]["post"]
             peer, item, feed = self.get(ref, "p")
+            trace["posts"] = [post_info(peer, item)]
             comment = reply = None
             if cid := args.get("comment"):
                 post, comment = self.get(cid, "c")
@@ -316,11 +355,22 @@ class Space:
                 parent, reply = self.get(key, "r")
                 if parent != cid:
                     return "回复与评论不匹配，未执行。"
-            if args.get("target") and args["post"] != "最新" and await self.peer(args["target"]) != peer:
+            if verb not in ("分享", "发链接") and args.get("target") and args["post"] != "最新" and await self.peer(args["target"]) != peer:
                 return "目标与动态作者不一致，未执行。"
-            if verb == "分享":
-                feed = feed or (await qq_account.read_account("get_qzone_feed_detail", {"tid": item["tid"]}))["feed"]
-                card = await qq_account.read_account("get_qzone_share_ark", {"feed": feed})
+            if verb == "发链接":
+                url = trace["posts"][0].get("url")
+                if not url:
+                    return "没有可核对的原帖链接，未发送。"
+                method = "send_private_msg"
+                params = {"user_id": int(self.binding.peer), "message": [{"type": "text", "data": {"text": url}}]}
+            elif verb == "分享":
+                try:
+                    feed = feed or (await qq_account.read_account("get_qzone_feed_detail", {"tid": item["tid"]}))["feed"]
+                    card = await qq_account.read_account("get_qzone_share_ark", {"feed": feed})
+                except HTTPException as error:
+                    if error.status_code != 502:
+                        raise
+                    return "QQ 没有提供分享卡片，未发送。原帖链接受原来的可见范围限制。"
                 if card.get("requires_confirmation") and not args.get("confirmed"):
                     return "QQ 要求分享前确认，尚未发送。请转达以下提示：" + (card.get("notice") or "")
                 method = "send_private_msg"
@@ -350,9 +400,9 @@ class Space:
 
         def authorized(db):
             options = qq_controls.read(self.binding.account, db)
-            return self.authorized(db) and (verb != "分享" or options.messaging)
+            return self.authorized(db) and (verb not in ("分享", "发链接") or options.messaging)
 
-        result = await qq_space_actions.submit(rid, 0, self.binding.account, method, params, authorize=authorized)
+        result = await qq_space_actions.submit(rid, 0, self.binding.account, method, params, authorize=authorized, trace=trace)
         self.state = result["state"]
         return f"QQ 已受理空间操作「{verb}」。" if result["state"] == "accepted" else f"空间操作「{verb}」结果待核对，别重复提交。"
 

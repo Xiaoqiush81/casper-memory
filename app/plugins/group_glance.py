@@ -75,6 +75,49 @@ def take(db):
                 return session, fresh
 
 
+def next_room(db):
+    """Visit the least recently checked room when no live batch is waiting."""
+    from .. import qq
+
+    if not qq.enabled() or not qq.status["connected"] or not qq.status["matched"]:
+        return
+    rooms = db.execute("""
+        SELECT s.id, max(a.started) AS last_visit FROM channel_sessions s
+        JOIN channel_policy p ON p.session=s.id
+        LEFT JOIN activity_attempts a ON a.kind='browse' AND json_extract(a.details,'$.session')=s.id
+        WHERE s.account=? AND s.scene='group' AND s.enabled AND json_extract(p.options,'$.trigger')='glance'
+        GROUP BY s.id ORDER BY last_visit,s.id
+    """, (qq.owner().account,))
+    for row in rooms:
+        if valid(db, row[0], []):
+            return row[0], {}
+
+
+async def history(peer, count=20, before=0):
+    from ..qq_account import read_account
+    from ..services.channel_events import group_key
+
+    data = await read_account("get_group_msg_history", {
+        "group_id": int(peer), "count": count + bool(before), "message_id": before,
+    })
+    rows = sorted(data["messages"], key=lambda m: m.get("time", 0))
+    messages = {}
+    for row in rows:
+        mid = row.get("message_id")
+        if not mid or mid == before or str(row.get("group_id")) != peer:
+            continue
+        parts = row.get("message", [])
+        if isinstance(parts, list):
+            text = "".join(str(p["data"]["text"]) if p.get("type") == "text"
+                           else {"image": "[图片]", "face": "[表情]", "record": "[语音]"}.get(p.get("type"), "")
+                           for p in parts)
+        else:
+            text = ""
+        stamp = time.strftime("%m-%d %H:%M", time.localtime(row["time"]))
+        messages[group_key(peer, row.get("user_id", ""), mid)] = stamp + " " + (text.strip()[:200] or "[非文字消息]")
+    return dict(list(messages.items())[-count:])
+
+
 def remember_topic(topic, session, ids):
     global _topic
     with _lock:
