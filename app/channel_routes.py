@@ -12,11 +12,12 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, StrictBool
 
 from . import qq, qq_background
+from .api_errors import api_errors
 from .config import ROOT
 from .db import database
 from .plugins import group_glance
-from .services.channels import capabilities
 from .services import contacts as directory
+from .services.channels import capabilities
 from .services.codex_worker import configured_worker_mode
 from .services.social import suggestion
 
@@ -101,10 +102,8 @@ async def set_connection(choice: ConnectionChoice):
 
     if changing.locked():
         raise HTTPException(409, "正在发送附件或修改资料，请稍后再试")
-    try:
+    with api_errors(invalid=409):
         await qq.connection.change(choice.connect)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
     account = qq.owner().account
     if choice.connect and not qq.status["connected"] and qq_background.configured(account):
         if background_state() in {"ready", "check", "exited"}:
@@ -234,15 +233,13 @@ def add_contact(payload: directory.NewContact):
     binding = qq.owner()
     if not binding.account or (payload.scene == "friend" and payload.peer == binding.peer):
         raise HTTPException(400, "请先配置主号，不能重复添加主号")
-    try:
+    with api_errors(invalid=400):
         return {"id": directory.upsert(binding.account, payload)}
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
 
 
 @router.put("/contacts/{sid}")
 def edit_contact(sid: int, payload: directory.Policy):
-    try:
+    with api_errors(invalid=400):
         row = guest(sid)
         with database() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -253,8 +250,6 @@ def edit_contact(sid: int, payload: directory.Policy):
             directory.upsert(row["account"], payload, sid, connection=db)
         group_glance.discard(sid)
         return {"id": sid}
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
 
 
 @router.delete("/contacts/{sid}")
@@ -342,10 +337,10 @@ def owner_activity(payload: directory.Policy):
 
 def qq_routers():
     from .qq_account import router as account_router
+    from .qq_controls import router as controls_router
     from .qq_jobs import router as jobs_router
     from .qq_space import router as space_router
     from .qq_space_actions import router as space_actions
-    from .qq_controls import router as controls_router
     from .qq_stickers import router as stickers_router
 
     return (router, account_router, jobs_router, space_router, space_actions, controls_router, stickers_router)

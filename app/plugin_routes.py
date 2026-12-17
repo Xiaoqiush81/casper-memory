@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
+from .api_errors import api_errors
 from .db import database
 from .plugins import (
     ACTION_PLUGINS,
@@ -12,8 +13,8 @@ from .plugins import (
     group_glance,
     proactive,
     set_enabled,
+    voice,
 )
-from .plugins import voice
 from .services.activity import Activity, snapshot
 from .services.chat_engine import active_engine
 from .services.reply_style import reply_style
@@ -86,10 +87,8 @@ def save_voice(payload: voice.Setup):
 def update(name: str, change: PluginChange):
     if name not in CONTEXT_PLUGINS and name not in ACTION_PLUGINS:
         raise HTTPException(404, "未找到插件")
-    try:
+    with api_errors(invalid=400):
         set_enabled(name, change.enabled)
         if name == "life" and not change.enabled:
             group_glance.discard()
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
     return settings()

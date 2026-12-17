@@ -67,31 +67,26 @@ def _read_env(path: Path) -> list[str]:
 
 def _write_env_value(name: str, value: str | None) -> None:
     path = ROOT / ".env"
-    lines = _read_env(path)
     prefix = f"{name}="
-    replacement = f"{name}={value}" if value is not None else None
-    output: list[str] = []
-    found = False
-    for line in lines:
-        if line.startswith(prefix):
-            if not found and replacement is not None:
-                output.append(replacement)
-            found = True
-        else:
-            output.append(line)
-    if not found and replacement is not None:
-        output.append(replacement)
+    output = [line for line in _read_env(path) if not line.startswith(prefix)]
+    if value is not None:
+        output.append(prefix + value)
     temporary = path.with_suffix(".env.tmp")
     temporary.write_text("\n".join(output) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
-def _read_env_value(name: str) -> str:
-    prefix = f"{name}="
+def _env_values() -> dict[str, str]:
+    values = {}
     for line in _read_env(ROOT / ".env"):
-        if line.startswith(prefix):
-            return line[len(prefix) :].strip().strip('"').strip("'")
-    return ""
+        key, sep, value = line.partition("=")
+        if sep:
+            values.setdefault(key, value.strip().strip('"').strip("'"))
+    return values
+
+
+def _read_env_value(name: str) -> str:
+    return _env_values().get(name, "")
 
 
 def _validate_api_base(value: str) -> str:
@@ -107,8 +102,9 @@ def list_profiles() -> list[dict[str, Any]]:
         rows = connection.execute(
             "SELECT * FROM provider_profiles ORDER BY is_active DESC, updated_at DESC"
         ).fetchall()
+    values = _env_values()
     return [
-        {**dict(row), "has_api_key": bool(_read_env_value(_secret_name(row["id"])))}
+        {**dict(row), "has_api_key": bool(values.get(_secret_name(row["id"])))}
         for row in rows
     ]
 

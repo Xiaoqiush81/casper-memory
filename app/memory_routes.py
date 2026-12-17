@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 from ijson.common import JSONError
 from starlette.concurrency import run_in_threadpool
 
+from .api_errors import api_errors
 from .models import MemoryCreate, MemoryUpdate
 from .services import memory
 from .services.import_chatgpt import import_export
@@ -36,10 +37,8 @@ def list_memories(
 
 @router.post("/conversations/{conversation_id}/extract")
 async def extract_memories(conversation_id: str, before: str | None = None) -> dict:
-    try:
+    with api_errors(invalid=400):
         return await extract_candidates(conversation_id, before)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.get("/memories/{memory_id}/related")
@@ -55,17 +54,11 @@ def create_memory(payload: MemoryCreate) -> dict[str, object]:
 @router.patch("/memories/{memory_id}")
 def update_memory(memory_id: str, payload: MemoryUpdate) -> dict[str, object]:
     changes = payload.model_dump(exclude_none=True, exclude={"reason", "replace_id"})
-    try:
+    with api_errors(invalid=400, missing="memory not found"):
         return memory.update_memory(memory_id, changes, payload.reason, replace_id=payload.replace_id)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="memory not found") from error
 
 
 @router.delete("/memories/{memory_id}")
 def archive_memory(memory_id: str) -> dict[str, object]:
-    try:
+    with api_errors(missing="memory not found"):
         return memory.archive_memory(memory_id)
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="memory not found") from error

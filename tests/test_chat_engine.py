@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app import db
 from app.config import Settings
 from app.services import chat_engine
@@ -29,7 +31,11 @@ def test_chat_engine_switches_without_changing_api_profile(tmp_path, monkeypatch
     assert chat_engine.active_engine() == "api"
     chat_engine.set_active_engine("codex")
 
-    settings = chat_engine.active_chat_settings()
+    with monkeypatch.context() as local:
+        local.setattr(chat_engine, "get_settings", _settings)
+        local.setattr(chat_engine, "runtime_settings", lambda: pytest.fail("loaded remote API profile"))
+        settings = chat_engine.active_chat_settings()
+    assert not settings.api_key and not settings.api_base
     assert settings.provider == "codex-cli"
     assert settings.model == "gpt-codex-test"
     assert chat_engine.active_chat_settings(engine="api").provider == "openai-responses"

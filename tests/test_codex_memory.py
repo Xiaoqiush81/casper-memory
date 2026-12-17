@@ -46,10 +46,10 @@ def test_codex_reads_context_and_conversation(tmp_path, monkeypatch):
             (str(uuid.uuid4()), now, now),
         )
 
-    context = codex_memory.home_context("奶油晨光")
+    context = codex_memory.get_home_context("奶油晨光")
     assert context["memories"][0]["title"] == "主题偏好"
-    assert codex_memory.recent_conversations()[0]["id"] == conversation_id
-    result = codex_memory.conversation_messages(conversation_id)
+    assert codex_memory.list_recent_conversations()[0]["id"] == conversation_id
+    result = codex_memory.read_conversation(conversation_id)
     assert result["messages"][0]["id"] == message_id
 
 
@@ -58,7 +58,7 @@ def test_codex_can_only_propose_candidate_memory(tmp_path, monkeypatch):
     initialize(path)
     _use_database(monkeypatch, path)
 
-    result = codex_memory.propose_memory("称呼", "优先称小猪", importance=5)
+    result = codex_memory.propose_shared_runtime_memory("称呼", "优先称小猪", importance=5)
 
     assert result["status"] == "candidate"
     with database(path) as connection:

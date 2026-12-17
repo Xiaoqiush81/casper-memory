@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import (
+    APIRouter,
     Depends,
     FastAPI,
     Header,
@@ -18,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import HAS_QQ
+from .api_errors import api_errors
 from .bots import routes as bots
 from .config import ROOT, get_settings
 from .db import database, initialize
@@ -40,8 +42,9 @@ from .provider_routes import display_model, provider_error
 from .provider_routes import router as provider_router
 from .push_routes import deliver
 from .push_routes import router as push_router
-from .services import contacts
+from .services import contacts, projects
 from .services.attachments import attachment_path, get_attachment, save_attachment
+from .services.channels import DELIVERY
 from .services.chat_engine import active_chat_settings
 from .services.continuity import selection
 from .services.conversation_history import (
@@ -59,20 +62,7 @@ from .services.conversation_history import (
     create_conversation as create_conversation_record,
 )
 from .services.personality import personality_payload, save_personality_file
-from .services.projects import (
-    create_project as create_project_record,
-)
-from .services.projects import (
-    delete_project as delete_project_record,
-)
-from .services.projects import (
-    list_projects as list_project_records,
-)
-from .services.projects import (
-    update_project as update_project_record,
-)
 from .services.recall import reply_sources
-from .services.channels import DELIVERY
 from .services.runtime import run_turn, writing_chat
 from .services.streaming import drain_turns, run_in_background, stream_reply
 from .services.subject import list_subject_state, update_subject_state
@@ -82,18 +72,16 @@ from .services.theme import save_theme, theme_payload
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    tasks = [asyncio.create_task(proactive.run(deliver, contacts.maintain, bots.schedule))]
+    activity = asyncio.create_task(proactive.run(deliver, contacts.maintain, bots.schedule))
     if HAS_QQ:
         qq.connection.restore()
     bots.restore()
     try:
         yield
     finally:
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with suppress(asyncio.CancelledError):
-                await task
+        activity.cancel()
+        with suppress(asyncio.CancelledError):
+            await activity
         await bots.stop()
         if HAS_QQ:
             await qq.connection.stop()
@@ -111,13 +99,9 @@ def require_app_token(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="invalid app token")
 
 
-api_dependencies = [Depends(require_app_token)]
-app.include_router(memory_router, dependencies=api_dependencies)
-app.include_router(provider_router, dependencies=api_dependencies)
-app.include_router(push_router, dependencies=api_dependencies)
-app.include_router(plugin_router, dependencies=api_dependencies)
-app.include_router(bots.router, dependencies=api_dependencies)
-app.include_router(people_router, dependencies=api_dependencies)
+api = APIRouter(dependencies=[Depends(require_app_token)])
+for router in (memory_router, provider_router, push_router, plugin_router, bots.router, people_router):
+    api.include_router(router)
 
 
 if HAS_QQ:
@@ -125,10 +109,10 @@ if HAS_QQ:
     from .channel_routes import qq_routers
 
     for router in qq_routers():
-        app.include_router(router, dependencies=api_dependencies)
+        api.include_router(router)
 
 
-@app.get("/api/channels/logs", dependencies=api_dependencies)
+@api.get("/api/channels/logs")
 def channel_logs(q: str = Query("", max_length=80), source: str = "", state: str = "",
                  contact: int = 0, hours: int = 0, slow: int = 0, worker: bool = False,
                  before: str = ""):
@@ -148,7 +132,7 @@ def channel_logs(q: str = Query("", max_length=80), source: str = "", state: str
     return data
 
 
-@app.get("/api/health", dependencies=api_dependencies)
+@api.get("/api/health")
 def health() -> dict[str, object]:
     settings = active_chat_settings()
     return {
@@ -161,41 +145,33 @@ def health() -> dict[str, object]:
     }
 
 
-@app.get("/api/projects", dependencies=api_dependencies)
+@api.get("/api/projects")
 def list_projects() -> list[dict[str, object]]:
-    return list_project_records()
+    return projects.list_projects()
 
 
-@app.post("/api/projects", dependencies=api_dependencies)
+@api.post("/api/projects")
 def create_project(payload: ProjectCreate) -> dict[str, object]:
-    try:
-        return create_project_record(**payload.model_dump())
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+    with api_errors(invalid=400):
+        return projects.create_project(**payload.model_dump())
 
 
-@app.patch("/api/projects/{project_id}", dependencies=api_dependencies)
+@api.patch("/api/projects/{project_id}")
 def patch_project(project_id: str, payload: ProjectUpdate) -> dict[str, object]:
-    try:
-        return update_project_record(
+    with api_errors(invalid=400, missing="project not found"):
+        return projects.update_project(
             project_id, **payload.model_dump(exclude_unset=True)
         )
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="project not found") from error
 
 
-@app.delete("/api/projects/{project_id}", dependencies=api_dependencies)
+@api.delete("/api/projects/{project_id}")
 def remove_project(project_id: str) -> dict[str, bool]:
-    try:
-        delete_project_record(project_id)
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="project not found") from error
+    with api_errors(missing="project not found"):
+        projects.delete_project(project_id)
     return {"ok": True}
 
 
-@app.get("/api/conversations", dependencies=api_dependencies)
+@api.get("/api/conversations")
 def list_conversations(
     limit: int = 50,
     before: str | None = None,
@@ -205,7 +181,7 @@ def list_conversations(
     return conversation_page(limit, before, project_id=project_id, search=search)
 
 
-@app.post("/api/conversations", dependencies=api_dependencies)
+@api.post("/api/conversations")
 def create_conversation(payload: ConversationCreate) -> dict[str, object]:
     return create_conversation_record(payload.title, project_id=payload.project_id)
 
@@ -215,7 +191,7 @@ def require_web_chat(chat):
         raise HTTPException(404, "对话不存在")
 
 
-@app.get("/api/conversations/{conversation_id}", dependencies=api_dependencies)
+@api.get("/api/conversations/{conversation_id}")
 def get_conversation(conversation_id: str):
     with database() as db:
         row = db.execute("SELECT id,title,project_id,cross_recall FROM web_conversations WHERE id=?", (conversation_id,)).fetchone()
@@ -224,24 +200,21 @@ def get_conversation(conversation_id: str):
     return dict(row)
 
 
-@app.delete("/api/conversations/{conversation_id}", dependencies=api_dependencies)
+@api.delete("/api/conversations/{conversation_id}")
 async def delete_conversation(conversation_id: str):
     require_web_chat(conversation_id)
-    try:
-        with writing_chat(conversation_id):
-            if not delete_conversation_record(conversation_id):
-                raise HTTPException(404, "找不到对话")
-    except ValueError as error:
-        raise HTTPException(409, str(error)) from error
+    with api_errors(invalid=409), writing_chat(conversation_id):
+        if not delete_conversation_record(conversation_id):
+            raise HTTPException(404, "找不到对话")
     return {"ok": True}
 
 
-@app.patch("/api/conversations/{conversation_id}", dependencies=api_dependencies)
+@api.patch("/api/conversations/{conversation_id}")
 def update_conversation(
     conversation_id: str, payload: ConversationUpdate
 ) -> dict[str, object]:
     require_web_chat(conversation_id)
-    try:
+    with api_errors(invalid=400, missing="conversation not found"):
         return update_conversation_record(
             conversation_id,
             title=payload.title,
@@ -249,77 +222,62 @@ def update_conversation(
             project_id=payload.project_id,
             update_project="project_id" in payload.model_fields_set,
         )
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except KeyError as error:
-        raise HTTPException(status_code=404, detail="conversation not found") from error
 
 
-@app.get("/api/conversations/{conversation_id}/handoff", dependencies=api_dependencies)
+@api.get("/api/conversations/{conversation_id}/handoff")
 def handoff_options(conversation_id: str):
     get_conversation(conversation_id)
     return selection(conversation_id)
 
 
-@app.put("/api/conversations/{conversation_id}/handoff", dependencies=api_dependencies)
+@api.put("/api/conversations/{conversation_id}/handoff")
 def set_handoff(conversation_id: str, anchor: str | None = None, daily: bool | None = None):
     get_conversation(conversation_id)
-    try:
+    with api_errors(invalid=409):
         return selection(conversation_id, anchor, daily=daily)
-    except ValueError as error:
-        raise HTTPException(409, str(error)) from error
 
 
-@app.get("/api/conversations/{conversation_id}/messages", dependencies=api_dependencies)
+@api.get("/api/conversations/{conversation_id}/messages")
 def list_messages(conversation_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, object]]:
     require_web_chat(conversation_id)
     return message_page(conversation_id, limit, before)
 
 
-@app.get("/api/conversations/{chat_id}/messages/{message_id}/sources", dependencies=api_dependencies)
+@api.get("/api/conversations/{chat_id}/messages/{message_id}/sources")
 def get_reply_sources(chat_id: str, message_id: str):
     require_web_chat(chat_id)
     return reply_sources(chat_id, message_id)
 
 
-@app.post("/api/chat/pending", dependencies=api_dependencies)
+@api.post("/api/chat/pending")
 async def queue_message(payload: ChatRequest):
     require_web_chat(payload.conversation_id)
-    try:
-        with writing_chat(payload.conversation_id):
-            drafts = pending_messages(payload.conversation_id)
-            files = {item["id"] for draft in drafts for item in draft["attachments"]}
-            limit = DELIVERY["home"].max_files
-            if len(files.union(payload.attachment_ids)) > limit:
-                raise ValueError(f"一轮最多 {limit} 个附件，请先生成当前消息")
-            if sum(len(draft["content"]) + 2 for draft in drafts) + len(payload.message) > 100_000:
-                raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
-            attachments = [get_attachment(key) for key in dict.fromkeys(payload.attachment_ids)]
-            saved = append_user_message(payload.conversation_id, payload.message, attachments, pending=True)
-            return {"id": saved["id"]}
-    except KeyError as error:
-        raise HTTPException(404, "找不到窗口或附件") from error
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from error
+    with api_errors(missing="找不到窗口或附件", invalid=400), writing_chat(payload.conversation_id):
+        drafts = pending_messages(payload.conversation_id)
+        files = {item["id"] for draft in drafts for item in draft["attachments"]}
+        limit = DELIVERY["home"].max_files
+        if len(files.union(payload.attachment_ids)) > limit:
+            raise ValueError(f"一轮最多 {limit} 个附件，请先生成当前消息")
+        if sum(len(draft["content"]) + 2 for draft in drafts) + len(payload.message) > 100_000:
+            raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
+        attachments = [get_attachment(key) for key in dict.fromkeys(payload.attachment_ids)]
+        saved = append_user_message(payload.conversation_id, payload.message, attachments, pending=True)
+        return {"id": saved["id"]}
 
 
-@app.patch("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
-@app.delete("/api/conversations/{chat_id}/messages/{message_id}", dependencies=api_dependencies)
+@api.patch("/api/conversations/{chat_id}/messages/{message_id}")
+@api.delete("/api/conversations/{chat_id}/messages/{message_id}")
 async def modify_message(chat_id: str, message_id: str, request: Request, payload: MessageEdit | None = None):
     require_web_chat(chat_id)
     if request.method == "PATCH" and payload is None:
         raise HTTPException(422, "消息不能为空")
-    try:
+    with api_errors(missing="找不到消息", invalid=400):
         with writing_chat(chat_id):
             change_message(chat_id, message_id, payload.message if request.method == "PATCH" else None)
         return {"ok": True}
-    except KeyError as error:
-        raise HTTPException(404, "找不到消息") from error
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from error
 
 
-@app.post("/api/conversations/{conversation_id}/generate", dependencies=api_dependencies)
+@api.post("/api/conversations/{conversation_id}/generate")
 async def generate_pending(conversation_id: str, stream: bool = False):
     require_web_chat(conversation_id)
     if stream:
@@ -327,7 +285,7 @@ async def generate_pending(conversation_id: str, stream: bool = False):
     return await _chat_reply(conversation_id, None)
 
 
-@app.post("/api/chat", dependencies=api_dependencies)
+@api.post("/api/chat")
 async def chat(payload: ChatRequest, stream: bool = False):
     require_web_chat(payload.conversation_id)
     if stream:
@@ -361,44 +319,36 @@ async def _chat_reply(conversation_id, message, channel="home", attachment_ids=N
     }
 
 
-@app.post("/api/attachments", dependencies=api_dependencies)
+@api.post("/api/attachments")
 async def upload_attachment(file: UploadFile) -> dict:
-    try:
+    with api_errors(invalid=400):
         return await run_in_threadpool(save_attachment, file.file, file.filename or 'attachment')
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@app.get("/api/attachments/{identifier}", dependencies=api_dependencies)
+@api.get("/api/attachments/{identifier}")
 def download_attachment(identifier: str):
-    try:
+    with api_errors(invalid=404):
         item = get_attachment(identifier)
-    except ValueError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
     return FileResponse(attachment_path(identifier), filename=item['name'], media_type=item['media_type'])
 
 
-@app.get("/api/subject-state", dependencies=api_dependencies)
+@api.get("/api/subject-state")
 def get_subject_state() -> list[dict[str, object]]:
     return list_subject_state()
 
 
-@app.patch("/api/subject-state/{key}", dependencies=api_dependencies)
+@api.patch("/api/subject-state/{key}")
 def patch_subject_state(key: str, payload: SubjectStateUpdate) -> dict[str, object]:
-    try:
+    with api_errors(missing="subject state entry not found"):
         return update_subject_state(key, payload.value, payload.reason)
-    except KeyError as error:
-        raise HTTPException(
-            status_code=404, detail="subject state entry not found"
-        ) from error
 
 
-@app.get("/api/personality", dependencies=api_dependencies)
+@api.get("/api/personality")
 def get_personality() -> dict[str, object]:
     return personality_payload()
 
 
-@app.put("/api/personality", dependencies=api_dependencies)
+@api.put("/api/personality")
 def put_personality(payload: PersonalityDocument) -> dict[str, object]:
     try:
         return save_personality_file(payload)
@@ -406,12 +356,12 @@ def put_personality(payload: PersonalityDocument) -> dict[str, object]:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@app.get("/api/theme", dependencies=api_dependencies)
+@api.get("/api/theme")
 def get_theme() -> dict[str, object]:
     return theme_payload()
 
 
-@app.put("/api/theme", dependencies=api_dependencies)
+@api.put("/api/theme")
 def put_theme(payload: ThemeDocument) -> dict[str, object]:
     try:
         return save_theme(payload)
@@ -420,6 +370,7 @@ def put_theme(payload: ThemeDocument) -> dict[str, object]:
 
 
 STATIC = ROOT / "app" / "static"
+app.include_router(api)
 app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
 
 

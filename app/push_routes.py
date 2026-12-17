@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from pywebpush import WebPushException, webpush
 from requests import RequestException
 
+from .api_errors import api_errors
 from .config import get_settings
 from .db import database
 from .plugins import enabled_plugins, proactive
@@ -134,8 +135,6 @@ def check_in_settings():
 
 @router.put("/proactive")
 def configure_check_in(payload: CheckInSettings):
-    try:
+    with api_errors(invalid=400):
         proactive.configure(payload.chat)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
     return check_in_settings()

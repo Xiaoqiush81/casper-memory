@@ -123,7 +123,7 @@ def test_provider_requires_model_and_key():
     incomplete = settings("openai-responses")
     incomplete = Settings(**{**incomplete.__dict__, "api_key": ""})
     with pytest.raises(provider_service.ProviderConfigurationError):
-        provider_service._require_remote_settings(incomplete)
+        asyncio.run(provider_service.get_provider(incomplete).generate([], ""))
 
 
 def test_codex_chat_provider_uses_shared_runner_without_worker_actions():
@@ -188,5 +188,5 @@ def test_responses_only_uses_public_summary(monkeypatch):
             ]}
         ]}
     monkeypatch.setattr(provider_service, "_post_json", fake_post)
-    reply = asyncio.run(provider_service.OpenAIResponsesProvider(settings("openai-responses")).generate([], ""))
+    reply = asyncio.run(provider_service.get_provider(settings("openai-responses")).generate([], ""))
     assert reply.reasoning_summary == "核对完毕"

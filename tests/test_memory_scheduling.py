@@ -403,7 +403,7 @@ def test_long_decision_and_automatic_scope(tmp_path, monkeypatch):
     assert "翠团子" in earlier_summary(chat, cursor, "", 384).text
     assert "翠团子" in search_history("蓝色花盆", peer)[0]["content"]
     update_conversation_record(chat, cross_recall=False)
-    assert chat not in {c["id"] for c in codex_memory.recent_conversations()}
+    assert chat not in {c["id"] for c in codex_memory.list_recent_conversations()}
     assert not search_history("蓝色花盆", peer)
     assert search_history("蓝色花盆", chat, before=cursor)
 

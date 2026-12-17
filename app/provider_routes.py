@@ -10,6 +10,7 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, HTTPException
 
+from .api_errors import api_errors
 from .config import Settings, get_settings
 from .models import (
     BillingUpdate,
@@ -113,10 +114,8 @@ def provider_error(error: Exception, stage="连接测试") -> HTTPException:
 
 @router.post("/provider/test")
 async def provider_connection_test(engine: str | None = None) -> dict[str, object]:
-    try:
+    with api_errors(invalid=400):
         settings = active_chat_settings(engine=engine)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
     return await _test_connection(settings)
 
 
@@ -189,14 +188,10 @@ def patch_provider_profile(
 
 @router.post("/provider-profiles/{profile_id}/activate")
 def post_activate_provider_profile(profile_id: str) -> dict[str, object]:
-    try:
+    with api_errors(missing="provider profile not found"):
         profile = activate_profile(profile_id)
         set_active_engine("api")
         return profile
-    except KeyError as error:
-        raise HTTPException(
-            status_code=404, detail="provider profile not found"
-        ) from error
 
 
 @router.post("/provider-profiles/{profile_id}/test")
@@ -214,12 +209,8 @@ async def post_test_provider_profile(profile_id: str) -> dict[str, object]:
 
 @router.delete("/provider-profiles/{profile_id}")
 def remove_provider_profile(profile_id: str) -> dict[str, bool]:
-    try:
+    with api_errors(missing="provider profile not found"):
         delete_profile(profile_id)
-    except KeyError as error:
-        raise HTTPException(
-            status_code=404, detail="provider profile not found"
-        ) from error
     return {"ok": True}
 
 

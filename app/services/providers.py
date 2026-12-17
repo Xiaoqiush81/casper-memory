@@ -56,26 +56,12 @@ class ProviderConfigurationError(ValueError):
     """Raised before a request when the selected provider is incomplete."""
 
 
-def _require_remote_settings(settings: Settings) -> None:
-    if not settings.api_key or not settings.model:
-        raise ProviderConfigurationError(
-            f"{settings.provider} 需要 CASPER_API_KEY 和 CASPER_MODEL"
-        )
-
-
-def _authorization_headers(settings: Settings) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {settings.api_key}",
-        "Content-Type": "application/json",
-    }
-
-
 async def _post_json(
     settings: Settings, path: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=120) as client:
         url = settings.api_base + path
-        headers = _authorization_headers(settings)
+        headers = {"Authorization": f"Bearer {settings.api_key}", "Content-Type": "application/json"}
         if emit := preview_sink():
             payload = {**payload, "stream": True}
             if path == "/chat/completions":
@@ -83,14 +69,12 @@ async def _post_json(
             async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.is_error or "application/json" in response.headers.get("content-type", ""):
                     await response.aread()
-                    response.raise_for_status()
-                    data = response.json()
                 else:
                     return await read_completion(response, emit)
         else:
             response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            data = response.json()
+        response.raise_for_status()
+        data = response.json()
     if not isinstance(data, dict):
         raise ProviderConfigurationError("模型 API 返回了无法识别的响应，请核对接口协议")
     return data
@@ -193,119 +177,90 @@ class CodexChatProvider:
         )
 
 
-class OpenAICompatibleProvider:
-    def __init__(self, settings: Settings):
-        self.settings = settings
-
-    async def generate(
-        self,
-        history: list[dict[str, str]],
-        system_context: str,
-    ) -> ProviderReply:
-        _require_remote_settings(self.settings)
-
-        messages = api_history(history)
-        recordings = [(i, item["audio"]) for i, item in enumerate(history) if item.get("audio")]
-        payload = {
-            "model": self.settings.model,
-            # Keep the broadest compatibility here. The dedicated Responses
-            # adapter uses `instructions` for OpenAI's current API.
-            "messages": [{"role": "system", "content": system_context}, *messages],
-            "stream": False,
-        }
-        if self.settings.reasoning_effort:
-            payload["reasoning_effort"] = self.settings.reasoning_effort
-        async def submit():
-            return await _post_json(self.settings, "/chat/completions", payload)
-
-        data = await audio_input.submit_audio(recordings, messages, submit) if recordings else await submit()
-        usage = data.get("usage", {})
-        details = usage.get("prompt_tokens_details", {}) or {}
-        cached = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))
-        try:
-            content = data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as error:
-            raise ValueError("兼容 API 响应中没有助手文本") from error
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError("兼容 API 返回了空文本")
-        return ProviderReply(
-            content=content,
-            provider=self.settings.provider,
-            model=data.get("model") or self.settings.model,
-            input_tokens=int(usage.get("prompt_tokens", 0) or 0),
-            output_tokens=int(usage.get("completion_tokens", 0) or 0),
-            cached_input_tokens=int(cached or 0),
-        )
+def _response_parts(data: dict, kind: str, field: str, part_type: str):
+    for item in data.get("output") or ():
+        if isinstance(item, dict) and item.get("type") == kind:
+            for part in item.get(field) or ():
+                if isinstance(part, dict) and part.get("type") == part_type and isinstance(part.get("text"), str):
+                    yield part["text"]
 
 
-class OpenAIResponsesProvider:
-    def __init__(self, settings: Settings):
-        self.settings = settings
-
-    async def generate(
-        self,
-        history: list[dict[str, str]],
-        system_context: str,
-    ) -> ProviderReply:
-        _require_remote_settings(self.settings)
-        payload = {
-            "model": self.settings.model,
-            "input": [{"role": "developer", "content": system_context}, *api_history(history, responses=True)],
-            "store": False,
-        }
-        if self.settings.reasoning_effort:
-            payload["reasoning"] = {"effort": self.settings.reasoning_effort}
-        data = await _post_json(self.settings, "/responses", payload)
-        usage = data.get("usage", {})
-        cached = (usage.get("input_tokens_details", {}) or {}).get("cached_tokens", 0)
-        content = _response_text(data)
-        summary = "\n\n".join(
-            part["text"] for item in data.get("output") or []
-            if isinstance(item, dict) and item.get("type") == "reasoning"
-            for part in item.get("summary") or []
-            if isinstance(part, dict) and part.get("type") == "summary_text"
-            and isinstance(part.get("text"), str)
-        ).strip()[:8000]
-        if not content:
-            raise ValueError("Responses API 响应中没有助手文本")
-        return ProviderReply(
-            content=content,
-            provider=self.settings.provider,
-            model=data.get("model") or self.settings.model,
-            input_tokens=int(usage.get("input_tokens", 0) or 0),
-            output_tokens=int(usage.get("output_tokens", 0) or 0),
-            cached_input_tokens=int(cached or 0),
-            reasoning_summary=summary,
-        )
-
-
-def _response_text(data: dict[str, Any]) -> str:
+def _response_content(data: dict) -> tuple[str, str]:
     direct = data.get("output_text")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
-    chunks: list[str] = []
-    for item in data.get("output", []):
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for part in item.get("content", []):
-            if isinstance(part, dict) and part.get("type") == "output_text":
-                text = part.get("text")
-                if isinstance(text, str):
-                    chunks.append(text)
-    return "\n".join(chunks).strip()
+    content = direct.strip() if isinstance(direct, str) else ""
+    if not content:
+        content = "\n".join(_response_parts(data, "message", "content", "output_text")).strip()
+    if not content:
+        raise ValueError("Responses API 响应中没有助手文本")
+    summary = "\n\n".join(_response_parts(data, "reasoning", "summary", "summary_text"))
+    return content, summary.strip()[:8000]
+
+
+def _chat_content(data: dict) -> str:
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as error:
+        raise ValueError("兼容 API 响应中没有助手文本") from error
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("兼容 API 返回了空文本")
+    return content
+
+
+@dataclass
+class RemoteProvider:
+    settings: Settings
+
+    async def generate(self, history: list[dict], system_context: str) -> ProviderReply:
+        settings = self.settings
+        if not settings.api_key or not settings.model:
+            raise ProviderConfigurationError(f"{settings.provider} 需要 CASPER_API_KEY 和 CASPER_MODEL")
+
+        responses = settings.provider == "openai-responses"
+        messages = api_history(history, responses=responses)
+        effort = settings.reasoning_effort
+        if responses:
+            payload = {"model": settings.model, "store": False,
+                       "input": [{"role": "developer", "content": system_context}, *messages]}
+            if effort:
+                payload["reasoning"] = {"effort": effort}
+            data = await _post_json(settings, "/responses", payload)
+            content, summary = _response_content(data)
+            incoming, outgoing = "input_tokens", "output_tokens"
+        else:
+            payload = {"model": settings.model, "stream": False,
+                       "messages": [{"role": "system", "content": system_context}, *messages]}
+            if effort:
+                payload["reasoning_effort"] = effort
+
+            async def submit():
+                return await _post_json(settings, "/chat/completions", payload)
+
+            recordings = [(i, item["audio"]) for i, item in enumerate(history) if item.get("audio")]
+            data = await audio_input.submit_audio(recordings, messages, submit) if recordings else await submit()
+            content, summary = _chat_content(data), ""
+            incoming, outgoing = "prompt_tokens", "completion_tokens"
+
+        usage = data.get("usage") or {}
+        cached = (usage.get(incoming + "_details") or {}).get("cached_tokens", 0)
+        if not responses:
+            cached = usage.get("prompt_cache_hit_tokens", cached)
+        return ProviderReply(
+            content=content, reasoning_summary=summary, provider=settings.provider,
+            model=data.get("model") or settings.model,
+            input_tokens=int(usage.get(incoming) or 0),
+            output_tokens=int(usage.get(outgoing) or 0),
+            cached_input_tokens=int(cached or 0),
+        )
 
 
 def get_provider(settings: Settings) -> ModelProvider:
-    providers: dict[str, ModelProvider] = {
-        "demo": DemoProvider(),
-        "codex-cli": CodexChatProvider(settings),
-        "openai-compatible": OpenAICompatibleProvider(settings),
-        "openai-responses": OpenAIResponsesProvider(settings),
-    }
-    try:
-        return providers[settings.provider]
-    except KeyError as error:
-        raise ValueError(f"未知供应商：{settings.provider}") from error
+    if settings.provider == "demo":
+        return DemoProvider()
+    if settings.provider == "codex-cli":
+        return CodexChatProvider(settings)
+    if settings.provider in ("openai-compatible", "openai-responses"):
+        return RemoteProvider(settings)
+    raise ValueError(f"未知供应商：{settings.provider}")
 
 
 async def generate_reply(
