@@ -261,3 +261,20 @@ def test_qq_owner_extra_folders_do_not_escape_into_other_channels(monkeypatch, t
         assert not owner_write_dirs("qq", mode)
     for channel in ("home", "telegram", "discord", "piglink", "group"):
         assert not owner_write_dirs(channel, "workspace-write")
+
+
+def test_menu_only_changes_provider_tail(monkeypatch):
+    sent = []
+    async def capture(settings, history, context):
+        sent.append((context, history))
+        return ProviderReply("ok", "demo", "demo")
+
+    monkeypatch.setattr(orchestration, "generate_reply", capture)
+    raw = [{"role": "assistant", "content": "previous"}, {"role": "user", "content": "request"}]
+    for menu in ("read", "write"):
+        asyncio.run(orchestration.generate_supervised_reply(
+            _settings(), raw, "stable", worker_mode="disabled", worker=WorkerStub(), menu=menu))
+    assert [ctx for ctx, _ in sent] == ["stable", "stable"]
+    assert all(h[:-1] == raw[:-1] for _, h in sent)
+    assert [h[-1]["content"] for _, h in sent] == ["readrequest", "writerequest"]
+    assert raw[-1]["content"] == "request"

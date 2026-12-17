@@ -102,3 +102,33 @@ def test_local_semantic_retrieval(tmp_path, monkeypatch):
         elif expected is not None:
             missed.append(question)
     assert len(missed) <= 3, missed
+
+
+def test_bigram_limit_applies_after_visibility(tmp_path, monkeypatch):
+    from app.db import database
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_PERSONALITY_PATH", str(tmp_path / "persona.json"))
+    initialize()
+    chat, visible, hidden = [create_conversation()["id"] for _ in range(3)]
+    target = append_user_message(visible, "松树开花")["id"]
+    with database() as db:
+        db.execute("UPDATE conversations SET cross_recall=0 WHERE id=?", (hidden,))
+    for _ in range(70):
+        append_user_message(hidden, "松树秘密")
+    assert [x["id"] for x in recall.search_history("松树", chat)] == [target]
+
+
+def test_reviewed_candidate_after_cache_boundary(monkeypatch, tmp_path):
+    from app.services import semantic
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CASPER_SEMANTIC", "1")
+    model = tmp_path / "models/bge-small-zh-v1.5/model.onnx"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    class Fake:
+        def match(self, query, rows):
+            return rows[-1]
+    monkeypatch.setattr(semantic, "_encoder", lambda path: Fake())
+    assert semantic.semantic_match("query", list(range(150))) == 149

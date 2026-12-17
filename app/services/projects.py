@@ -109,18 +109,16 @@ def delete_project(project_id: str, database_path: Path | None = None) -> None:
             raise KeyError(project_id)
 
 
-def project_context(conversation_id: str, database_path: Path | None = None) -> str:
-    """Return stable per-project instructions when the conversation belongs to a project."""
-    with database(database_path) as connection:
-        row = connection.execute(
-            """
-            SELECT p.name, p.instructions
-            FROM active_conversations c
-            JOIN projects p ON p.id = c.project_id
-            WHERE c.id = ?
-            """,
-            (conversation_id,),
-        ).fetchone()
+def project_context(connection, conversation_id: str) -> str:
+    row = connection.execute(
+        """
+        SELECT p.name, p.instructions
+        FROM active_conversations c
+        JOIN projects p ON p.id = c.project_id
+        WHERE c.id = ?
+        """,
+        (conversation_id,),
+    ).fetchone()
     if not row or not row["instructions"]:
         return ""
     return f"Project instructions ({row['name']}):\n{row['instructions']}"

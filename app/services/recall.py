@@ -4,6 +4,7 @@ import os
 import re
 import time
 from datetime import datetime
+from itertools import batched
 
 from ..db import database, history_tokens
 from .context_budget import bounded_excerpts
@@ -217,12 +218,14 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                 phrase = focus
             params["phrase"] = phrase if len(phrase) >= 3 else term
             order = "m.created_at ASC" if earliest else f"rank * (1 + 0.25 * ({same})),m.created_at DESC"
+            exact = ("instr(lower(m.content),lower(:phrase))>0" if re.search("[a-zA-Z]", params["phrase"])
+                     else "instr(m.content,:phrase)>0")
             sql = f"""SELECT {fields},m.content
                 FROM messages_fts JOIN messages source ON source.rowid=messages_fts.rowid
                 JOIN visible_messages m ON m.id=source.id
                 JOIN active_conversations c ON c.id=m.conversation_id
                 WHERE messages_fts MATCH :expr AND {scope} AND m.role IN ('user','assistant')
-                ORDER BY instr(lower(m.content),lower(:phrase))>0 DESC,
+                ORDER BY {exact} DESC,
                          {order} LIMIT 40"""
         def excerpts():
             if not expr:
@@ -242,13 +245,22 @@ def search_history(query: str, chat: str, *, before: str | None = None,
         hits = _distinct(excerpts(), {query, *known}, None if before else set(), 3)
         if not hits and pairs:
             params["expr"] = fts_expression(pairs)
-            order = "m.created_at ASC" if earliest else "rank,m.created_at DESC"
-            rows = db.execute(f"""SELECT {fields},m.content FROM history_terms
-                JOIN messages source ON source.rowid=history_terms.rowid
-                JOIN visible_messages m ON m.id=source.id
-                JOIN active_conversations c ON c.id=m.conversation_id
-                WHERE history_terms MATCH :expr AND {scope} AND m.role IN ('user','assistant')
-                ORDER BY {order} LIMIT 16""", params)
+            # Contentless, detail=none FTS gives these bigrams identical rank.
+            # Sort narrow IDs first. Only count rows after checking scope and delivery.
+            order = "ASC" if earliest else "DESC"
+            ids = db.execute(f"""SELECT s.id FROM history_terms
+                JOIN messages s ON s.rowid=history_terms.rowid
+                WHERE history_terms MATCH :expr AND s.role IN ('user','assistant')
+                ORDER BY s.created_at {order},s.id {order}""", params)
+            rows = []
+            for batch in batched((row[0] for row in ids), 64):
+                rows.extend(db.execute(f"""SELECT {fields},m.content FROM json_each(:ids) hit
+                    JOIN visible_messages m ON m.id=hit.value
+                    JOIN active_conversations c ON c.id=m.conversation_id
+                    WHERE {scope} ORDER BY hit.key LIMIT :remaining""",
+                    dict(params, ids=json.dumps(batch), remaining=16-len(rows))))
+                if len(rows) == 16:
+                    break
             candidates = []
             for row in rows:
                 item = dict(row)

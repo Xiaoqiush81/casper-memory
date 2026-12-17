@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..db import database
 from ..plugins import add_context_parts
 from .attachments import relevant_text
 from .billing import check_budget
@@ -53,9 +54,9 @@ def action_context(history, images, instructions):
     return TurnContext(current, instructions, [], stats, None)
 
 
-def build_system_context(core_memories: list[dict], project_instructions: str, *, greeting=False) -> str:
+def build_system_context(db, core_memories: list[dict], project_instructions: str, *, greeting=False) -> str:
     sections = [
-        subject_context(),
+        subject_context(db),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
         "历史里的提问不等于双方约定。用户首次告知的内容按新信息理解，没有依据时不要判对错或擅自改动。历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
         ("操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
@@ -67,11 +68,13 @@ def build_system_context(core_memories: list[dict], project_instructions: str, *
     return "\n\n".join(filter(None, sections))
 
 
-def prepare_context(conversation_id, content, history, attachments, images, settings, guidance="", *, greeting=False) -> TurnContext:
-    core_memories = bounded_core_memories(load_core_memories())
+def prepare_context(conversation_id, content, history, attachments, images, settings, guidance="", *, greeting=False, menu="") -> TurnContext:
+    with database() as db:
+        core_memories = bounded_core_memories(load_core_memories(db))
+        system = build_system_context(db, core_memories, project_context(db, conversation_id), greeting=greeting) + guidance
     core_ids = {item["id"] for item in core_memories}
-    system = build_system_context(core_memories, project_context(conversation_id), greeting=greeting) + guidance
-    remaining = reference_budget(history, system)
+    # Reserve the current catalog before optional evidence. Never persist it as a user turn.
+    remaining = reference_budget(history, system + menu)
     if greeting:
         last = next((m["content"] for m in reversed(history[:-1]) if m["role"] == "user"), "")
         query, history_query, _ = retrieval_queries(last, history[:-1])
@@ -124,7 +127,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         "cross_window_chars_sent": sum(len(item['content']) for item in cross_excerpts),
     }
 
-    history, stats = bounded_history(history, system, parts.render())
+    history, stats = bounded_history(history, system + menu, parts.render())
     spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
     parts.remaining = spare if parts.texts else spare - estimate_tokens(parts.header + parts.boundary)
     cursor = history[0]["id"]

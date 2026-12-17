@@ -60,6 +60,7 @@ async def generate_supervised_reply(
     explicit: bool = False,
     write_dirs=(),
     lookup: Callable[[str], str] | None = None,
+    menu: str = "",
     on_reply: Callable[[ProviderReply], None] | None = None,
 ) -> SupervisedReply:
     delegate = delegates(settings.provider, worker_mode, explicit)
@@ -78,6 +79,9 @@ async def generate_supervised_reply(
             on_reply(reply)
         return reply
 
+    # Add turn-local data only to the provider copy, after the reusable prefix.
+    if menu:
+        history = [*history[:-1], {**history[-1], "content": menu + history[-1]["content"]}]
     extra = []
     decision_reply = await generate(history, system_context)
     request = decision_reply.content.strip()

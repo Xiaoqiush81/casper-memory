@@ -355,7 +355,7 @@ def owner_chat(scoped, monkeypatch, tmp_path):
 
     async def decide(settings, history, system, **kwargs):
         current = history[-1]["content"]
-        if "space.publish" not in system or current.endswith(
+        if "space.publish" not in kwargs.get("menu", system) or current.endswith(
             ("别发空间", "是什么意思？", "会写什么", "发空间」", "参考]\n帮我发空间")
         ):
             return SupervisedReply(ProviderReply("普通聊天", "demo", "demo"))
@@ -780,7 +780,7 @@ def test_avatar_replacement_returns_actual_bytes_and_keeps_target(
         )
 
     async def decide(settings, history, system, **kwargs):
-        assert "profile.update" in system
+        assert "profile.update" in kwargs.get("menu", system)
         if '"tools"' in system:
             return SupervisedReply(
                 ProviderReply('{"tools":["profile.update"]}', "demo", "demo")
@@ -1272,7 +1272,8 @@ def test_owner_browse_then_reply(owner_chat, scoped, monkeypatch, channel):
     async def decide(settings, history, system, **kwargs):
         out = next(answers)
         if "tools" in out:
-            assert "space.read" in system and "set_qzone" not in system and "参数结构" not in system
+            assert "space.read" in kwargs["menu"] and "space.read" not in system
+            assert "set_qzone" not in kwargs["menu"] and "参数结构" not in kwargs["menu"]
         elif out["name"] == "space.interact":
             assert "目标评论" in str(history) and "目标评论" not in system
             assert "private-link" not in str(history) and "10008" not in str(history)

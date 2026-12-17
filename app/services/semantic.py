@@ -10,7 +10,7 @@ from ..config import get_settings
 _lock = Lock()
 _MIN_SCORE = 0.50
 _MIN_MARGIN = 0.025
-_MAX_DOCUMENTS = 128
+_EXCERPT_CACHE = 128
 
 
 class Encoder:
@@ -29,7 +29,9 @@ class Encoder:
             str(directory / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
 
-        self.document = lru_cache(maxsize=_MAX_DOCUMENTS)(self._document)
+        # Keep the bounded reviewed pool warm even when browsing transient history.
+        self.document = lru_cache(maxsize=544)(self._document)
+        self.excerpt = lru_cache(maxsize=_EXCERPT_CACHE)(self.encode)
 
     def encode(self, text):
         tokens = self.tokenizer.encode(text)
@@ -41,13 +43,15 @@ class Encoder:
         return vector / self.np.linalg.norm(vector)
 
     def _document(self, title, content):
-        if not title:
-            return self.encode(content)
         return (self.encode(title) + self.encode(title + "。" + content)) / 2
 
     def match(self, query, rows):
         vector = self.encode(query[:1000])
-        scores = [float(self.document(row["title"], row["content"]) @ vector) for row in rows]
+        scores = []
+        for row in rows:
+            title, text = row["title"], row["content"]
+            embedding = self.document(title, text) if title else self.excerpt(text)
+            scores.append(float(embedding @ vector))
         best = max(range(len(rows)), key=scores.__getitem__)
         score = scores.pop(best)
         # Untitled excerpts use full cosine instead of the title/body average.
@@ -71,7 +75,7 @@ def semantic_match(query, rows):
         return None
     with _lock:
         try:
-            return _encoder(directory).match(query, rows[:_MAX_DOCUMENTS])
+            return _encoder(directory).match(query, rows)
         except Exception:
             logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
             return None

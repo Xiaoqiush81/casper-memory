@@ -152,19 +152,17 @@ def short_terms(text: str) -> list[str]:
     return list(dict.fromkeys(terms))[:32]
 
 
-def load_core_memories(limit: int = 20) -> list[dict[str, Any]]:
-    """Pin core facts and high-priority personal preferences in stable order."""
-    with database() as connection:
-        rows = connection.execute(
-            """
-            SELECT * FROM memories
-            WHERE status = 'active' AND (importance = 5 OR
-                  (importance = 4 AND kind IN ('preference','relationship','communication_preference')))
-            ORDER BY importance DESC, kind, id
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+def load_core_memories(connection, limit: int = 20) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        """
+        SELECT * FROM memories
+        WHERE status = 'active' AND (importance = 5 OR
+              (importance = 4 AND kind IN ('preference','relationship','communication_preference')))
+        ORDER BY importance DESC, kind, id
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
     return [dict(row) for row in rows]
 
 

@@ -6,16 +6,17 @@ from ..db import database
 from .personality import load_personality_file, save_personality_file
 
 
+def _entries(connection):
+    return [dict(row) for row in connection.execute("SELECT * FROM subject_state ORDER BY category, key")]
+
+
 def list_subject_state() -> list[dict[str, Any]]:
     with database() as connection:
-        rows = connection.execute(
-            "SELECT * FROM subject_state ORDER BY category, key"
-        ).fetchall()
-    return [dict(row) for row in rows]
+        return _entries(connection)
 
 
-def subject_context() -> str:
-    entries = list_subject_state()
+def subject_context(connection) -> str:
+    entries = _entries(connection)
     if not entries:
         return ""
     lines = ["Stable reviewed subject state:"]
