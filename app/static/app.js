@@ -1,9 +1,9 @@
-import { initPluginPanel } from "./plugin_panel.js?v=149";
+import { initPluginPanel } from "./plugin_panel.js";
 import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
 import { initLibrary } from "./library.js?v=143";
 import { $, api, toast, busyAction } from "./ui.js";
-import { initChat } from "./chat.js?v=149";
+import { initChat } from "./chat.js?v=150";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
 import { initNotifications } from "./notifications.js?v=122";
 import { initProviderPanel } from "./provider_panel.js?v=149";
@@ -229,7 +229,7 @@ bindFeedback();
 initPluginPanel(state);
 $("#openConsole").onclick = $("#openChannels").onclick = async event => {
   const logs = event.currentTarget.id === "openConsole";
-  try { (await import("./channel_panel.js?v=149")).openChannels(logs); }
+  try { (await import("./channel_panel.js?v=150")).openChannels(logs); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);

@@ -1,4 +1,4 @@
-import { el, button, collaboration, prepareProjects } from "./channel_ui.js?v=140";
+import { el, button, collaboration, prepareProjects } from "./channel_ui.js";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
 import { $, api } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";

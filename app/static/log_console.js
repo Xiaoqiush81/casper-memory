@@ -1,5 +1,5 @@
 import { $, api } from "./ui.js";
-import { el, button } from "./channel_ui.js?v=140";
+import { el, button } from "./channel_ui.js";
 
 const filters = $("#qqFilters"), list = $("#qqEvents"), follow = $("#logFollow");
 const base = "/api/channels/qq";

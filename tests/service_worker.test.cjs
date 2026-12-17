@@ -178,3 +178,17 @@ test("notification click recovers from a lost window and preserves the target", 
   await click();
   assert.deepEqual(opened, ["/?chat=a%20b"]);
 });
+
+
+test("each shared module resolves to one URL across the shell and lazy panels", () => {
+  const dir = __dirname + "/../app/static";
+  const modules = new Map();
+  for (const file of readdirSync(dir).filter(name => name.endsWith(".js"))) {
+    const text = readFileSync(dir + "/" + file, "utf8");
+    for (const [, name, query = ""] of text.matchAll(/["']\.\/([\w-]+\.js)(\?[^"']*)?["']/g)) {
+      if (modules.has(name)) assert.equal(query, modules.get(name), file + " imports " + name);
+      modules.set(name, query);
+    }
+  }
+  assert.ok(modules.has("plugin_panel.js") && modules.has("channel_ui.js"));
+});
