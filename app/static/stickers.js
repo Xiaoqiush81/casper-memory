@@ -1,5 +1,4 @@
-import { $, api } from "./ui.js";
-import { el, button } from "./channel_ui.js";
+import { $, api, button, el } from "./ui.js";
 
 export function stickerShelf(feedback) {
   const shelf=$("#qqStickers"), list=$("#qqFaceList"), next=$("#qqFaceMore");

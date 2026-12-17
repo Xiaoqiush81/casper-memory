@@ -1,5 +1,5 @@
 import { panel, loadSection } from "./panels.js?v=79";
-import { $, api, toast } from "./ui.js";
+import { $, api, toast, button, el } from "./ui.js";
 
 export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, loadBilling }) {
   const selectPane = panel(elements.memoryDialog, ["我的记忆", "写记忆", "提炼"]);
@@ -42,43 +42,24 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
   function renderMemories(memories) {
     elements.memoryList.replaceChildren();
     if (!memories.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "目前没有记忆。先手工放一条，或从当前对话提炼。";
-      elements.memoryList.append(empty);
+      elements.memoryList.append(el("p", "目前没有记忆。先手工放一条，或从当前对话提炼。"));
       return;
     }
     for (const memory of memories) {
-      const card = document.createElement("article");
-      card.className = "memory-card";
-      const header = document.createElement("header");
-      const title = document.createElement("strong");
-      title.textContent = memory.title;
-      const status = document.createElement("span");
-      status.className = "memory-status";
+      const card = el("article", null, "memory-card");
+      const header = el("header");
+      const status = el("span", null, "memory-status");
       const baseStatus = { active: "已启用", candidate: "候选", archived: "已删除", rejected: "已拒绝" }[memory.status] || memory.status;
       status.textContent = memory.status === "active" && Number(memory.importance) >= 5 ? `${baseStatus} · 核心常驻` : `${baseStatus} · ★${memory.importance ?? 3}`;
-      const body = document.createElement("p");
-      body.textContent = memory.content;
-      header.append(title, status);
-      card.append(header, body);
+      header.append(el("strong", memory.title), status);
+      card.append(header, el("p", memory.content));
       if (memory.sources?.length) {
-        const details = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = "查看原文节选";
-        details.append(summary);
-        for (const text of memory.sources) {
-          const excerpt = document.createElement("p");
-          excerpt.textContent = text;
-          details.append(excerpt);
-        }
+        const details = el("details");
+        details.append(el("summary", "查看原文节选"), ...memory.sources.map(text => el("p", text)));
         card.append(details);
       }
-      const actions = document.createElement("div");
-      actions.className = "memory-card-actions";
+      const actions = el("div", null, "memory-card-actions");
       if (memory.status === "candidate") {
-        const activate = document.createElement("button");
-        activate.className = "ghost";
-        activate.textContent = "审核并启用";
         async function approve(old) {
           if (old && !confirm(`启用「${memory.title}」并归档「${old.title}」？会沿用旧记忆的重要度。`)) return;
           await api(`/api/memories/${memory.id}`, {
@@ -87,51 +68,29 @@ export function initMemoryPanel({ state, elements, closeSidebar, refreshHealth, 
           });
           await Promise.all([loadMemories(), refreshHealth()]);
         }
-        activate.onclick = () => approve().catch(error => toast(error.message));
-        const compare = document.createElement("button");
-        compare.className = "ghost";
-        compare.textContent = "对照旧记忆";
-        compare.onclick = async () => {
+        const activate = button("审核并启用", () => approve().catch(error => toast(error.message)));
+        const compare = button("对照旧记忆", async () => {
           try {
             const matches = await api(`/api/memories/${memory.id}/related`);
             if (!matches.length) return toast("没找到相关的已启用记忆");
             compare.remove();
             for (const old of matches) {
-              const text = document.createElement("p");
-              text.textContent = `已启用 · ${old.title}（★${old.importance}）
-${old.content}`;
-              const replace = document.createElement("button");
-              replace.className = "ghost";
-              replace.textContent = "用本条候选替换它";
-              replace.onclick = () => approve(old).catch(error => toast(error.message));
-              card.append(text, replace);
+              const text = el("p", `已启用 · ${old.title}（★${old.importance}）\n${old.content}`);
+              card.append(text, button("用本条候选替换它", () => approve(old).catch(error => toast(error.message))));
             }
           } catch (error) { toast(error.message); }
-        };
+        });
         actions.append(activate, compare);
       }
-      const edit = document.createElement("button");
-      edit.className = "ghost"; edit.textContent = "编辑";
-      edit.addEventListener("click", () => editMemory(memory));
-      actions.append(edit);
-      if (memory.status !== "archived") {
-        const remove = document.createElement("button");
-        remove.className = "ghost"; remove.textContent = "删除";
-        remove.addEventListener("click", async () => {
-          if (!confirm(`删除记忆“${memory.title}”？它会进入可恢复的归档。`)) return;
-          await api(`/api/memories/${memory.id}`, { method: "DELETE" });
-          await Promise.all([loadMemories(), refreshHealth()]);
-        });
-        actions.append(remove);
-      } else {
-        const restore = document.createElement("button");
-        restore.className = "ghost"; restore.textContent = "恢复为候选";
-        restore.addEventListener("click", async () => {
-          await api(`/api/memories/${memory.id}`, { method: "PATCH", body: JSON.stringify({ status: "candidate", reason: "restored in memory manager" }) });
-          await Promise.all([loadMemories(), refreshHealth()]);
-        });
-        actions.append(restore);
-      }
+      actions.append(button("编辑", () => editMemory(memory)));
+      const archived = memory.status === "archived";
+      actions.append(button(archived ? "恢复为候选" : "删除", async () => {
+        if (!archived && !confirm(`删除记忆“${memory.title}”？它会进入可恢复的归档。`)) return;
+        await api(`/api/memories/${memory.id}`, archived ? {
+          method: "PATCH", body: JSON.stringify({ status: "candidate", reason: "restored in memory manager" }),
+        } : { method: "DELETE" });
+        await Promise.all([loadMemories(), refreshHealth()]);
+      }));
       card.append(actions);
       elements.memoryList.append(card);
     }

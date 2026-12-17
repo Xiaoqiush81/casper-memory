@@ -1,5 +1,5 @@
-import {api} from "./ui.js";
-import {el,button,collaboration,prepareProjects} from "./channel_ui.js";
+import { api, button, el } from "./ui.js";
+import { collaboration, prepareProjects } from "./channel_ui.js";
 
 const base="/api/channels/people";
 

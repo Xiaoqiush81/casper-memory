@@ -1,25 +1,5 @@
-import { api, effortNames } from "./ui.js";
+import { api, button, el, effortNames, readCodexSettings } from "./ui.js";
 import { enhanceChoices } from "./choices.js?v=77";
-
-export function el(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text != null) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
-export function button(text, fn) {
-  const node = el("button", text, "ghost");
-  node.type = "button";
-  node.onclick = fn;
-  return node;
-}
-
-let catalog;
-function models() {
-  catalog ??= api("/api/codex-settings")
-    .catch(error => { catalog = null; throw error; });
-  return catalog;
-}
 
 const repos = "/api/channels/people/repositories";
 
@@ -164,7 +144,7 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
   }
   host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
   enhanceChoices(host);
-  models().then(data => {
+  readCodexSettings().then(data => {
     if (!data.models.length) throw new Error("empty catalog");
     const fill = (select, choices, fallback, keepUnknown) => {
       const current = select.value;
@@ -190,7 +170,7 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
     chat.addEventListener("change", render);
     worker?.addEventListener("change", render);
     render();
-  }).catch(() => { catalog = null; hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
+  }).catch(() => { hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
   return () => {
     const trusted = role?.value === "trusted", legacy = role?.value === "legacy";
     const names = trusted ? boxes.filter(b => b.checked).map(b => b.value) : legacy ? selected : [];

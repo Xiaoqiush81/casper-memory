@@ -67,6 +67,26 @@ export async function api(path, options = {}) {
   return responseType === "blob" ? response.blob() : response.json();
 }
 
+export function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+export function button(text, fn) {
+  const node = el("button", text, "ghost");
+  node.type = "button";
+  node.onclick = fn;
+  return node;
+}
+
+// Share only outstanding reads. Do not cache editable settings between visits.
+let catalogRequest;
+export function readCodexSettings() {
+  catalogRequest ??= api("/api/codex-settings").finally(() => { catalogRequest = null; });
+  return catalogRequest;
+}
+
 export function toast(message) {
   const notice = $("#toast");
   // A modal is above every body z-index. Keep its feedback in the same layer.

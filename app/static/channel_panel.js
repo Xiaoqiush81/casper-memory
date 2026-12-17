@@ -1,11 +1,11 @@
-import { el, button, collaboration, prepareProjects } from "./channel_ui.js";
-import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=129";
-import { $, api } from "./ui.js";
+import { collaboration, prepareProjects } from "./channel_ui.js";
+import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=151";
+import { $, api, button, el } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
 
-import { showBots } from "./bots.js?v=148";
+import { showBots } from "./bots.js?v=151";
 
-import { startConsole, stopConsole } from "./log_console.js?v=147";
+import { startConsole, stopConsole } from "./log_console.js?v=151";
 const sheet = $("#channelSheet");
 const base = "/api/channels/qq";
 for (const input of sheet.querySelectorAll(".file-picker input")) {
@@ -446,7 +446,7 @@ $("#qqLookForm").onsubmit=async event=>{
   } catch(e) {feedback(e.message);}
 };
 // An already-open PWA may still have the previous shell after a worker update.
-import { stickerShelf } from "./stickers.js?v=114";
+import { stickerShelf } from "./stickers.js?v=151";
 if($("#qqStickers")) stickerShelf(feedback);
 const controls=$("#qqControls");
 let preferences, ownerContact;

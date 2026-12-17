@@ -1,5 +1,4 @@
-import { $, api } from "./ui.js";
-import { el, button } from "./channel_ui.js";
+import { $, api, button, el } from "./ui.js";
 
 const base = "/api/channels/qq";
 const when = ts => ts ? new Date(ts*1000).toLocaleString() : "暂无";
