@@ -203,12 +203,11 @@ def search_history(query: str, chat: str, *, before: str | None = None,
         return opening_history(chat, known) if opening else []
     with database() as db:
         scope, params = history_scope(db, chat, before)
-        if not before and not params:
+        if scope == "0":
             return []
         fields = "m.id,m.conversation_id,m.role,m.created_at,c.title AS conversation_title," + RECEIPT
         params.update(chat=chat, before=before, expr=expr, term=term)
         same = "c.project_id IS :project" if not before else "1"
-        order = "m.created_at ASC" if earliest else f"({same}) DESC,m.created_at DESC"
         if expr:
             # Exact phrases outrank partial trigrams. Prefer nearby windows for ties.
             phrase = re.split(r"[的，,。\s]", term, maxsplit=1)[0]
@@ -258,7 +257,7 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                     JOIN visible_messages m ON m.id=hit.value
                     JOIN active_conversations c ON c.id=m.conversation_id
                     WHERE {scope} ORDER BY hit.key LIMIT :remaining""",
-                    dict(params, ids=json.dumps(batch), remaining=16-len(rows))))
+                    dict(params, ids=json.dumps(batch), remaining=16 - len(rows))))
                 if len(rows) == 16:
                     break
             candidates = []

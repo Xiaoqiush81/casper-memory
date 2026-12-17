@@ -1512,9 +1512,13 @@ def test_owner_recall_between_bubbles(binding, monkeypatch, during_login):
     sent = []
 
     def request(req):
+        if req.url.path == "/set_input_status":
+            # Slow turns can signal presence before the first bubble.
+            return httpx.Response(200, json={"status": "ok", "retcode": 0, "data": {}})
         if req.url.path == "/get_login_info":
             data = {"user_id": 10001}
         else:
+            assert req.url.path == "/send_private_msg"
             sent.append(req)
             data = {"message_id": len(sent)}
         if len(sent) == 1 and (req.url.path == "/get_login_info") == during_login:
