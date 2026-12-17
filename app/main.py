@@ -48,13 +48,12 @@ from .services.channels import DELIVERY
 from .services.chat_engine import active_chat_settings
 from .services.continuity import selection
 from .services.conversation_history import (
-    append_user_message,
     change_message,
     conversation_page,
     delete_conversation_record,
     is_channel_chat,
     message_page,
-    pending_messages,
+    queue_draft,
     runtime_counts,
     update_conversation_record,
 )
@@ -253,15 +252,7 @@ def get_reply_sources(chat_id: str, message_id: str):
 async def queue_message(payload: ChatRequest):
     require_web_chat(payload.conversation_id)
     with api_errors(missing="找不到窗口或附件", invalid=400), writing_chat(payload.conversation_id):
-        drafts = pending_messages(payload.conversation_id)
-        files = {item["id"] for draft in drafts for item in draft["attachments"]}
-        limit = DELIVERY["home"].max_files
-        if len(files.union(payload.attachment_ids)) > limit:
-            raise ValueError(f"一轮最多 {limit} 个附件，请先生成当前消息")
-        if sum(len(draft["content"]) + 2 for draft in drafts) + len(payload.message) > 100_000:
-            raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
-        attachments = [get_attachment(key) for key in dict.fromkeys(payload.attachment_ids)]
-        saved = append_user_message(payload.conversation_id, payload.message, attachments, pending=True)
+        saved = queue_draft(payload.conversation_id, payload.message, payload.attachment_ids, DELIVERY["home"].max_files)
         return {"id": saved["id"]}
 
 
@@ -271,10 +262,9 @@ async def modify_message(chat_id: str, message_id: str, request: Request, payloa
     require_web_chat(chat_id)
     if request.method == "PATCH" and payload is None:
         raise HTTPException(422, "消息不能为空")
-    with api_errors(missing="找不到消息", invalid=400):
-        with writing_chat(chat_id):
-            change_message(chat_id, message_id, payload.message if request.method == "PATCH" else None)
-        return {"ok": True}
+    with api_errors(missing="找不到消息", invalid=400), writing_chat(chat_id):
+        change_message(chat_id, message_id, payload.message if request.method == "PATCH" else None)
+    return {"ok": True}
 
 
 @api.post("/api/conversations/{conversation_id}/generate")

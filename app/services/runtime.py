@@ -9,7 +9,7 @@ from typing import Any
 from ..plugins import actions
 from . import exports, stickers, turn_metrics
 from .animation import vision_asset
-from .attachments import get_attachment
+from .attachments import get_attachment, get_attachments
 from .billing import TurnUsage, check_budget
 from .channel_tasks import delegated
 from .channels import DELIVERY
@@ -89,7 +89,6 @@ async def _dispatch(settings, offered, selected, user_id, history, images, track
 
     # Only the names cross from the full chat. Compose outbound data without recall or workers.
     async def compose(instructions, evidence, *, vision=()):
-        check_budget(settings)
         isolated = action_history(history, images, instructions, evidence, vision)
         composed = await generate_supervised_reply(
             settings, isolated, instructions, worker_mode="disabled",
@@ -153,9 +152,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         attachment_ids = [file["id"] for item in drafts for file in item["attachments"]]
     elif drafts:
         raise ValueError("请先生成或删除本窗口待回复的消息")
-    attachments = [get_attachment(identifier) for identifier in dict.fromkeys(attachment_ids or [])]
-    if len(attachments) > delivery.max_files:
+    identifiers = list(dict.fromkeys(attachment_ids or []))
+    if len(identifiers) > delivery.max_files:
         raise ValueError(f"一轮最多 {delivery.max_files} 个附件，请先移除多余消息")
+    attachments = get_attachments(identifiers)
     images = [item for item in attachments if item['media_type'].startswith('image/')]
     # Only authenticated home turns and verified owner transports supply authority.
     if channel == "home":
@@ -211,15 +211,9 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         turn_metrics.stamp("model")
         with _stage("模型回复"):
             supervised = await generate_supervised_reply(
-                settings,
-                context.history,
-                context.system,
-                worker_mode=mode,
-                write_dirs=roots,
-                worker=worker,
-                explicit=explicit,
-                on_reply=usage.track,
-                lookup=context.lookup, menu=catalog,
+                settings, context.history, context.system, worker_mode=mode,
+                write_dirs=roots, worker=worker, explicit=explicit,
+                on_reply=usage.track, lookup=context.lookup, menu=catalog,
             )
     reply = supervised.reply
     selected = None if supervised.worker_used else actions.select(offered, reply.content)
@@ -233,8 +227,8 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         answer, candidate = split_candidate(reply.content, drafts or [{"id": user_id, "content": content}])
         if menu and not media:
             answer, sticker = stickers.pick(answer, menu)
-        if sticker:
-            media.append(get_attachment(sticker["asset"]))
+            if sticker:
+                media.append(get_attachment(sticker["asset"]))
         answer, breaks, caption = style.parse(answer)
     else:
         # Neither remote data nor its narration may trigger another operation or create a memory.
@@ -251,9 +245,9 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             else:
                 operation_result = receipt.text
         if allow_media:
-            for item in receipt.attachments:
-                key = "preview_target" if item.preview else "action_target"
-                media.append({**get_attachment(item.asset), key: item.target})
+            media = get_attachments([item.asset for item in receipt.attachments])
+            for file, item in zip(media, receipt.attachments, strict=True):
+                file["preview_target" if item.preview else "action_target"] = item.target
     if trace:
         trace.stamp("generated")
         trace.data.update(model=reply.model, worker=supervised.worker_used)
@@ -261,30 +255,21 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             trace.usage("worker", supervised.worker_usage)
     if supervised.worker_usage:
         context.stats["worker_usage"] = supervised.worker_usage
+    details = {
+        "provider": reply.provider, "model": reply.model,
+        "context_stats": context.stats, "usage": usage.totals,
+    }
+    presentation = {"breaks": breaks, "attachments": media}
+    metadata = {**details, **presentation, "memory_ids": [item["id"] for item in context.memories]}
+    if operation_result:
+        metadata["operation_result"] = operation_result
     with _stage("保存回复"):
-        message = save_reply(conversation_id, answer, {
-            **({"operation_result": operation_result} if operation_result else {}),
-            "breaks": breaks,
-            "attachments": media,
-            "provider": reply.provider,
-            "model": reply.model,
-            "memory_ids": [item["id"] for item in context.memories],
-            "context_stats": context.stats,
-            "usage": usage.totals,
-        }, drafts, candidate, pending_delivery=delivery.requires_ack)
+        message = save_reply(conversation_id, answer, metadata, drafts, candidate, pending_delivery=delivery.requires_ack)
     if trace:
         trace.data["reply_id"] = message["id"]
         trace.stamp("saved")
     return RuntimeResult(
-        message={**message, "breaks": breaks, "attachments": media},
-        sticker=sticker,
-        caption=caption,
-        user_message_id=user_id,
-        provider=reply.provider,
-        model=reply.model,
-        memories=context.memories,
-        worker_used=supervised.worker_used,
-        worker_thread_id=supervised.worker_thread_id,
-        context_stats=context.stats,
-        usage=usage.totals,
+        message={**message, **presentation}, caption=caption, sticker=sticker, user_message_id=user_id,
+        memories=context.memories, worker_used=supervised.worker_used,
+        worker_thread_id=supervised.worker_thread_id, **details,
     )

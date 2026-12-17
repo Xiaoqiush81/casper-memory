@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ..db import database
+from .attachments import get_attachments
 from .memory_extraction import store_candidate
 
 
@@ -250,8 +251,8 @@ def change_message(chat: str, message_id: str, text: str | None) -> None:
         db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), chat))
 
 
-def pending_messages(chat: str) -> list[dict]:
-    with database() as db:
+def pending_messages(chat: str, *, connection=None) -> list[dict]:
+    with (database() if connection is None else nullcontext(connection)) as db:
         rows = db.execute(
             """SELECT m.id,m.content,m.metadata_json FROM message_state s
                CROSS JOIN messages m ON m.id=s.message_id
@@ -260,6 +261,18 @@ def pending_messages(chat: str) -> list[dict]:
         )
         return [{"id": r["id"], "content": r["content"],
                      "attachments": json.loads(r["metadata_json"])["attachments"]} for r in rows]
+
+
+def queue_draft(chat, content, attachment_ids, limit):
+    with database() as db:
+        drafts = pending_messages(chat, connection=db)
+        files = {item["id"] for draft in drafts for item in draft["attachments"]}
+        if len(files.union(attachment_ids)) > limit:
+            raise ValueError(f"一轮最多 {limit} 个附件，请先生成当前消息")
+        if sum(len(draft["content"]) + 2 for draft in drafts) + len(content) > 100_000:
+            raise ValueError("本轮累计超过 10 万字，请先生成当前消息")
+        attachments = get_attachments(list(dict.fromkeys(attachment_ids)), connection=db)
+        return append_user_message(chat, content, attachments, pending=True, connection=db)
 
 
 def begin_turn(conversation_id, content, attachments, drafts):

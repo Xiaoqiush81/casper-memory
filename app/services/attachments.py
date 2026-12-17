@@ -1,12 +1,14 @@
 """Local, content-addressed uploads. Extract text once; send only on demand."""
 import base64
 import hashlib
-from io import BytesIO
+import json
 import re
 import time
-from tempfile import NamedTemporaryFile
+from contextlib import nullcontext
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from ..config import get_settings
 from ..db import database
@@ -36,9 +38,13 @@ def attachment_stream(item):
     return BytesIO(item["body"]) if "body" in item else attachment_path(item["id"]).open("rb")
 
 
-def attachment_path(identifier: str) -> Path:
+def _validate_id(identifier: str):
     if not re.fullmatch(r'[a-f0-9]{64}', identifier):
         raise ValueError('无效附件 ID')
+
+
+def attachment_path(identifier: str) -> Path:
+    _validate_id(identifier)
     return get_settings().data_dir / 'attachments' / identifier
 
 
@@ -48,14 +54,15 @@ def _store_original(path: Path, content: bytes) -> None:
             return
     except FileNotFoundError:
         path.parent.mkdir(parents=True, exist_ok=True)
-    output = NamedTemporaryFile(dir=path.parent, delete=False)
-    temporary = Path(output.name)
+    temporary = None
     try:
-        with output:
+        with NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
             output.write(content)
         temporary.replace(path)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 BINARY = {".pdf": "application/pdf", ".zip": "application/zip",
@@ -75,36 +82,51 @@ def save_attachment(stream, filename: str, *, generated=False) -> dict:
     if media_type == "video/mp4" and content[4:8] != b"ftyp":
         raise ValueError("不是有效的 MP4 文件")
     identifier = hashlib.sha256(content).hexdigest()
+    path = attachment_path(identifier)
     with database() as db:
-        existing = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
-    if existing is not None:
-        _store_original(attachment_path(identifier), content)
-        if generated:
-            return {**dict(existing), "name": name, "media_type": media_type}
-        return {**dict(existing), 'reused': True}
-    text = None
-    if not media_type.startswith(('image/', 'audio/', 'video/')) and media_type not in BINARY.values():
-        try:
-            text = content.decode('utf-8-sig')
-        except UnicodeDecodeError as error:
-            raise ValueError('文本文件请使用 UTF-8 编码') from error
-    _store_original(attachment_path(identifier), content)
-    with database() as db:
+        existing = db.execute("SELECT id, name, media_type, size FROM attachments WHERE id=?", (identifier,)).fetchone()
+        if existing:
+            _store_original(path, content)
+            if generated:
+                return {**dict(existing), "name": name, "media_type": media_type}
+            return {**dict(existing), "reused": True}
+
+        text = None
+        if not media_type.startswith(("image/", "audio/", "video/")) and media_type not in BINARY.values():
+            try:
+                text = content.decode("utf-8-sig")
+            except UnicodeDecodeError as error:
+                raise ValueError("文本文件请使用 UTF-8 编码") from error
+        _store_original(path, content)
         result = db.execute(
-            'INSERT OR IGNORE INTO attachments VALUES (?, ?, ?, ?, ?, ?)',
+            "INSERT OR IGNORE INTO attachments VALUES (?, ?, ?, ?, ?, ?)",
             (identifier, name, media_type, len(content), text, time.time()),
         )
-        reused = result.rowcount == 0
-    return {**get_attachment(identifier), 'reused': reused}
+        if result.rowcount:
+            return {"id": identifier, "name": name, "media_type": media_type, "size": len(content), "reused": False}
+        # A concurrent upload won the insert. Return its canonical metadata.
+        return {**get_attachments([identifier], connection=db)[0], "reused": True}
+
+
+def get_attachments(ids, *, connection=None):
+    """Resolve once per batch, preserving request order and repeated output targets."""
+    if not ids:
+        return []
+    for identifier in ids:
+        _validate_id(identifier)
+    with (database() if connection is None else nullcontext(connection)) as db:
+        rows = db.execute("""
+            SELECT a.id, a.name, a.media_type, a.size FROM json_each(?) f
+            JOIN attachments a ON a.id=f.value ORDER BY f.key
+        """, (json.dumps(ids),))
+        items = [dict(row) for row in rows]
+    if len(items) != len(ids):
+        raise ValueError("附件不存在，请重新上传")
+    return items
 
 
 def get_attachment(identifier: str) -> dict:
-    attachment_path(identifier)
-    with database() as db:
-        row = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
-    if row is None:
-        raise ValueError('附件不存在，请重新上传')
-    return dict(row)
+    return get_attachments([identifier])[0]
 
 
 def relevant_text(identifier: str, query: str, limit: int) -> tuple[str, int]:

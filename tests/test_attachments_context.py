@@ -22,6 +22,23 @@ def test_local_file_reuse_and_relevant_excerpt(tmp_path, monkeypatch):
     assert attachments._excerpt.cache_info().hits == hits + 1
 
 
+def test_batch_metadata_in_request_order_and_one_connection(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    import pytest
+
+    monkeypatch.setenv("CASPER_DATA_DIR", str(tmp_path))
+    initialize(tmp_path / "casper.db")
+    with patch.object(attachments, "database", wraps=attachments.database) as connections:
+        ids = [attachments.save_attachment(io.BytesIO(bytes([i])), f"{i}.txt")["id"] for i in range(4)]
+        assert connections.call_count == 4
+        files = attachments.get_attachments([*reversed(ids), ids[0]])
+        assert [item["id"] for item in files] == [*reversed(ids), ids[0]]
+        assert connections.call_count == 5
+        with pytest.raises(ValueError, match="附件不存在"):
+            attachments.get_attachments([ids[0], "0" * 64])
+
+
 def test_history_budget_preserves_latest_and_source(monkeypatch):
     monkeypatch.setenv('CASPER_HISTORY_CHARS', '100')
     history = [{'role': 'user', 'content': 'a' * 80}, {'role': 'assistant', 'content': 'b' * 80},

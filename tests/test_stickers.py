@@ -26,6 +26,26 @@ def gif(tmp_path, monkeypatch):
     return buf.getvalue()
 
 
+def test_sticker_only_turn_keeps_native_delivery_and_history(gif, monkeypatch):
+    from app.services import runtime
+    from app.services.conversation_history import create_conversation, message_page
+    from app.services.orchestration import SupervisedReply
+    from app.services.providers import ProviderReply
+
+    qq_stickers.store("10001", gif, "猫猫", "native")
+    (key, item), = stickers.choices().items()
+
+    async def choose(*args, **kwargs):
+        return SupervisedReply(ProviderReply(f"STICKER: {key}", "demo", "demo"))
+
+    monkeypatch.setattr(runtime, "generate_supervised_reply", choose)
+    chat = create_conversation("test")["id"]
+    turn = asyncio.run(runtime.run_turn(chat, "咪", "qq", worker_mode="disabled"))
+    assert turn.sticker == item and turn.message["content"] == "[表情]"
+    assert turn.message["attachments"][0]["id"] == item["asset"]
+    assert message_page(chat)[-1]["metadata"]["attachments"] == turn.message["attachments"]
+
+
 def test_native_sticker_and_frames(gif, monkeypatch):
     qq_stickers.store("10001", gif, "猫猫", "native")
     qq_stickers.store("10001", gif, "重复")
