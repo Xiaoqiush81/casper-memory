@@ -5,7 +5,7 @@ import { panel, loadSection } from "./panels.js?v=79";
 
 import { showBots } from "./bots.js?v=140";
 
-import { startConsole, stopConsole } from "./log_console.js?v=146";
+import { startConsole, stopConsole } from "./log_console.js?v=147";
 const sheet = $("#channelSheet");
 const base = "/api/channels/qq";
 for (const input of sheet.querySelectorAll(".file-picker input")) {
@@ -295,8 +295,8 @@ function contacts(data) {
       const upload=el("input");
       upload.type="file";
       upload.hidden=true;
-      upload.accept=[...(c.owner||c.options.media?[".png",".jpg",".jpeg",".webp"]:[]),
-        ...(c.owner||c.options.files?[".md",".txt",".csv",".json"]:[])].join(",");
+      upload.accept=[...(c.owner||c.options.media?[".png",".jpg",".jpeg",".webp",".mp3",".wav",".m4a",".ogg"]:[]),
+        ...(c.owner||c.options.files?[".md",".txt",".csv",".json",".mp4"]:[])].join(",");
       upload.multiple=true;
       const send=button("发送附件",()=>upload.click());
       upload.onchange=async()=>{

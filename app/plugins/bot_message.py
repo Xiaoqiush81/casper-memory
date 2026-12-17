@@ -68,10 +68,17 @@ def outbound(kind, link, cfg, active, files):
         def valid(db):
             return destination(db) == peer
 
-        await link.send(peer, body, False, valid)
+        ack = await link.send(peer, body, False, valid)
+        receipt = f"已发到绑定的 {kind.title()} 私聊。消息编号 {ack}，未核实已读。正文摘录 {body[:300]}"
         for item in files if attach else ():
-            await link.send(peer, "", False, valid, attachment=item)
-        return "已发到绑定的 " + kind.title() + " 私聊。"
+            try:
+                file_ack = await link.send(peer, "", False, valid, attachment=item)
+            except ValueError:
+                return receipt + " 附件发送条件已变化，后续已停止，请勿重发已确认的文字。"
+            except Exception:
+                return receipt + f" 附件 {item.get('name','文件')} 待核对，后续已停发，不要重发前面的内容。"
+            receipt += f" 附件 {item.get('name','文件')} 编号 {file_ack}。"
+        return receipt
 
     return Action(
         name,

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import qq, qq_account
 from .db import database
+from .qq_delivery import message_id
 from .qq_media import encoded_image
 from .qq_space import PAGE, comment_key, key, post_info, read, resolve, rows, target
 from .services import contacts
@@ -28,6 +29,19 @@ class Interaction(BaseModel):
     content: str = Field(default="", max_length=1000)
     reply: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     offset: int = Field(default=0, ge=0, le=1000000)
+
+
+async def verified_link(client, account, params, mid):
+    """A missing local echo never undoes the write or causes a retry."""
+    try:
+        message = qq.result(await client.post("/get_msg", json={"message_id": int(mid)}, timeout=2))
+        return (isinstance(message, dict) and message.get("message_type") == "private"
+                and str(message.get("user_id")) == account
+                and str(message.get("target_id")) == str(params["user_id"])
+                and str(message.get("message_id")) == str(mid)
+                and message.get("message") == params["message"])
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        return False
 
 
 async def submit(request_id, sid, peer, action, params, *, authorize=None, trace=None):
@@ -54,7 +68,14 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None, trace
             ).rowcount:
                 raise HTTPException(409, "这次操作已经提交，请在 QQ 核对，勿重复发送")
         try:
-            qq.result(await client.post("/" + action, json=params))
+            data = qq.result(await client.post("/" + action, json=params))
+            if action == "send_private_msg":
+                trace["recipient"] = "QQ 主号私聊"
+                trace["peer"] = str(params["user_id"])
+                mid = message_id(data)
+                trace["message_id"] = str(mid)
+                if trace.get("verb") == "发链接":
+                    trace["verified"] = await verified_link(client, account, params, mid)
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             state = "unknown"
         else:
@@ -65,7 +86,7 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None, trace
                 "UPDATE qq_space_actions SET state=?,details=? WHERE account=? AND request_id=?",
                 (state, json.dumps(trace, ensure_ascii=False), *receipt),
             )
-        return {"state": state}
+        return {"state": state, **{k: trace[k] for k in ("message_id", "verified") if k in trace}}
 
 
 def eligible_readers(db, binding, *, exclude=False):

@@ -58,6 +58,8 @@ function record(row) {
     row.autonomous && row.alias !== "自主活动" && "自主活动",
     row.error && !["skipped","draft"].includes(row.state) && row.error].filter(Boolean).join("  ");
   const lines = [row.parts != null && "已确认 " + row.parts + " 段", ...timings(row.ms)];
+  if (row.recipient) lines.push([row.recipient, row.message_id && "消息编号 " + row.message_id,
+    row.verified ? "已核对收件人和网址，未核实已读" : "未核实已读"].filter(Boolean).join(" · "));
   if (row.state === "empty") lines.push("QQ 没返回可读记录。");
   if (row.alias === "空间活动" && row.state === "skipped") lines.push("这次没有发说说或互动。");
   if (row.state === "unchanged") lines.push("和上次相同，本次未调用模型。");
@@ -71,6 +73,7 @@ function record(row) {
       " · 输出 " + (o ?? "—") + (i!=null && c!=null?" · 未缓存 "+Math.max(0,i-c):"") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
   }
   if (row.files) lines.push("附件已确认 " + row.files_confirmed + "/" + row.files + " 份");
+  if (row.file_acks?.length) lines.push("附件消息编号 " + row.file_acks.join("、"));
   if (row.estimated) lines.push("上下文约 " + row.estimated + " 个 token");
   if (row.omitted!=null) lines.push("本轮略过 "+row.omitted+" 条"+(row.excerpt?"，另有 1 条保留首尾":""));
   const used = Object.entries(row.plugins || {}).filter(([,v])=>v==="included")

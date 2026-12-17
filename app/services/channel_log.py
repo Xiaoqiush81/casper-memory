@@ -15,12 +15,13 @@ def observation(account, kind, label, *, autonomous=False):
         yield trace
         outcome = "empty" if trace.get("count") == 0 else "read"
     finally:
+        outcome = trace.get("result", outcome)
         trace["elapsed"] = round((time.time() - started) * 1000)
         with database() as db:
             db.execute("""INSERT INTO activity_attempts(day,started,kind,outcome,details)
                           VALUES (date(?,'unixepoch','localtime'),?,?,?,?)""",
                        (started, started, kind, outcome, json.dumps(trace, ensure_ascii=False)))
-            db.execute("DELETE FROM activity_attempts WHERE kind IN ('group_read','space_read') AND started<?",
+            db.execute("DELETE FROM activity_attempts WHERE kind IN ('group_read','space_read','qq_tool') AND started<?",
                        (started - 30 * 86400,))
 
 
@@ -108,12 +109,12 @@ def read_logs(account, *, q="", state="", contact=0, hours=0, slow=0, worker=Fal
     for r in rows[:30]:
         data = json.loads(r["info"])
         item = {k: r[k] for k in ("source","seq","arrived","alias","state")}
-        for key in ("ms", "model", "plugins", "worker", "files", "files_confirmed",
+        for key in ("ms", "model", "plugins", "worker", "files", "files_confirmed", "file_acks",
                     "estimated", "omitted", "excerpt", "error", "action"):
             if data.get(key) is not None:
                 item[key] = data[key]
         if r["source"] in ("activity", "space"):
-            for key in ("count", "posts", "autonomous", "verb"):
+            for key in ("count", "posts", "autonomous", "verb", "verified", "recipient", "message_id"):
                 if key in data:
                     item[key] = data[key]
         if data.get("calls"):

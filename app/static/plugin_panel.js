@@ -2,6 +2,8 @@ import { panel } from "./panels.js?v=79";
 import { $, api } from "./ui.js";
 
 const plugins = {
+  voice: ["语音消息", "识别收到的语音，或用选定音色回复。音频或朗读文字会发给对应服务商。"],
+  snow: ["QQ 扩展互动", "查消息、读公告和精华、贴表情、戳一戳、管理群与文件。沿用主号及 QQ 渠道设置。"],
   images: ["聊天画图", "在当前聊天生成新图。关闭后仍能使用单独授权的 QQ 头像功能。"],
   bots: ["跨平台转发", "向已绑定的 Telegram 或 Discord 主号转发消息和附件。"],
   account: ["QQ 账号与互动", "按渠道权限修改资料、发送消息、查看或评论动态。"],
@@ -31,6 +33,20 @@ export function initPluginPanel(state) {
   const feedback = $("#pluginFeedback");
   const checkIn = $("#pluginCheckIn");
 
+  const voice = $("#voiceForm");
+  async function saveVoice(clear) {
+    const fields = voice.elements;
+    const body = Object.fromEntries(new FormData(voice));
+    try {
+      const result = await api("/api/plugins/voice/settings", {method:"PUT", body:JSON.stringify({...body, clear})});
+      render(result, true);
+      $("#voiceStatus").textContent = clear ? "已清除语音设置" : "已保存，下一条消息生效。";
+    } catch (error) { $("#voiceStatus").textContent = error.message; }
+    finally { fields.eleven.value = fields.mini.value = ""; }
+  }
+  voice.onsubmit = event => { event.preventDefault(); saveVoice(false); };
+  $("#clearVoice").onclick = () => { if (confirm("清除本机语音密钥和音色设置？")) saveVoice(true); };
+  sheet.addEventListener("close", () => { voice.reset(); $("#voiceStatus").textContent = ""; });
   const form = $("#activityForm");
   const fields = form.elements;
   const info = $("#activityFeedback");
@@ -59,6 +75,12 @@ export function initPluginPanel(state) {
   }, true);
 
   function render(data, fill = false) {
+    if (fill && data.voice) {
+      const f = voice.elements;
+      for (const name of ["provider","voice_id","model"]) f[name].value = data.voice[name] || "";
+      f.eleven.placeholder = data.voice.listen ? "已保存" : "转写或朗读时填写";
+      f.mini.placeholder = data.voice.has_mini ? "已保存" : "选择 MiniMax 时填写";
+    }
     const life = data.plugins.find(item => item.id === "life");
     const target = data.check_in_chat;
     const { rules, status, attempts, sent, zone, usage = [] } = data.activity;
@@ -113,6 +135,11 @@ export function initPluginPanel(state) {
       const [name, description] = plugins[id] || [id, ""];
       title.textContent = name;
       hint.textContent = available ? description : "本机配置已停用";
+      if (id === "voice" && available) {
+        const status = data.voice || {};
+        hint.textContent += " 转写" + (status.listen ? "已配置" : "未配置") +
+          " · 合成" + (status.speak ? "已配置 " + status.provider : "未配置") + "。在下方「语音消息」设置。";
+      }
       input.type = "checkbox";
       input.setAttribute("aria-label", name);
       input.checked = enabled;

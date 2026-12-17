@@ -10,6 +10,7 @@ from pathlib import Path
 import aiohttp
 
 from ..services.attachments import (
+    AUDIO,
     MAX_UPLOAD_BYTES,
     TYPES,
     attachment_stream,
@@ -33,6 +34,7 @@ class Incoming:
     text: str
     group: bool = False
     media: tuple[Media, ...] = ()
+    quote: str = ""
 
     @classmethod
     def restore(cls, data):
@@ -69,10 +71,14 @@ def telegram_message(msg, username):
     elif chat["id"] != sender["id"]:
         return
     photo = msg.get("photo")
-    item = photo[-1] if photo else msg.get("document") or msg.get("sticker") or {}
+    item = photo[-1] if photo else msg.get("voice") or msg.get("audio") or msg.get("document") or msg.get("sticker") or {}
     name = "photo.jpg" if photo else item.get("file_name", "sticker.webp")
+    if msg.get("voice"):
+        name = "voice.ogg"
     if item.get("is_animated") or item.get("is_video"):
         name = "unsupported"
+    quoted = msg.get("reply_to_message") or {}
+    quote = quoted.get("text") or quoted.get("caption") or ""
     if text or item:
         return Incoming(
             str(chat["id"]),
@@ -81,6 +87,7 @@ def telegram_message(msg, username):
             text,
             group,
             (Media(item["file_id"], name, item.get("file_size", 0)),) if item.get("file_id") else (),
+            quote[:800] if not group else "",
         )
 
 
@@ -157,6 +164,8 @@ class Telegram:
             and item["size"] < 10_000_000
         )
         field = "photo" if photo else "document"
+        if item["media_type"] in ("audio/mpeg", "audio/ogg", "audio/mp4"):
+            field = "voice"
         form = aiohttp.FormData()
         form.add_field("chat_id", str(peer))
         with attachment_stream(item) as file:
@@ -199,7 +208,7 @@ def guest_media_type(event, rules):
     if not mime or event.size > MAX_UPLOAD_BYTES:
         raise ValueError("附件类型或大小不支持")
     image = mime.startswith("image/")
-    if not (rules.media if image else rules.files):
+    if not (rules.media if image or mime in AUDIO.values() else rules.files):
         raise PermissionError("这个会话还没开启" + ("看图" if image else "读取文本附件") + "，这组消息没有交给模型。")
     return image
 
@@ -278,6 +287,8 @@ class Discord:
             sender = str(message.author.id)
             peer = str(message.channel.id) if group else sender
             media = message.attachments
+            original = getattr(getattr(message, "reference", None), "resolved", None)
+            quote = getattr(original, "content", "") if not group else ""
             if text or media:
                 await link.receive(
                     Incoming(
@@ -287,6 +298,7 @@ class Discord:
                         text,
                         group,
                         tuple(Media(item.url, item.filename, item.size) for item in media),
+                        quote[:800],
                     )
                 )
 

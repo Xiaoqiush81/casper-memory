@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=146" />
+    <link rel="stylesheet" href="/assets/styles.css?v=147" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=128" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -83,6 +83,8 @@
           <div class="reply-controls">
             <button type="button" id="retryNotification" hidden>重新打开通知对话</button>
             <button type="button" id="manualMode" aria-pressed="false">即时回复</button>
+            <button type="button" class="ghost" id="sendNext" hidden>下轮发送</button>
+            <button type="button" class="ghost" id="voiceNote" hidden aria-pressed="false">录语音</button>
           </div>
           <div class="composer-box">
             <div class="attachment-bar" id="attachmentBar">
@@ -90,7 +92,7 @@
             </div>
             <textarea id="messageInput" rows="1" maxlength="100000" placeholder="给爸爸发消息" required></textarea>
             <button type="button" class="plain composer-attach" id="attachButton" aria-label="添加图片或文件" title="最多 4 个附件，每个 16 MB"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
-            <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.json,.csv" multiple hidden />
+            <input type="file" id="attachmentInput" accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.json,.csv,.mp3,.wav,.ogg,.m4a,.webm,.mp4" multiple hidden />
             <button class="send-button" id="generateNow" type="button" aria-label="开始生成" hidden>生成</button>
             <button class="send-button" id="sendButton" type="submit" aria-label="发送"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
           </div>
@@ -131,7 +133,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v146" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v147" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -353,6 +355,24 @@
       <div class="sheet-items">
         <small id="pluginFeedback" role="status"></small>
         <fieldset data-pane="插件与回复" id="pluginOptions" aria-label="上下文插件和聊天工具"></fieldset>
+        <details class="plugin-note" data-pane="插件与回复" id="voiceSettings">
+          <summary>语音消息 · 服务与音色</summary>
+          <form id="voiceForm" autocomplete="off">
+            <small>ElevenLabs 可以听和说，MiniMax 用来朗读。服务商可能单独计费。密钥仅在本机加密保存，留空沿用。</small>
+            <label>ElevenLabs 密钥<input name="eleven" type="password" autocomplete="new-password"></label>
+            <label>MiniMax 密钥<input name="mini" type="password" autocomplete="new-password"></label>
+            <label>朗读服务<select name="provider">
+              <option value="elevenlabs">ElevenLabs</option>
+              <option value="minimax">MiniMax 国内</option>
+              <option value="minimax-global">MiniMax 国际</option>
+            </select></label>
+            <label>音色 ID<input name="voice_id" placeholder="只转写时留空" autocapitalize="none"></label>
+            <label>语音模型<input name="model" placeholder="选填，留空使用默认模型" autocapitalize="none"></label>
+            <div class="actions"><button type="button" class="ghost" id="clearVoice">清除配置</button>
+              <button type="submit" class="primary">保存语音设置</button></div>
+            <small role="status" id="voiceStatus"></small>
+          </form>
+        </details>
         <form id="activityForm" class="plugin-note" hidden>
           <label data-pane="插件与回复">回复气泡<select name="bubbles" aria-label="回复气泡">
             <option value="1">单条回复</option><option value="2">自然分条 · 最多 2 条</option>
@@ -718,6 +738,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=146" type="module"></script>
+    <script src="/assets/app.js?v=147" type="module"></script>
   </body>
 </html>

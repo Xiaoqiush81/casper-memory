@@ -407,6 +407,12 @@ class Link:
                             return "skipped", {}
                     if guest:
                         stream = await self.adapter.download(item)
+                        from pathlib import Path
+                        from ..services.attachments import AUDIO
+                        if Path(item.name).suffix.lower() in AUDIO:
+                            from ..plugins.voice import transcribe
+                            excerpts.append("[语音转写] " + await transcribe(stream.read(), item.name))
+                            continue
                         value = await asyncio.to_thread(guest_content, stream, image_flags[i])
                         (images if image_flags[i] else excerpts).append(value)
                     else:
@@ -500,6 +506,7 @@ class Link:
                     self.kind,
                     files,
                     allow_media=bool(cfg["media"]),
+                    **({"reference": event.quote} if event.quote else {}),
                     action_active=valid if delegate or cfg["actions"] else None,
                     worker_mode=cfg["worker"] if delegate else "disabled",
                     worker_dirs=json.loads(cfg["write_dirs"]) if delegate else (),
@@ -550,7 +557,9 @@ class Link:
         for i, part in enumerate(
             () if only_sticker else parts(turn.message, self.adapter.limit)
         ):
-            await self.send(peer, part, job["scene"] == "group", valid)
+            ack = await self.send(peer, part, job["scene"] == "group", valid)
+            if ack:
+                trace.data.setdefault("acks", []).append(str(ack))
             trace.stamp("first_ack")
             if guest:
                 contacts.remember(sid, f"reply:{remote}:{i}", "Casper", part)
@@ -567,7 +576,10 @@ class Link:
             return row and row["id"] == sid and contacts.policy(row).returns_files
 
         for item in files:
-            await self.send(peer, "", False, can_upload, attachment=item)
+            ack = await self.send(peer, "", False, can_upload, attachment=item)
+            if not ack or str(ack) == "0":
+                raise ValueError("No attachment receipt")
+            trace.data.setdefault("file_acks", []).append(str(ack))
             trace.data["files_confirmed"] += 1
             trace.stamp("first_ack")
         trace.stamp("sent")

@@ -19,6 +19,13 @@ def result(response):
     return data["data"]
 
 
+def message_id(receipt):
+    mid = receipt.get("message_id") if isinstance(receipt, dict) else None
+    if not re.fullmatch(r"-?[1-9][0-9]*", str(mid)):
+        raise ValueError("No delivery receipt")
+    return mid
+
+
 async def verify_account(client, account):
     login = result(await client.post("/get_login_info", json={}))
     status.update(checked=time.time(), matched=str(login["user_id"]) == account)
@@ -49,9 +56,7 @@ async def send_text(client, account, scene, peer, text, *, authorize):
             },
         )
     )
-    if receipt.get("message_id") is None:
-        raise ValueError("No delivery receipt")
-    return receipt["message_id"]
+    return message_id(receipt)
 
 
 # QQ displays literal text. Keep code, URLs and emoticons intact.
@@ -98,6 +103,7 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
         if ack is None:
             return False
         trace.data.setdefault("acks", []).append(ack)
+        trace.data.setdefault("spans", []).append([confirmed + (2 if confirmed else 0), len(part)])
         trace.stamp("first_ack")
         # SQLite substr counts code points, including one per emoji.
         confirmed += len(part) + (2 if confirmed else 0)
@@ -113,11 +119,13 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
 
         for item in files:
             with attachment_stream(item) as body:
-                await upload_to(
+                receipt = await upload_to(
                     binding.contact()["id"],
                     UploadFile(body, filename=item["name"]),
                     authorize=still_sending, task=binding.guest,
                 )
+            if receipt and receipt.get("message_id"):
+                trace.data.setdefault("file_acks", []).append(str(receipt["message_id"]))
             trace.data["files_confirmed"] += 1
             trace.stamp("first_ack")
     if sticker:

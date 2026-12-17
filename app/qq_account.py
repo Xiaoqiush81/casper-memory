@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import qq
 from .db import database
+from .qq_delivery import message_id
 from .qq_media import encoded_image
 from .services.attachments import (
     MAX_UPLOAD_BYTES,
@@ -127,7 +128,8 @@ async def upload_to(sid, file, *, authorize=None, task=False):
     binary = suffix in BINARY and authorize is not None
     if suffix not in TYPES and not binary:
         raise HTTPException(400, "不支持的附件类型")
-    image = not binary and TYPES[suffix].startswith("image/")
+    voice = not binary and TYPES[suffix].startswith("audio/")
+    image = not binary and TYPES[suffix].startswith(("image/", "audio/"))
     recipient = upload_target(owner, sid, image, task)
     _, scene, peer = recipient
     scope = "group" if scene == "group" else "private"
@@ -138,12 +140,17 @@ async def upload_to(sid, file, *, authorize=None, task=False):
     try:
         async with changing, connection() as client:
             with TemporaryDirectory() as folder:
-                if image:
+                if voice:
+                    import base64
+                    endpoint = "/send_" + scope + "_msg"
+                    encoded = base64.b64encode(body).decode("ascii")
+                    target["message"] = [{"type": "record", "data": {"file": "base64://" + encoded}}]
+                elif image:
                     endpoint = "/send_" + scope + "_msg"
                     encoded = await asyncio.to_thread(encoded_image, body)
                     target["message"] = [{"type": "image", "data": {"file": encoded}}]
                 else:
-                    if not binary:
+                    if not binary and not TYPES[suffix].startswith("video/"):
                         body.decode("utf-8-sig")
                     endpoint = "/upload_" + scope + "_file"
                     path = Path(folder) / ("file" + suffix)
@@ -156,9 +163,11 @@ async def upload_to(sid, file, *, authorize=None, task=False):
                             raise HTTPException(409, "发送权限已变化")
                 if upload_target(owner, sid, image, task) != recipient:
                     raise HTTPException(409, "联系人已变化，请重新选择")
-                qq.result(await client.post(endpoint, json=target))
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        raise HTTPException(409, "附件无效或发送结果未知，请核对后再试") from exc
+                receipt = qq.result(await client.post(endpoint, json=target))
+                if image:
+                    return {"ok": True, "message_id": message_id(receipt)}
+    except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(409, "附件无效或发送结果未知，请先核对，勿重复发送") from exc
     return {"ok": True}
 
 

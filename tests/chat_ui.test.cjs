@@ -16,6 +16,7 @@ for (const fails of [false, true]) {
     const frames = new Map();
     const synced = [];
     const context = {
+      mic: {getAttribute() {return "false"}}, next: {}, queued: null, resetNext() {},
       pageRequest: 1, syncMessages: async id => synced.push(id),
       state: { currentId: 'original', attachments: [] },
       elements: { input: { value: 'hello', focus() {} }, send: {}, attach: {}, model: {} },

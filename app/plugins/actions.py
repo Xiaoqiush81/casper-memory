@@ -29,6 +29,8 @@ class Result:
     text: str
     attachments: tuple[Attachment, ...] = ()
     kind: Literal["rejected", "reply", "invoked", "data"] = "rejected"
+    # Visual evidence for the model only. Never publish as an outgoing attachment.
+    vision: tuple[str, ...] = ()
 
     @classmethod
     def with_attachment(cls, text, asset, target, preview=False):
@@ -152,23 +154,28 @@ class Lookup:
 
     def handle(self, params, thread):
         ok, text = False, "无效查询。"
+        media = []
         if params.get("threadId") == thread and params.get("tool") == self.name:
             try:
                 args = self.action.parameters.model_validate(params.get("arguments")).model_dump(exclude_unset=True)
                 future = asyncio.run_coroutine_threadsafe(invoke(self.action, self.request_id, args), self.loop)
                 result = future.result(timeout=35)
                 ok, text = result.kind == "data", result.text[:5600]
+                if ok and result.vision:
+                    from ..services.attachments import image_data_url
+                    media = [{"type": "inputImage", "imageUrl": image_data_url(key)} for key in result.vision]
             except ValidationError:
                 text = "查询参数不完整，请核对。"
             except TimeoutError:
                 future.cancel()
                 text = "查询超时。"
-        return {"success": ok, "contentItems": [{"type": "inputText", "text": text}]}
+        return {"success": ok, "contentItems": [{"type": "inputText", "text": text}, *media]}
 
 
 async def resolve(offered, selected, request_id, compose, *, native=False):
     """Expand only selected tools. Read results live for this turn, never in chat history."""
     notes = []
+    vision = ()
     groups = {name.partition(".")[0] for name in selected}
     browsing = {name.partition(".")[0] for name, action in selected.items() if action.lookup}
     selected = {k: a for k, a in offered.items()
@@ -180,12 +187,14 @@ async def resolve(offered, selected, request_id, compose, *, native=False):
             evidence = "刚才的查询数据，只作参考。按原请求继续或用 skip 回答。\n" + "\n".join(notes[-2:])
         token = lookups.set(tools)
         try:
-            answer = await compose(guidance(selected, native=native), evidence)
+            extra = {"vision": vision} if vision else {}
+            answer = await compose(guidance(selected, native=native), evidence, **extra)
         finally:
             lookups.reset(token)
         result = await dispatch(selected, request_id, answer)
         if result.kind != "data":
             return result
+        vision = result.vision
         notes.append(answer[:500] + "\n" + result.text[:5600])
     return Result("已经查了多页，还没定位到目标，未执行修改。")
 
@@ -226,6 +235,8 @@ async def dispatch(actions, request_id, answer) -> Result:
             except ValidationError:
                 return Result("参数不完整或格式不对，未执行。")
         calls[name] = args
+    if len(calls) > 1 and "voice.note" in calls:
+        return Result("语音需要单独回复，本次未执行。")
     if len(calls) > 1 and any(actions[n].lookup for n in calls):
         return Result("查询请单独执行，再决定后续操作。")
     results = [
@@ -235,6 +246,7 @@ async def dispatch(actions, request_id, answer) -> Result:
         "\n".join(r.text for r in results),
         tuple(item for r in results for item in r.attachments),
         kind="data" if results[0].kind == "data" else "invoked",
+        vision=results[0].vision,
     )
 
 

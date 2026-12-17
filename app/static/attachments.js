@@ -50,22 +50,88 @@ export function initAttachments({ state, elements }) {
 
   $("#attachButton").addEventListener("click", () => $("#attachmentInput").click());
   $("#attachmentInput").addEventListener("change", async (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    await upload(files);
+  });
+
+  async function upload(files, chat = state.currentId) {
     const button = $("#attachButton");
+    if (elements.send.disabled) return toast("请等当前消息处理完再加附件");
     button.disabled = true;
     elements.send.disabled = true;
     try {
-      for (const file of event.target.files) {
+      for (const file of files) {
         if (state.attachments.length >= state.maxFiles) throw new Error(`每轮最多 ${state.maxFiles} 个附件`);
         const form = new FormData();
         form.append("file", file);
         const item = await api("/api/attachments", { method: "POST", body: form });
+        if (chat !== state.currentId) throw new Error("已切换对话，附件没有发送。");
         if (!state.attachments.some((value) => value.id === item.id)) state.attachments.push(item);
         renderAttachments();
         if (item.reused) toast("已复用本地附件，不重复保存");
       }
     } catch (error) { toast(error.message); }
-    finally { button.disabled = false; elements.send.disabled = false; event.target.value = ""; }
-  });
+    finally { button.disabled = false; elements.send.disabled = false; }
+  }
+
+  const mic = $("#voiceNote");
+  let recorder;
+  if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+    mic.hidden = false;
+    mic.onclick = async () => {
+      if (recorder) {
+        if (recorder.state === "recording") recorder.stop();
+        return;
+      }
+      mic.disabled = true;
+      let stream;
+      const stop = () => stream?.getTracks().forEach(track => track.stop());
+      try {
+        const status = await api("/api/plugins");
+        if (!status.voice?.listen || !status.tools.some(t => t.id === "voice" && t.enabled))
+          throw new Error("请在插件管理里查看语音转写配置。也可以直接上传音频。");
+        if (state.attachments.length >= state.maxFiles) throw new Error("请先发送本轮附件");
+        const chat = state.currentId;
+        stream = await navigator.mediaDevices.getUserMedia({audio:true});
+        const type = ["audio/mp4", "audio/webm", "audio/ogg"].find(t => MediaRecorder.isTypeSupported(t));
+        if (!type) throw new Error("浏览器不支持录音，请上传音频文件。");
+        if (elements.send.disabled || chat !== state.currentId) { stop(); return; }
+        const rec = new MediaRecorder(stream, {mimeType:type});
+        const chunks = [];
+        let size = 0;
+        const cancel = () => {
+          chunks.length = 0;
+          rec.ondataavailable = null;
+          if (rec.state === "recording") rec.stop();
+          stop();
+        };
+        rec.ondataavailable = e => {
+          size += e.data.size;
+          if (size > 16 * 1024 * 1024) { cancel(); toast("录音超过 16 MB，已停止"); }
+          else if (e.data.size) chunks.push(e.data);
+        };
+        rec.onerror = cancel;
+        rec.onstop = async () => {
+          stop();
+          window.removeEventListener("pagehide", cancel);
+          recorder = null;
+          mic.textContent = "录语音";
+          mic.setAttribute("aria-pressed", "false");
+          if (!chunks.length) return;
+          if (state.currentId !== chat) return toast("已切换对话，录音没有附加。");
+          const ext = type === "audio/mp4" ? "m4a" : type.split("/")[1];
+          await upload([new File(chunks, "语音." + ext, {type})]);
+        };
+        rec.start(1000);
+        recorder = rec;
+        window.addEventListener("pagehide", cancel, {once:true});
+        mic.textContent = "结束录音";
+        mic.setAttribute("aria-pressed", "true");
+      } catch (error) { stop(); toast(error.message); }
+      finally { mic.disabled = false; }
+    };
+  }
 
 
   function appendAttachments(article, attachments) {
@@ -80,6 +146,20 @@ export function initAttachments({ state, elements }) {
         continue;
       }
       if (item.media_type.startsWith("image/")) article.append(attachmentPreview(item));
+      if (item.media_type.startsWith("audio/")) {
+        const play = historyButton("播放语音", async () => {
+          const blob = await api("/api/attachments/" + item.id, {responseType:"blob"});
+          if (!play.isConnected) return;
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.style.maxWidth = "100%";
+          audio.src = URL.createObjectURL(blob);
+          audio.onloadeddata = audio.onerror = () => URL.revokeObjectURL(audio.src);
+          play.replaceWith(audio);
+          audio.play().catch(() => {});
+        });
+        article.append(play);
+      }
       const row = document.createElement("div");
       row.className = "message-actions";
       const button = historyButton(`重新附带：${item.name}`, async () => {

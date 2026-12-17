@@ -1,7 +1,7 @@
 import { initBubbleMenu } from "./bubble_menu.js?v=128";
 import { $, api, toast, historyButton } from "./ui.js";
 import { frameQueue } from "./frame_queue.js";
-import { initAttachments } from "./attachments.js?v=133";
+import { initAttachments } from "./attachments.js?v=147";
 import { initMessageView, renderContent } from "./message_view.js?v=128";
 
 export function initChat({ state, elements, loadConversations, createConversation, loadBilling, reviewCandidates }) {
@@ -60,10 +60,32 @@ export function initChat({ state, elements, loadConversations, createConversatio
       else $("#editNote").textContent = error.message;
     }
   }
+  const next = $("#sendNext");
+  const mic = $("#voiceNote");
+  let queued = null;
+  function resetNext() {
+    queued = null;
+    next.hidden = true;
+    next.textContent = "下轮发送";
+  }
+  next.onclick = () => {
+    if (queued) {
+      resetNext();
+      next.hidden = false;
+    } else if (elements.input.value.trim()) {
+      queued = {chat: state.currentId, text: elements.input.value};
+      next.textContent = "取消下轮发送";
+      toast("回复结束后发送，编辑或切换窗口会取消");
+    } else toast("先在输入框写下补充的话");
+  };
+  elements.input.addEventListener("input", () => {
+    if (queued) next.click();
+  });
   let pageRequest = 0;
   async function reloadMessages(conversationId, page) {
     $("#bubbleMenu").close();
     editor.close();
+    resetNext();
     pageRequest++;
     state.pending = false;
     syncReplyMode();
@@ -144,7 +166,9 @@ export function initChat({ state, elements, loadConversations, createConversatio
   async function sendMessage(event, generate = false) {
     event.preventDefault();
     if (elements.send.disabled) return;
-    const message = elements.input.value.trim();
+    if (mic.getAttribute("aria-pressed") === "true") return toast("请先结束录音");
+    const message = elements.input.value.trim() || (!generate && state.attachments.length
+      ? (state.attachments.every(a => a.media_type.startsWith("audio/")) ? "[语音]" : "[附件]") : "");
     if (!generate && !message) return;
     if (generate && (message || state.attachments.length)) return toast("请先发送输入框里的内容，再开始生成");
     if (!state.currentId) {
@@ -172,6 +196,9 @@ export function initChat({ state, elements, loadConversations, createConversatio
     }
     elements.send.disabled = true;
     elements.send.ariaBusy = "true";
+    mic.disabled = true;
+    next.hidden = queue;
+    let completed = false;
     elements.attach.disabled = true;
     let preview, output;
     const list = elements.messages;
@@ -227,6 +254,7 @@ export function initChat({ state, elements, loadConversations, createConversatio
           memories: result.memories, model: result.model, usage: result.usage, stats: result.context_stats,
         });
         messageActions(reply, result.message);
+        completed = true;
         if (readingAt !== null) list.scrollTop = readingAt;
       }
       loadConversations().catch(error => toast(error.message));
@@ -251,8 +279,12 @@ export function initChat({ state, elements, loadConversations, createConversatio
       stream.cancel();
       elements.send.disabled = false;
       elements.send.ariaBusy = "false";
+      mic.disabled = false;
+      const sendNext = completed && sameView() && queued?.chat === conversationId && queued.text === elements.input.value;
+      resetNext();
       elements.attach.disabled = false;
-      if (sameView()) elements.input.focus();
+      if (sendNext) $("#composer").requestSubmit();
+      else if (sameView()) elements.input.focus();
       else if (state.currentId) syncMessages(state.currentId).catch(error => toast(error.message));
     }
   }

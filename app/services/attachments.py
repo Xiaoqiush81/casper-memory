@@ -11,7 +11,9 @@ from pathlib import Path
 from ..config import get_settings
 from ..db import database
 
-TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+AUDIO = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
+         '.m4a': 'audio/mp4', '.webm': 'audio/webm', '.wav': 'audio/wav'}
+TYPES = {**AUDIO, '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
          '.webp': 'image/webp', '.gif': 'image/gif', '.txt': 'text/plain', '.md': 'text/markdown',
          '.json': 'application/json', '.csv': 'text/csv'}
 MAX_UPLOAD_BYTES = 16 * 1024 * 1024
@@ -66,10 +68,12 @@ def save_attachment(stream, filename: str, *, generated=False) -> dict:
     if generated and not media_type:
         media_type = BINARY.get(Path(name).suffix.lower())
     if media_type is None:
-        raise ValueError('目前支持 PNG/JPEG/WebP 和 UTF-8 TXT/MD/JSON/CSV 文件')
+        raise ValueError('支持图片、语音、MP4 和 UTF-8 TXT/MD/JSON/CSV 文件')
     content = stream.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise ValueError('单个附件最多 16 MB')
+    if media_type == "video/mp4" and content[4:8] != b"ftyp":
+        raise ValueError("不是有效的 MP4 文件")
     identifier = hashlib.sha256(content).hexdigest()
     with database() as db:
         existing = db.execute('SELECT id, name, media_type, size FROM attachments WHERE id = ?', (identifier,)).fetchone()
@@ -79,7 +83,7 @@ def save_attachment(stream, filename: str, *, generated=False) -> dict:
             return {**dict(existing), "name": name, "media_type": media_type}
         return {**dict(existing), 'reused': True}
     text = None
-    if not media_type.startswith('image/') and media_type not in BINARY.values():
+    if not media_type.startswith(('image/', 'audio/', 'video/')) and media_type not in BINARY.values():
         try:
             text = content.decode('utf-8-sig')
         except UnicodeDecodeError as error:

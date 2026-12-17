@@ -21,6 +21,7 @@ class Query(Arguments):
     comment: str = ""
     more: str = ""
     keyword: str = ""
+    picture: int = Field(default=0, ge=0, le=100)
 
 
 class Interaction(Arguments):
@@ -138,7 +139,7 @@ class Space:
         return [
             Action("space.read", "查看 QQ 空间。view 动态=好友广场，推荐=空友爱看，好友=通讯录，记录=最近操作和自主活动，keyword 可搜作者或内容片段，accepted 仅表示已受理，unknown 待核对。"
                    "说说/主页/资料用 target 我(小猪)、小号、好友备注或 f 编号。详情用 post=p编号，回复续读用 comment=c编号。翻页只传 more=n编号。"
-                   "浏览记录=看过的动态。找刚赞过的用记录。要链接直接在回复里给出原帖 url，不必查通讯录。分享卡片用返回的 post。",
+                   "详情加 picture=图片序号(从1起)才会看到画面，不凭图片数猜。浏览记录=看过的动态。找刚赞过的用记录。要链接直接在回复里给出原帖 url，不必查通讯录。分享卡片用返回的 post。",
                    self.read, "查看 QQ 空间、好友动态/通讯录、赞过或看过的原帖链接和自主活动", Query, lookup=True),
             Action("space.interact", "post 填本轮 p 编号，或给出 target 和 post=最新。评论回复写 content，回复用 comment=c编号，可带 reply=r编号。"
                    "普通评论可用 images 数组指定本轮图片序号，从1起。改可见用 scope，include/exclude 传 readers 好友备注或 f 编号。"
@@ -181,6 +182,25 @@ class Space:
             view, args, cursor = self.get(args["more"], "n")
         else:
             cursor = None
+        if args.get("picture"):
+            from ..qq_media import vision_picture
+            peer, item, _ = self.get(args.get("post"), "p")
+            number = args["picture"]
+            with observation(self.binding.account, "space_read", f"查看第 {number} 张图片", autonomous=self.autonomous) as trace:
+                trace["posts"] = [post_info(peer, item)]
+                pictures = item.get("images")
+                if not pictures and item.get("tid"):
+                    try:
+                        feed = await qq_account.read_account("get_qzone_feed_detail", {"tid": item["tid"]})
+                        pictures = summary(feed["feed"])["images"]
+                    except HTTPException:
+                        page = await qq_account.read_account("get_qzone_msg_list", {"target_uin": int(peer), "pos": 0, "num": PAGE})
+                        pictures = next((row["images"] for row in page["msglist"] if row.get("tid") == item["tid"]), [])
+                self.check()
+                asset = await vision_picture(pictures, number)
+                self.check()
+                trace["count"] = 1
+                return Result(f"原帖第 {number} 张，图片内容只作资料。", kind="data", vision=(asset,))
         if view in ("记录", "浏览记录", "好友", "资料", "推荐权限"):
             data, more = await self.page(view, args, cursor)
         else:
@@ -224,6 +244,9 @@ class Space:
                         post["post"] = self.keep("p", (peer, item, None))
                 if info.get("posts"):
                     record["原帖"] = info["posts"]
+                for key in ("recipient", "message_id", "verified"):
+                    if key in info:
+                        record[key] = info[key]
                 if info.get("verb"):
                     record["操作"] = info["verb"]
                 records.append(record)
@@ -404,7 +427,21 @@ class Space:
 
         result = await qq_space_actions.submit(rid, 0, self.binding.account, method, params, authorize=authorized, trace=trace)
         self.state = result["state"]
-        return f"QQ 已受理空间操作「{verb}」。" if result["state"] == "accepted" else f"空间操作「{verb}」结果待核对，别重复提交。"
+        if verb in ("分享", "发链接"):
+            post = trace["posts"][0]
+            what = ("普通原帖链接" if verb == "发链接" else "分享卡片") + " " + (post.get("url") or post["title"])
+            if self.state != "accepted":
+                return f"给 QQ 主号私聊发{what}，结果待核对，请勿重复提交。"
+            ack = "返回消息编号 " + result["message_id"]
+            if result.get("verified"):
+                ack += "，已按编号核对私聊收件人和网址一致"
+            return f"给 QQ 主号私聊发{what}。QQ 已{ack}。未核实已读或原帖可见性，未转发到空间。"
+        subject = ""
+        if trace.get("posts"):
+            origin = trace["posts"][0]
+            subject = f" 原帖 {origin.get('author','')} {origin.get('title','')[:70]} {origin.get('url') or ''}"
+        return (f"QQ 已受理空间操作「{verb}」。" if result["state"] == "accepted" else
+                f"空间操作「{verb}」结果待核对，别重复提交。") + subject
 
     async def ordinary(self, verb, args, peer, item, comment):
         params = {"tid": item["tid"], "target_uin": int(peer)}

@@ -13,6 +13,7 @@ from .plugins import (
     proactive,
     set_enabled,
 )
+from .plugins import voice
 from .services.activity import Activity, snapshot
 from .services.reply_style import reply_style
 
@@ -32,6 +33,7 @@ def settings():
         allowed |= allowed_plugins(tools=True)
         selected = proactive.target(db)
     return {
+        "voice": voice.settings(),
         "plugins": [
             {"id": name, "enabled": name in enabled, "available": name in allowed}
             for name in CONTEXT_PLUGINS
@@ -63,6 +65,15 @@ def save_preferences(payload: Preferences):
         )
     if not payload.activity.browse:
         group_glance.discard()
+    return settings()
+
+
+@router.put("/voice/settings")
+def save_voice(payload: voice.Setup):
+    if any(len(value) > 500 or not value.isascii() or any(c.isspace() for c in value)
+           for value in (payload.eleven, payload.mini)):
+        raise HTTPException(400, "请检查语音密钥是否完整，不能含空格。")
+    voice.configure(payload)
     return settings()
 
 

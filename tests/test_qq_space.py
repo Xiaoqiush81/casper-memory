@@ -140,7 +140,7 @@ def scoped(tmp_path, monkeypatch, protocol):
 
         action = req.url.path[1:]
         payload = json.loads(req.content)
-        if action not in data:
+        if action not in data or action == "send_private_msg":
             sent.append((action, payload))
             if action == "unlike_qzone":
                 raise httpx.ReadTimeout("unknown")
@@ -1333,7 +1333,18 @@ def test_like_can_be_shared_from_a_later_turn(owner_chat, scoped):
     assert [r[0] for r in sent] == ["like_qzone", "send_private_msg"]
     assert sent[-1][1]["user_id"] == int(binding.peer)
     assert "only-for-qq" not in str(read_logs(binding.account))
-    asyncio.run(later.write("url", {"verb":"发链接","post":post}))
+    data["send_private_msg"] = {"message_id": 0}
+    uncertain = asyncio.run(later.write("missing-id", {"verb":"发链接","post":post}))
+    assert "结果待核对" in uncertain
+    data["send_private_msg"] = {"message_id": -902}
+    data["get_msg"] = {"message_id": -902, "message_type": "private", "user_id": int(binding.account),
+                       "target_id": int(binding.peer), "message": [{"type":"text", "data":{
+                       "text":f"https://user.qzone.qq.com/10008/mood/{tid}"}}]}
+    receipt = asyncio.run(later.write("url", {"verb":"发链接","post":post}))
+    url = f"https://user.qzone.qq.com/10008/mood/{tid}"
+    assert "已按编号核对" in receipt and url in receipt and "主号" in receipt and "-902" in receipt
+    assert qq.owner_quote(binding, "-902") == url
+    assert "-902" in asyncio.run(later.read("audit", {"view":"记录","keyword":"发链接"})).text
     assert sent[-1] == ("send_private_msg", {"user_id":10002, "message":[
         {"type":"text", "data":{"text":f"https://user.qzone.qq.com/10008/mood/{tid}"}}]})
 

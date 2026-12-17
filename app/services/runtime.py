@@ -141,6 +141,15 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         action_active = lambda db: True
     from .contacts import delegated
     explicit = delegated(content)
+    for note in attachments:
+        if note["media_type"].startswith("audio/"):
+            from ..plugins.voice import transcribe
+            from .attachments import attachment_path
+            try:
+                transcript = await transcribe(await asyncio.to_thread(attachment_path(note["id"]).read_bytes), note["name"])
+            except ValueError as error:
+                transcript = f"未听到内容，{error}"
+            content += "\n[语音转写] " + transcript
     offered = {}
     if action_active and not explicit and delivery.actions:
         offered = actions.offers(
@@ -250,11 +259,13 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         if selected:
             turn_metrics.stamp("selected")
             # Only the names cross from the full chat. Compose outbound data without recall or workers.
-            async def compose(instructions, evidence):
+            async def compose(instructions, evidence, *, vision=()):
                 check_budget(settings)
                 isolated = action_context(history, images, instructions)
                 if evidence:
                     isolated.history[:] = followup_history(isolated.history, instructions, evidence)
+                if vision:
+                    isolated.history[-1]["images"] = list(vision)
                 composed = await generate_supervised_reply(
                     settings, isolated.history, isolated.system, worker_mode="disabled",
                     worker=worker, explicit=False, on_reply=_track_reply, lookup=None,
@@ -269,7 +280,10 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
             tool_media = receipt.attachments
         operation_result = receipt.text if receipt else "这次没有执行。请说明要直接完成的操作。"
         answer, breaks, caption = operation_result, [], ""
-        if receipt and receipt.kind == "reply":
+        if tool_media and len(tool_media) == 1 and tool_media[0].target == "voice":
+            # Text and audio are a single answer. Delivery confirms the attachment later.
+            operation_result = None
+        elif receipt and receipt.kind == "reply":
             operation_result = None
         elif receipt and receipt.kind == "invoked":
             with _stage("回应操作结果"):

@@ -10,9 +10,9 @@ from ..services.context_budget import ContextParts
 CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal", "life": ".life"}
 
 
-ACTION_PLUGINS = {"images": ".image", "bots": ".bot_message"}
+ACTION_PLUGINS = {"images": ".image", "bots": ".bot_message", "voice": ".voice"}
 if HAS_QQ:
-    ACTION_PLUGINS.update(space=".space_post", account=".qq_actions")
+    ACTION_PLUGINS.update(space=".space_post", account=".qq_actions", snow=".snow")
 
 
 def allowed_plugins(*, tools=False):

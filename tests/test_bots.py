@@ -330,8 +330,8 @@ def test_forward_stops_if_owner_session_disabled_before_attachment(bot, monkeypa
 
         monkeypatch.setattr(bot.adapter, "send", disable_after_text)
         menu = actions.offers("转发", [], lambda db: True, files=[{"id": "test"}])
-        with pytest.raises(ValueError, match="Binding changed"):
-            await menu["telegram.send"].execute("one", {"text": "测试", "attach": True})
+        receipt = await menu["telegram.send"].execute("one", {"text": "测试", "attach": True})
+        assert "已发到绑定" in receipt and "后续已停止" in receipt
         assert bot.adapter.sent[1:] == [("12345", "测试", False)]
 
     asyncio.run(check())
@@ -387,6 +387,7 @@ def test_file_delivery(bot, monkeypatch):
     async def upload(peer, item):
         assert peer == "12345"
         uploads.append(attachment_path(item["id"]))
+        return len(uploads)
 
     async def check():
         await pair(bot)

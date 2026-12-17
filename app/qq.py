@@ -91,6 +91,8 @@ def route(binding, event):
         elif kind == "reply":
             quote = str(data.get("id", ""))
             body.append("[引用消息 " + (quote if quote.lstrip("-").isdigit() else "?") + "]")
+        elif kind == "json":
+            body.append(qq_media.card_text(data.get("data")))
         elif kind == "mface":
             body.append(
                 "[商城表情 " + str(data.get("text") or data.get("summary") or "未命名")[:60] + "]"
@@ -292,13 +294,21 @@ def owner_quote(binding, remote):
     # Never resolve cross-chat references or stale/ambiguous QQ message IDs.
     with database() as db:
         rows = db.execute(
-            """SELECT DISTINCT m.id,substr(m.content,1,800) body FROM qq_events e
+            """SELECT DISTINCT m.id,CASE WHEN e.event_id<>? AND segment.key IS NOT NULL
+                THEN substr(m.content,1+json_extract(segment.value,'$[0]'),min(800,json_extract(segment.value,'$[1]')))
+                ELSE substr(m.content,1,800) END body FROM qq_events e
+            LEFT JOIN json_each(e.details,'$.spans') segment
+                ON CAST(json_extract(e.details,'$.acks['||segment.key||']') AS TEXT)=?
             JOIN visible_messages m ON m.conversation_id=e.chat
             AND m.id=CASE WHEN e.event_id=? THEN json_extract(e.details,'$.user_id')
                 WHEN EXISTS (SELECT 1 FROM json_each(e.details,'$.acks') a WHERE CAST(a.value AS TEXT)=?)
                 THEN json_extract(e.details,'$.reply_id') END
-            WHERE e.account=? AND e.peer=? AND e.chat=? LIMIT 2""",
-            (remote, remote, binding.account, binding.peer, binding.chat),
+            WHERE e.account=? AND e.peer=? AND e.chat=?
+            UNION ALL SELECT request_id, json_extract(details,'$.posts[0].url')
+              FROM qq_space_actions WHERE account=? AND json_extract(details,'$.peer')=?
+              AND json_extract(details,'$.message_id')=? AND state='accepted' LIMIT 2""",
+            (remote, remote, remote, remote, binding.account, binding.peer, binding.chat,
+             binding.account, binding.peer, remote),
         ).fetchall()
     return rows[0]["body"] if len(rows) == 1 else None
 
@@ -709,6 +719,10 @@ async def listen(*, http_port=3000, ws_port=3001):
                                 event = json.loads(raw)
                                 if isinstance(event, dict) and event.get("post_type") == "notice":
                                     recall_notice(event, account)
+                                    continue
+                                if isinstance(event, dict) and event.get("post_type") == "request":
+                                    from .plugins.snow import remember_request
+                                    remember_request(event, account)
                                     continue
                                 incoming = route(binding, event)
                             except (ValueError, RecursionError):

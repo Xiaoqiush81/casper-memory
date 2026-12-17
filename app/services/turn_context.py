@@ -97,7 +97,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         daily = daily_excerpt(conversation_id, history[-1]["id"])
         parts.fit("日常近况", daily, lambda items: "另一端较新的对话，只在话题相关时参考。\n" + history_context(reversed(items), conversation_id))
     attachment_chars = 0
-    text_files = [item for item in attachments if not item["media_type"].startswith("image/")]
+    text_files = [item for item in attachments if not item["media_type"].startswith(("image/", "audio/", "video/"))]
     sent = 0
     for item in text_files:
         excerpt, size = relevant_text(item["id"], content, 6000 // len(text_files))
