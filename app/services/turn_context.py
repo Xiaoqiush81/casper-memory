@@ -14,7 +14,7 @@ from .context_budget import (
     estimate_tokens,
     reference_budget,
 )
-from .continuity import exchange, handoff_text, lookup_history
+from .continuity import daily_excerpt, exchange, handoff_text, lookup_history
 from .memory import (
     core_memory_context,
     load_core_memories,
@@ -53,31 +53,36 @@ def action_context(history, images, instructions):
     return TurnContext(current, instructions, [], stats, None)
 
 
-def build_system_context(core_memories: list[dict], project_instructions: str) -> str:
+def build_system_context(core_memories: list[dict], project_instructions: str, *, greeting=False) -> str:
     sections = [
         subject_context(),
         "Never claim a memory beyond the reviewed state supplied here. Do not create, update, or activate long-term memories in your reply.",
         "历史里的提问不等于双方约定。用户首次告知的内容按新信息理解，没有依据时不要判对错或擅自改动。历史原话可能已过时。冲突时以用户当前明确纠正为先，其次用已审核记忆，不把旧说法当现状。",
         ("操作事实以本窗口最近相关的系统操作回执为准，助手旧说法不算凭证。分清操作账号和查看者，未核实的结果不推断成败。"
         "追问不代表重做。问怎么看时简短说明查看路径和限制，说完就停，不追加道歉、自责或检讨。"),
-        CHAT_MEMORY,
+        "" if greeting else CHAT_MEMORY,
         core_memory_context(core_memories),
         project_instructions,
     ]
     return "\n\n".join(filter(None, sections))
 
 
-def prepare_context(conversation_id, content, history, attachments, images, settings, guidance="") -> TurnContext:
+def prepare_context(conversation_id, content, history, attachments, images, settings, guidance="", *, greeting=False) -> TurnContext:
     core_memories = bounded_core_memories(load_core_memories())
     core_ids = {item["id"] for item in core_memories}
-    system = build_system_context(core_memories, project_context(conversation_id)) + guidance
+    system = build_system_context(core_memories, project_context(conversation_id), greeting=greeting) + guidance
     remaining = reference_budget(history, system)
-    query, history_query, resume = retrieval_queries(content, history)
+    if greeting:
+        last = next((m["content"] for m in reversed(history[:-1]) if m["role"] == "user"), "")
+        query, history_query, _ = retrieval_queries(last, history[:-1])
+        resume = False
+    else:
+        query, history_query, resume = retrieval_queries(content, history)
     recalled_memories = bounded_memories(
         retrieve_active_memories(query, limit=5, exclude_ids=core_ids)
     )
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    handoff = exchange(conversation_id)
+    handoff = [] if greeting else exchange(conversation_id)
     cross_excerpts = []
     if history_query and not handoff:
         cross_excerpts = search_history(history_query, conversation_id, known=known, automatic=True)
@@ -85,7 +90,12 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     if len(history) == 1 and resume and not handoff:
         opening = opening_history(conversation_id, known)
     parts = ContextParts(remaining)
+    if greeting:
+        parts.boundary = "\n\n[自主问候任务，没有新用户消息]\n"
     parts.fit("接续", handoff, lambda items: handoff_text(items, conversation_id))
+    if not handoff:
+        daily = daily_excerpt(conversation_id, history[-1]["id"])
+        parts.fit("日常近况", daily, lambda items: "另一端较新的对话，只在话题相关时参考。\n" + history_context(reversed(items), conversation_id))
     attachment_chars = 0
     text_files = [item for item in attachments if not item["media_type"].startswith("image/")]
     sent = 0
@@ -101,6 +111,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     parts.fit("跨窗", cross_excerpts, lambda items: history_context(items, conversation_id))
     parts.fit("开场近况", opening, lambda items: "新窗口近况，可能已完成，不主动续做旧任务。\n" + history_context(items, conversation_id))
     context_stats = {
+        **({"handoff_anchor": handoff[0]["id"]} if handoff else {}),
         "parts": parts.reports,
         "semantic_recall": any("semantic_score" in item for item in recalled_memories),
         "attachment_chars_available": attachment_chars,
@@ -117,10 +128,11 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     spare = stats["text_token_budget"] - stats["estimated_text_tokens"]
     parts.remaining = spare if parts.texts else spare - estimate_tokens(parts.header + parts.boundary)
     cursor = history[0]["id"]
-    context_stats["history_start"] = cursor
+    if not greeting:
+        context_stats["history_start"] = cursor
     displaced = stats["history_chars_available"] - stats["history_chars_sent"]
     # Don't let an inferred topic drown out the latest decision on “继续”.
-    context_stats["plugins"] = add_context_parts(
+    context_stats["plugins"] = {} if greeting else add_context_parts(
         parts, conversation_id, cursor, history_query, displaced,
         current={**history[-1], "resume_timeline": resume, "handoff": bool(handoff),
                  "cross": {s for part in parts.reports if part["label"] == "跨窗" for s in part["sources"]},
@@ -152,4 +164,4 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         parts.reports.append(part.metadata())
         return part.text
 
-    return TurnContext(history, system, [*core_memories, *recalled_memories], context_stats, lookup)
+    return TurnContext(history, system, [*core_memories, *recalled_memories], context_stats, None if greeting else lookup)

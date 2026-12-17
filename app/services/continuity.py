@@ -1,4 +1,7 @@
 """Read a bounded handoff at a visible message, without copying a transcript."""
+import json
+import time
+
 from ..db import database
 from .channels import DELIVERY, HANDOFF, platform
 from .context_budget import ContextPart
@@ -28,10 +31,52 @@ def choices(db, chat):
             for r in rows if DELIVERY[kind := platform(r["account"])].handoff]
 
 
-def selection(chat, anchor=None):
+def daily_chat(db):
+    row = db.execute("""SELECT c.id FROM web_conversations c JOIN runtime_preferences r
+        ON r.key='daily_chat' AND r.value=c.id WHERE c.source='local'""").fetchone()
+    return row[0] if row else None
+
+
+def daily_excerpt(chat, current_id):
+    """Only bridge fresh exchanges between the daily window and bound owner chats."""
+    with database() as db:
+        daily = daily_chat(db)
+        if not daily or (chat != daily and not db.execute(
+            "SELECT 1 FROM channel_sessions WHERE chat=?", (chat,)
+        ).fetchone()):
+            return []
+        scope, params = history_scope(db, chat, channels=True)
+        if "owners" not in params:
+            return []
+        if chat == daily:
+            if not db.execute("SELECT cross_recall FROM web_conversations WHERE id=?", (chat,)).fetchone()[0]:
+                return []
+            source = "c.id IN (SELECT value FROM json_each(:owners))"
+        elif chat in json.loads(params["owners"]):
+            source = "c.id=:daily"
+        else:
+            return []
+        row = db.execute(f"""SELECT m.id FROM visible_messages m JOIN active_conversations c
+            ON c.id=m.conversation_id WHERE ({scope}) AND {source} AND m.role='assistant'
+            AND m.created_at > max(:since, COALESCE((SELECT MAX(created_at) FROM visible_messages
+                WHERE conversation_id=:chat AND id<>:current AND role IN ('user','assistant')),0))
+            ORDER BY m.created_at DESC,m.id DESC LIMIT 1""",
+            dict(params, chat=chat, daily=daily, since=time.time()-86400, current=current_id)).fetchone()
+        return _excerpt(db, chat, row[0], 2) if row else []
+
+
+def selection(chat, anchor=None, *, daily=None):
     key = "handoff." + chat
     with database() as db:
         options = choices(db, chat)
+        local = db.execute("SELECT 1 FROM web_conversations WHERE id=? AND source='local'", (chat,)).fetchone()
+        if daily is not None:
+            if not local:
+                raise ValueError("请选择小家里创建的对话。")
+            if daily:
+                db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES ('daily_chat',?)", (chat,))
+            else:
+                db.execute("DELETE FROM runtime_preferences WHERE key='daily_chat' AND value=?", (chat,))
         if anchor is not None:
             if anchor and not any(r["anchor"] == anchor for r in options):
                 raise ValueError("来源已更新或不可用，请重新打开对话选项。")
@@ -43,6 +88,7 @@ def selection(chat, anchor=None):
             WHERE p.key=?""", (key,)).fetchone()
         selected = next((r for r in options if chosen and chosen["id"] == r["id"]), None)
         return {
+            "daily": daily_chat(db) == chat, "can_daily": bool(local),
             "options": options,
             "selected": selected["id"] if selected else "",
             "snapshot": chosen["anchor"] if selected else "",
@@ -52,21 +98,29 @@ def selection(chat, anchor=None):
 def exchange(chat, platform=None):
     with database() as db:
         if platform:
-            anchor = next((r["anchor"] for r in choices(db, chat) if r["platform"] == platform and r["anchor"]), None)
+            sources = [r for r in choices(db, chat) if r["platform"] == platform and r["anchor"]]
+            if platform == "home":
+                daily = daily_chat(db)
+                sources.sort(key=lambda r: r["id"] != daily)
+            anchor = sources[0]["anchor"] if sources else None
         else:
             saved = db.execute("SELECT value FROM runtime_preferences WHERE key=?", ("handoff." + chat,)).fetchone()
             anchor = saved[0] if saved else None
-        if not anchor:
-            return []
-        scope, params = history_scope(db, chat, channels=True)
-        rows = db.execute(f"""SELECT m.id,m.conversation_id,c.title AS conversation_title,
-                m.role,m.created_at,substr(m.content,1,600) AS content,{RECEIPT}
-            FROM visible_messages a JOIN active_conversations c ON c.id=a.conversation_id
-            JOIN visible_messages m ON m.conversation_id=c.id
-            WHERE a.id=:anchor AND {scope} AND m.role IN ('user','assistant')
-              AND (m.created_at,m.id)<=(a.created_at,a.id)
-            ORDER BY m.created_at DESC,m.id DESC LIMIT 6""", dict(params, chat=chat, anchor=anchor))
-        return [dict(r) for r in rows]
+        return _excerpt(db, chat, anchor, 6)
+
+
+def _excerpt(db, chat, anchor, limit):
+    if not anchor:
+        return []
+    scope, params = history_scope(db, chat, channels=True)
+    rows = db.execute(f"""SELECT m.id,m.conversation_id,c.title AS conversation_title,
+            m.role,m.created_at,substr(m.content,1,600) AS content,{RECEIPT}
+        FROM visible_messages a JOIN active_conversations c ON c.id=a.conversation_id
+        JOIN visible_messages m ON m.conversation_id=c.id
+        WHERE a.id=:anchor AND {scope} AND m.role IN ('user','assistant')
+          AND (m.created_at,m.id)<=(a.created_at,a.id)
+        ORDER BY m.created_at DESC,m.id DESC LIMIT :limit""", dict(params, chat=chat, anchor=anchor, limit=limit))
+    return [dict(r) for r in rows]
 
 
 def handoff_text(items, chat):

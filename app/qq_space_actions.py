@@ -44,8 +44,9 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None):
                 raise HTTPException(409, "发布授权或可见范围已变化，未发送")
             if not db.execute(
                 """INSERT OR IGNORE INTO qq_space_actions
-                    (account,request_id,action,state) VALUES (?,?,?,'unknown')""",
-                (*receipt, action),
+                    (account,request_id,action,state,summary) VALUES (?,?,?,'unknown',?)""",
+                (*receipt, action, (params.get("content") or params.get("reason") or "")[:240]
+                 if receipt[1].startswith("auto:") else ""),
             ).rowcount:
                 raise HTTPException(409, "这次操作已经提交，请在 QQ 核对，勿重复发送")
         try:

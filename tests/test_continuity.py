@@ -212,3 +212,103 @@ def test_owner_task_feed_follows_bindings_without_copying_messages(chats):
     with database() as db:
         db.execute("UPDATE bot_links SET owner_session=NULL")
     assert not people.tasks()
+
+
+def test_one_reply_consumes_just_its_own_anchor(chats):
+    a, b, qq, *_ = chats
+    old = append_user_message(qq, "旧锚点")
+    new = append_user_message(b, "新锚点")
+    selection(a, old["id"])
+    ctx = ask(a, "接着说")
+    assert selection(a)["snapshot"] == old["id"]  # preparation can still fail
+    selection(a, new["id"])
+    save_reply(a, "接到了", {"context_stats": ctx.stats}, [])
+    assert selection(a)["snapshot"] == new["id"]
+    ctx = ask(a, "继续")
+    save_reply(a, "问候", {"proactive": True, "context_stats": ctx.stats}, [])
+    assert selection(a)["snapshot"] == new["id"]
+    save_reply(a, "好的", {"context_stats": ctx.stats}, [])
+    assert not selection(a)["snapshot"]
+    assert "旧锚点" not in str(ask(a, "今天的天气").history)
+
+
+def test_daily_is_opt_in_pinned_and_only_uses_new_owner_messages(chats):
+    from app.services.conversation_history import conversation_page
+    a, b, qq, tg, dc, guest = chats
+    selection(a, daily=True)
+    assert not selection(b)["daily"]
+    with pytest.raises(ValueError):
+        selection(guest, daily=True)
+    for contact in (qq, tg, dc):
+        append_user_message(contact, "私聊的暗号")
+        message = save_reply(contact, "蓝风铃", {}, [])
+        ctx = ask(a, "刚才说的是什么？")
+        assert message["id"] in str(ctx.stats["parts"])
+        save_reply(a, "风铃", {"context_stats": ctx.stats}, [])
+        assert "日常近况" not in str(ask(a, "接下来呢").stats["parts"])
+        saved = save_reply(a, "这里是日常主窗", {}, [])
+        assert saved["id"] in str(ask(contact, "刚刚呢").stats["parts"])
+        assert not any("蓝风铃" in m["content"] for m in recent_history(a))
+    save_reply(guest, "访客的暗号", {}, [])
+    assert "访客的暗号" not in str(ask(a, "继续").history)
+    save_reply(qq, "三叶草", {}, [])
+    assert "三叶草" not in str(ask(b, "继续").history)
+    update_conversation_record(a, cross_recall=False)
+    assert "三叶草" not in str(ask(a, "继续").history)
+    assert "日常近况" not in str(ask(tg, "刚才呢").stats["parts"])
+    save_reply(b, "最新对话", {}, [])
+    assert conversation_page(1, project_id="__recent__")[0]["id"] == a
+    assert conversation_page(1, before=a, project_id="__recent__")[0]["id"] == b
+    selection(b, daily=True)
+    selection(a, daily=False)
+    assert selection(b)["daily"]
+
+
+def test_history_prefix_survives_check_in(chats):
+    chat = chats[0]
+    for n in range(13):
+        append_user_message(chat, str(n))
+        first = recent_history(chat)[0]["id"]
+        save_reply(chat, "答", {"context_stats": {"history_start": first}}, [])
+    save_reply(chat, "问候", {"proactive": True}, [])
+    append_user_message(chat, "回来了")
+    assert recent_history(chat)[0]["id"] == first
+    assert len(recent_history(chat, limit=4)) == 4
+
+
+def test_greeting_shares_context_and_counts_skips_without_spending_handoff(chats, monkeypatch):
+    import asyncio
+    from app.plugins import proactive
+    from app.services.activity import snapshot
+    from app.services.providers import ProviderReply
+
+    a, b, qq, *_ = chats
+    selection(a, daily=True)
+    anchor = append_user_message(b, "未接续")
+    selection(a, anchor["id"])
+    append_user_message(a, "我先去吃饭")
+    save_reply(a, "慢慢吃", {}, [])
+    save_reply(qq, "新近况", {}, [])
+
+    async def skip(settings, history, system):
+        assert "我先去吃饭" in str(history)
+        assert "新近况" in history[-1]["content"] and "未接续" not in str(history)
+        assert "当前用户消息" not in history[-1]["content"]
+        return ProviderReply("SKIP", "codex-cli", "test", 100, 10, 60)
+
+    monkeypatch.setattr(proactive, "generate_reply", skip)
+    for _ in range(2):
+        asyncio.run(proactive.greeting_reply(a, recent_history(a), get_settings(), "", "问候", None))
+    assert selection(a)["snapshot"] == anchor["id"]
+    assert len(recent_history(a)) == 2
+    assert snapshot(a)["usage"] == [dict(kind="问候", provider="codex-cli", model="test", calls=2,
+                                           input_tokens=200, output_tokens=20, cached_tokens=120)]
+    with database() as db:
+        assert not db.execute("SELECT 1 FROM api_usage").fetchone()
+
+
+def test_specific_opening_ignores_unrelated_plans(chats):
+    a, b, *_ = chats
+    append_user_message(a, "今天准备去买一顶海蓝色的帽子")
+    assert "帽子" not in str(ask(b, "今天早上我又在吃烤红薯啦").history)
+    assert "帽子" in str(ask(b, "今天有什么安排？").history)

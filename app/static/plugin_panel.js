@@ -61,7 +61,16 @@ export function initPluginPanel(state) {
   function render(data, fill = false) {
     const life = data.plugins.find(item => item.id === "life");
     const target = data.check_in_chat;
-    const { rules, status, attempts, sent, zone } = data.activity;
+    const { rules, status, attempts, sent, zone, usage = [] } = data.activity;
+    $("#activityUsage").replaceChildren(...usage.map(row => {
+      const line = document.createElement("p");
+      const ratio = row.input_tokens ? Math.round(100 * row.cached_tokens / row.input_tokens) + "%" : "暂无数据";
+      line.textContent = row.kind + " · " + (row.model || row.provider) + " · " + row.calls + " 次 · 输入 "
+        + row.input_tokens.toLocaleString() + " · 缓存 " + row.cached_tokens.toLocaleString() + "（" + ratio
+        + "） · 输出 " + row.output_tokens.toLocaleString();
+      return line;
+    }));
+    if (!usage.length) $("#activityUsage").textContent = "今天还没有调用记录";
     checkIn.textContent = !life?.enabled ? "先在「插件与回复」启用近期生活与约定"
       : !target ? "到目标对话的「对话选项」开启「在这里主动问候」"
       : (target === state.currentId ? "本对话" : "其他对话") + " · " + status;

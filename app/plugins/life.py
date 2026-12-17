@@ -12,7 +12,7 @@ PLAN = re.compile(r"约好|约定|预约|计划|打算|待办|记得要|提醒�
 EVENT = re.compile(r"要|得去|去|有个|有场|考试|复诊|拔牙|看病|上课|开会|面试|出差|出发|聚餐|见面|交稿|放假|改到|改成|改为")
 STATE = re.compile(r"(?:最近|这几天|这两天|这周).{0,8}(?:在忙|在准备|正在|感冒|生病|失眠|不舒服|发烧)")
 CLOSED = re.compile(r"取消|不去了|不用了|不去|不做了|办完|做完|完成了|结束了|已经好了|痊愈|好转|不疼了|好了|考完|拔完|开完|去过了|改期|推迟|改到|改成|改为")
-CHECK_IN = re.compile(r"回来|早安|晚安|近况|最近|约定|安排|待办|今天|明天|还记得|有什么事")
+CHECK_IN = re.compile(r"回来|早安|晚安|近况|最近|约定|安排|待办|有什么事")
 
 
 def _due(word, sent):
@@ -33,7 +33,7 @@ def _topic(text):
 
 
 def provide(conversation_id, before, query, spare, *, current, displaced=0):
-    check_in = before == current["id"] or CHECK_IN.search(current["content"])
+    check_in = (not query and before == current["id"]) or CHECK_IN.search(current["content"])
     rows = recent_user_rows(conversation_id, include_current=True, local_only=current.get("handoff"))
     plans = recent_plans(conversation_id, spare, current=current, check_in=check_in, rows=rows)
     if plans or not query or spare < 80:

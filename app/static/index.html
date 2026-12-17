@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v142" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v143" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -342,6 +342,10 @@
             <option value="3">自然分条 · 最多 3 条</option><option value="4">自然分条 · 最多 4 条</option>
           </select></label>
           <section data-pane="自主活动" hidden>
+            <details><summary>今天的自主活动用量</summary>
+              <small>按本机日期统计，包含决定不发言的调用。缓存比例按输入量计算，订阅用量不计入 API 账单。</small>
+              <div id="activityUsage"></div>
+            </details>
             <strong>什么时候有空</strong>
             <label class="activity-wait">全天候<input type="checkbox" name="all_day"></label>
             <div id="activityWindow" class="activity-grid">
@@ -410,8 +414,10 @@
                 <option value="">未归类</option>
               </select></label>
         <label id="handoffOption" hidden>接着聊<select id="handoff" aria-label="从哪里接着聊"></select></label>
-        <small id="handoffHint" hidden>只在本窗口参考选择时的最后 6 条，不同步新消息。选「不接续」即可停止。</small>
+        <small id="handoffHint" hidden>下一次回复参考所选位置的最后 6 条，接上后自动结束。原对话不变。</small>
         <label id="recallOption"><input type="checkbox" id="crossRecall">允许其他窗口检索本对话</label>
+        <label id="dailyOption" hidden><input type="checkbox" id="dailyChat">设为日常主窗</label>
+        <small id="dailyHint" hidden>打开小家时优先进入这里。允许跨窗检索时，这里和已绑定的 QQ、TG、DC 主号私聊可互相参考最近一天的新进展，不复制消息。主动问候另设。</small>
         <label id="checkInOption" hidden><input type="checkbox" id="checkIn">在这里主动问候</label>
         <small id="checkInHint">时段与上限见「插件管理 → 自主活动」。问候可能消耗额度，手机提醒需另开回复通知。</small>
         <button class="ghost" id="deleteConversation">删除对话</button>
@@ -695,6 +701,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=142" type="module"></script>
+    <script src="/assets/app.js?v=143" type="module"></script>
   </body>
 </html>

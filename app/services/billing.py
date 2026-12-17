@@ -46,7 +46,16 @@ def record_usage(
     cached_tokens: int = 0,
     *,
     settings: Settings,
+    activity: str = "",
 ) -> float | None:
+    if activity:
+        with database() as db:
+            db.execute("""INSERT INTO activity_usage VALUES(date('now','localtime'),?,?,?,1,?,?,?)
+                ON CONFLICT(day,kind,provider,model) DO UPDATE SET calls=calls+1,
+                  input_tokens=input_tokens+excluded.input_tokens,
+                  cached_tokens=cached_tokens+excluded.cached_tokens,
+                  output_tokens=output_tokens+excluded.output_tokens""",
+                (activity, provider, model, input_tokens, cached_tokens, output_tokens))
     if provider == "codex-cli" or (input_tokens <= 0 and output_tokens <= 0):
         return
     with database() as connection:

@@ -234,7 +234,7 @@ def test_idle_glance_stays_private_and_respects_recall(chat, monkeypatch, quiet_
         return CodexResult("游戏原声")
 
     async def greet(settings, history, system):
-        prompt = history[0]["content"]
+        prompt = "\n".join(m["content"] for m in history)
         assert "游戏原声" in prompt and "私聊内容" in prompt
         assert "最后一首" not in prompt and "群友名字" not in prompt
         calls.append("greet")

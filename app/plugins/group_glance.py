@@ -102,6 +102,10 @@ async def read(texts):
         CodexRunner(workdir=".", timeout=90).run, prompt, sandbox="read-only",
         model=cfg.model, reasoning_effort=cfg.reasoning_effort, isolated=True,
     )
+    from ..services.billing import record_usage
+    usage = reply.usage or {}
+    record_usage(None, "codex-cli", cfg.model or "", usage.get("input_tokens", 0),
+                 usage.get("output_tokens", 0), usage.get("cached_input_tokens", 0), settings=cfg, activity="看群")
     topic = reply.content.strip()
     if not 2 <= len(topic) <= 20 or not all("\u4e00" <= c <= "\u9fff" for c in topic):
         return

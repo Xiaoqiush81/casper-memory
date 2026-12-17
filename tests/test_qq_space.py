@@ -310,6 +310,13 @@ def test_autonomous_space(scoped, monkeypatch, case):
         ]
         with database() as db:
             assert activity.today(db, binding.account) == "accepted"
+        from app.plugins.space_tools import Space
+        view = Space(binding, lambda db: True)
+        page, _ = asyncio.run(view.page("记录", {"keyword": "测试"}, None))
+        assert page["近期操作"][0]["summary"] == "测试"
+        assert page["近期操作"][0]["autonomous"]
+        page, _ = asyncio.run(view.page("记录", {"keyword": "不匹配"}, None))
+        assert not page["近期操作"]
     else:
         assert not sent
 

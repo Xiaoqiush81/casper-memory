@@ -118,26 +118,37 @@ def conversation_page(
     if search:
         clauses.append("instr(lower(title), lower(?)) > 0")
         parameters.append(search)
-    if project_id == "__none__":
-        clauses.append("project_id IS NULL")
-    elif project_id:
-        clauses.append("project_id = ?")
-        parameters.append(project_id)
-    if before:
-        clauses.append("(updated_at, id) < (SELECT updated_at, id FROM web_conversations WHERE id = ?)")
-        parameters.append(before)
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with database(database_path) as connection:
+        daily = None
+        if project_id == "__recent__":
+            from .continuity import daily_chat
+            daily = daily_chat(connection)
+            clauses.append("(project_id IS NULL OR id=?)")
+            parameters.append(daily)
+        elif project_id == "__none__":
+            clauses.append("project_id IS NULL")
+        elif project_id:
+            clauses.append("project_id = ?")
+            parameters.append(project_id)
+        if before:
+            if daily:
+                clauses.append("id<>?")
+                parameters.append(daily)
+            if before != daily:
+                clauses.append("(updated_at, id) < (SELECT updated_at, id FROM web_conversations WHERE id = ?)")
+                parameters.append(before)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        order = ("id=? DESC, " if daily and not before else "") + "updated_at DESC, id DESC"
+        if daily and not before:
+            parameters.append(daily)
         rows = connection.execute(
             f"""SELECT c.*, (SELECT COUNT(*) FROM chat_messages m
                              WHERE m.conversation_id = c.id) AS message_count
-               FROM (SELECT * FROM web_conversations
-                     {where_sql}
-                     ORDER BY updated_at DESC, id DESC LIMIT ?) c
-               ORDER BY c.updated_at DESC, c.id DESC""",
+               FROM web_conversations c {where_sql}
+               ORDER BY {order} LIMIT ?""",
             (*parameters, max(1, min(limit, 200))),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [dict(row, daily=True) if row["id"] == daily else dict(row) for row in rows]
 
 
 def message_page(
@@ -199,6 +210,9 @@ def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], cand
         if candidate and store_candidate(db, *candidate):
             metadata["context_stats"]["proposed_memory"] = candidate[0].title
         reply = _insert_message(db, chat, "assistant", content, metadata)
+        anchor = metadata.get("context_stats", {}).get("handoff_anchor")
+        if anchor and not metadata.get("proactive"):
+            db.execute("DELETE FROM runtime_preferences WHERE key=? AND value=?", ("handoff." + chat, anchor))
         if pending_delivery:
             db.execute("INSERT INTO delivery_progress(message_id) VALUES (?)", (reply["id"],))
         return reply
@@ -275,8 +289,8 @@ def recent_history(conversation_id: str, limit: int = 24) -> list[dict[str, str]
         ).fetchall()
     # Grow from the previous prefix. When it falls out of the window, leave
     # space for two more turns instead of shifting the prefix on every turn.
-    if len(rows) == limit and rows[1]["previous_start"]:
-        anchor = rows[1]["previous_start"]
+    anchor = next((r["previous_start"] for r in rows if r["previous_start"]), None)
+    if len(rows) == limit and limit > 6 and anchor:
         size = next((i + 1 for i, row in enumerate(rows) if row["id"] == anchor), limit - 5)
         rows = rows[:size]
     return [{"id": row["id"], "role": row["role"], "content": row["content"],

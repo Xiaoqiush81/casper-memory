@@ -55,7 +55,7 @@ export function initLibrary({ state, selectConversation, createConversation, ope
       button.classList.toggle("active", row.id === state.currentId);
       button.dataset.id = row.id;
       const name = document.createElement("strong");
-      name.textContent = row.title;
+      name.textContent = (row.daily ? "日常 · " : "") + row.title;
       button.append(name);
       button.title = `${row.message_count} 条 · ${time.format(row.updated_at * 1000)}`;
       if (list === chats) {
@@ -171,5 +171,5 @@ export function initLibrary({ state, selectConversation, createConversation, ope
   search.oninput = searchChanged;
   search.oncompositionend = searchChanged;
 
-  return { loadRecent: first => load(recent, "__none__", "", null, first), refresh, openProject, close, back };
+  return { loadRecent: first => load(recent, "__recent__", "", null, first), refresh, openProject, close, back };
 }

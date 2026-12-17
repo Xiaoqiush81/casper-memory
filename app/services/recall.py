@@ -92,8 +92,8 @@ def history_scope(db, chat, before=None, *, channels=False):
     params = {"project": current["project_id"]}
     web = f"({allowed}) AND NOT EXISTS (SELECT 1 FROM channel_sessions cs WHERE cs.chat=c.id)"
     is_channel = db.execute("SELECT 1 FROM channel_sessions WHERE chat=?", (chat,)).fetchone()
-    # An external chat has its own timeline. Only explicit handoffs may
-    # cross the boundary in either direction, including life and time plugins.
+    # Normal retrieval stays local on external channels. Only handoffs and
+    # the opted-in daily window ask for the current owner bindings.
     if is_channel and not channels:
         return "0", params
     owners = owner_chats(db) if channels else []

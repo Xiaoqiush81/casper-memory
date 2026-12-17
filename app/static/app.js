@@ -1,7 +1,7 @@
-import { initPluginPanel } from "./plugin_panel.js?v=137";
+import { initPluginPanel } from "./plugin_panel.js?v=143";
 import { enhanceChoices } from "./choices.js?v=77";
 import { bindFeedback, bindOrb, bindRipples, enterPage } from "./motion.js?v=95";
-import { initLibrary } from "./library.js?v=95";
+import { initLibrary } from "./library.js?v=143";
 import { $, api, toast, busyAction } from "./ui.js";
 import { initChat } from "./chat.js?v=133";
 import { initMemoryPanel } from "./memory_panel.js?v=79";
@@ -267,7 +267,10 @@ checkIn.onchange = async () => {
 };
 
 const handoff = $("#handoff");
-function renderHandoff({options, selected, snapshot}) {
+const dailyChat = $("#dailyChat");
+function renderHandoff({options, selected, snapshot, daily, can_daily}) {
+  $("#dailyOption").hidden = $("#dailyHint").hidden = !can_daily;
+  dailyChat.checked = daily;
   const items = [new Option("不接续", "")];
   for (const row of options) {
     const name = row.label || row.title;
@@ -291,6 +294,18 @@ async function loadHandoff(id) {
     if (id === state.currentId) renderHandoff(data);
   } catch (error) { if (id === state.currentId) toast(error.message); }
 }
+dailyChat.addEventListener("change", async () => {
+  const id = state.currentId;
+  dailyChat.disabled = true;
+  try {
+    const data = await api('/api/conversations/' + id + '/handoff?daily=' + dailyChat.checked, {method:"PUT"});
+    if (id === state.currentId) renderHandoff(data);
+    await loadConversations();
+  } catch (error) {
+    toast(error.message);
+    if (id === state.currentId) await loadHandoff(id);
+  } finally { dailyChat.disabled = false; }
+});
 handoff.addEventListener("change", async () => {
   const id = state.currentId;
   const anchor = handoff.value;
@@ -299,7 +314,7 @@ handoff.addEventListener("change", async () => {
     const data = await api(`/api/conversations/${id}/handoff?anchor=${encodeURIComponent(anchor)}`, {method:"PUT"});
     if (id !== state.currentId) return;
     renderHandoff(data);
-    toast(anchor ? "已在本窗口接续，原对话不变" : "已停止接续");
+    toast(anchor ? "下一次回复会接着聊" : "已停止接续");
   } catch (error) {
     toast(error.message);
     if (id === state.currentId) await loadHandoff(id);
@@ -307,6 +322,7 @@ handoff.addEventListener("change", async () => {
 });
 
 $("#chatOptions").addEventListener("click", async () => {
+  $("#dailyOption").hidden = $("#dailyHint").hidden = true;
   $("#handoffOption").hidden = $("#handoffHint").hidden = true;
   if (state.currentId) loadHandoff(state.currentId);
   $("#recallOption").hidden = !state.currentId;

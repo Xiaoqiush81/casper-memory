@@ -241,10 +241,10 @@ def handoff_options(conversation_id: str):
 
 
 @app.put("/api/conversations/{conversation_id}/handoff", dependencies=api_dependencies)
-def set_handoff(conversation_id: str, anchor: str):
+def set_handoff(conversation_id: str, anchor: str | None = None, daily: bool | None = None):
     get_conversation(conversation_id)
     try:
-        return selection(conversation_id, anchor)
+        return selection(conversation_id, anchor, daily=daily)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
 

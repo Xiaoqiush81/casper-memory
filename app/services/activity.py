@@ -119,7 +119,9 @@ def snapshot(chat):
         now = datetime.now()
         rules = policy(db)
         attempts, sent = counts(db, now)
-        return {"rules": rules.model_dump(), "attempts": attempts, "sent": sent,
+        usage = db.execute("""SELECT kind,provider,model,calls,input_tokens,cached_tokens,output_tokens
+            FROM activity_usage WHERE day=? ORDER BY kind,provider,model""", (now.date().isoformat(),))
+        return {"usage": [dict(r) for r in usage], "rules": rules.model_dump(), "attempts": attempts, "sent": sent,
                 "browsed": browse_count(db, now), "browse_status": browse_blocked(db, rules, now),
                 "zone": now.astimezone().strftime("UTC%z"),
                 "status": blocked(db, rules, now, chat) or "等待下次检查"}
