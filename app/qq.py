@@ -13,7 +13,7 @@ import httpx
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-from . import qq_media
+from . import qq_background, qq_media
 from .plugins import enabled_plugins, group_glance
 from .services.activity import policy as activity_policy
 from .db import database
@@ -153,6 +153,7 @@ class Connection:
 
     def __init__(self):
         self.task = None
+        self.notice = ''
         self.lock = asyncio.Lock()
 
     @property
@@ -681,6 +682,7 @@ async def listen(*, http_port=3000, ws_port=3001):
             )
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(run_reminders(account, schedule, client))
+            retry_at = 0
             while True:
                 try:
                     async with connect(
@@ -688,6 +690,8 @@ async def listen(*, http_port=3000, ws_port=3001):
                         proxy=None,
                         additional_headers={"Authorization": "Bearer " + ws},
                     ) as socket:
+                        retry_at = 0
+                        connection.notice = ''
                         status.update(connected=True, checked=None, matched=None)
                         await verify_account(client, account)
                         schedule(binding)
@@ -734,6 +738,10 @@ async def listen(*, http_port=3000, ws_port=3001):
                     httpx.HTTPError,
                 ) as error:
                     log.warning("QQ disconnected (%s); retrying in 5s", type(error).__name__)
+                    if (isinstance(error, ConnectionRefusedError) and ws_port == 3001
+                            and qq_background.configured(account) and time.monotonic() >= retry_at):
+                        connection.notice = await asyncio.to_thread(qq_background.attach, account)
+                        retry_at = time.monotonic() + 60
                 finally:
                     status.update(connected=False)
                 await asyncio.sleep(5)

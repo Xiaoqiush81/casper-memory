@@ -41,7 +41,7 @@ def _protect(value: str) -> str:
         del source_buffer
 
 
-def _unprotect(value: str) -> str:
+def _unprotect(value: str, *, encoding="utf-8") -> str:
     if not value.startswith("dpapi:"):
         return value
     source, source_buffer = _blob(base64.b64decode(value[6:]))
@@ -51,7 +51,7 @@ def _unprotect(value: str) -> str:
     ):
         raise ctypes.WinError()
     try:
-        return ctypes.string_at(target.pbData, target.cbData).decode("utf-8")
+        return ctypes.string_at(target.pbData, target.cbData).decode(encoding)
     finally:
         ctypes.windll.kernel32.LocalFree(target.pbData)
         del source_buffer

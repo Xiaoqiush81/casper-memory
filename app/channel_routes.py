@@ -1,5 +1,6 @@
 """Authenticated channel controls. Never return raw protocol events."""
 
+import asyncio
 import json
 import os
 import socket
@@ -10,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, StrictBool
 
-from . import qq
+from . import qq, qq_background
 from .config import ROOT
 from .db import database
 from .plugins import group_glance
@@ -104,6 +105,12 @@ async def set_connection(choice: ConnectionChoice):
         await qq.connection.change(choice.connect)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    account = qq.owner().account
+    if choice.connect and not qq.status["connected"] and qq_background.configured(account):
+        if background_state() in {"ready", "check", "exited"}:
+            start_background()
+        else:
+            qq.connection.notice = await asyncio.to_thread(qq_background.attach, account)
     return {"listening": qq.connection.active}
 
 
@@ -160,6 +167,8 @@ def snapshot():
     return dict(
         qq.status,
         background=background_state(),
+        auto_attach=qq_background.configured(binding.account),
+        connection_hint=qq.connection.notice,
         capabilities=capabilities("qq"),
         workspaces=sorted(directory.workspaces()),
         enabled=qq.enabled(),

@@ -355,24 +355,26 @@ async function refresh(full=false) {
     health.replaceChildren(el("strong",state),el("small","排队 "+data.queued+" · 处理中 "+data.busy+" · 最近确认 "+when(data.last)));
     if(data.enabled) {
       const actions=el("div",null,"qqActions");
-      const toggle=button(data.listening?"断开小家":"连接小家",async()=>{
+      const connectButton=connect=>button(connect?(data.auto_attach?"一键连接小号":"连接小家"):"断开小家",async event=>{
+        const toggle=event.currentTarget;
         toggle.disabled=true;
         try{
-          await api(base+"/connection",{method:"PUT",body:JSON.stringify({connect:!data.listening})});
+          await api(base+"/connection",{method:"PUT",body:JSON.stringify({connect})});
           feedback("");
           closeDirectory();
           clearSpace();
           await refresh();
         }catch(e){toggle.disabled=false;health.append(el("small",e.message));}
       });
-      actions.append(toggle);
+      if (data.auto_attach && !data.connected && data.listening) actions.append(connectButton(true));
+      actions.append(connectButton(!data.listening));
       health.append(el("small",data.listening?"掉线后自动重连。断开只暂停收发。":"已暂停收发和主动联系。重启后仍保持断开。"));
       if(!data.connected && data.background && data.listening) {
         if(data.background==="running"){
-          health.append(el("small","后台已启动。请在电脑上确认 QQ 已登录小号，再到 SnowLuma 里选中它并接入。"));
+          health.append(el("small",data.auto_attach ? data.connection_hint || "正在自动接入绑定的小号…" : "请在电脑上登录小号，再用 SnowLuma 接入。"));
         }else if(data.background==="starting"){
           health.append(el("small","后台正在启动…"));
-        }else{
+        }else if(!data.auto_attach){
           actions.append(button("启动后台",async event=>{
             event.currentTarget.disabled=true;
             try{await api(base+"/background/start",{method:"POST"});await refresh();}

@@ -914,6 +914,47 @@ def test_background_ready_without_qq(tmp_path, monkeypatch):
     assert api.background_state() == "exited"
 
 
+def test_disconnected_listener_requests_bound_account(binding, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("CASPER_QQ_HTTP_TOKEN", "test")
+    monkeypatch.setenv("CASPER_QQ_WS_TOKEN", "test")
+    monkeypatch.setattr(qq, "connection", qq.Connection())
+    monkeypatch.setattr(qq, "connect", Mock(side_effect=ConnectionRefusedError()))
+    monkeypatch.setattr(qq, "run_reminders", lambda *args: asyncio.sleep(10))
+    monkeypatch.setattr(qq.qq_background, "configured", lambda account: True)
+    attach = Mock(return_value="正在连接")
+    monkeypatch.setattr(qq.qq_background, "attach", attach)
+
+    async def check():
+        task = asyncio.create_task(qq.listen())
+        try:
+            async with asyncio.timeout(3):
+                while not qq.connection.notice:
+                    await asyncio.sleep(0.01)
+            attach.assert_called_once_with(binding.account)
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    asyncio.run(check())
+
+
+def test_only_attach_to_verified_qq_process():
+    from app.qq_background import select_process
+
+    other = dict(pid=1, account={"uin": "22222"})
+    target = dict(pid=2, uin="0", account=None)
+    rows = [other, target]
+    assert select_process(rows, "11111", {2}) is target
+    assert select_process(rows, "11111", {1}) is None
+    assert select_process(rows, "11111", {1, 2}) is None
+    assert select_process(rows, "11111", set()) is None
+    target["uin"] = "33333"
+    assert select_process(rows, "11111", {2}) is None
+
+
 def test_panel_connection_resume_and_pause(binding, monkeypatch):
     from fastapi import HTTPException
     from app import channel_routes as api, qq_account
