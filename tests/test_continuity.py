@@ -312,3 +312,36 @@ def test_specific_opening_ignores_unrelated_plans(chats):
     append_user_message(a, "今天准备去买一顶海蓝色的帽子")
     assert "帽子" not in str(ask(b, "今天早上我又在吃烤红薯啦").history)
     assert "帽子" in str(ask(b, "今天有什么安排？").history)
+
+
+def test_console_reads_receipts_once_and_never_returns_chat_bodies(chats, monkeypatch):
+    import json
+    from app.services.channel_log import read_logs
+
+    home, _, qq, *_ = chats
+    private = "DO_NOT_DISPLAY"
+    save_reply(home, private, {"usage": {"input_tokens": 5, "trace": private}}, [])
+    details = json.dumps({"ms": {"sent": 15000}, "model": "test-model", "worker": True,
+                          "body": private, "calls": [{"input_tokens": 5, "raw": private}]})
+    with database() as db:
+        db.execute("INSERT INTO qq_receipts(account,peer,event_id,state) VALUES('11111','10001','a','sent')")
+        db.execute("INSERT INTO qq_events(account,peer,event_id,chat,arrived,details) VALUES('11111','10001','a',?,unixepoch(),?)",
+                   (qq, details))
+        for n in range(34):
+            db.execute("""INSERT INTO bot_deliveries(session,remote,state,arrived,payload,metrics)
+                        VALUES(?,?,'sent',unixepoch(),?,?)""", (2+n%2, str(n), private, details))
+        db.execute("INSERT INTO activity_attempts(day,started,kind,outcome) VALUES('test',unixepoch(),'browse','skipped')")
+        db.execute("""INSERT INTO qq_space_actions(account,request_id,action,state,summary)
+                   VALUES('11111','auto:1','like_qzone','accepted',?)""", (private,))
+    first = read_logs("11111")
+    stamp, kind, seq = first["next"].split(":")
+    second = read_logs("11111", cursor=(float(stamp), kind, int(seq)))
+    log = first["items"] + second["items"]
+    assert len(log) == len({(r["source"], r["seq"]) for r in log}) == 38
+    assert {r["source"] for r in log} == {"qq","telegram","discord","activity","space","home"}
+    assert private not in json.dumps(log)
+    assert len(read_logs("11111", worker=True, slow=10, source="telegram", q="TEST-MODEL")["items"]) == 17
+    assert not read_logs("11111", source="qq", slow=30)["items"]
+    assert not read_logs("22222", source="qq")["items"]
+    monkeypatch.setattr("app.bots.configured_bots", lambda: {})
+    assert not read_logs("11111", source="discord")["items"]

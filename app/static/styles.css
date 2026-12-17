@@ -715,15 +715,15 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 .css-editor textarea:focus { outline: 2px solid var(--accent); }
 .css-editor small { line-height: 1.5; color: var(--muted); }
 
-#settingsSheet .sheet-items > :is(#openPlugins,#openChannels) {
+#settingsSheet .sheet-items > :is(#openPlugins,#openChannels,#openConsole) {
   grid-column: 1/-1;
   flex-direction: row;
   justify-content: space-between;
   min-height: 46px;
   padding: 0 16px;
 }
-#settingsSheet :is(#openPlugins,#openChannels)::before, #settingsSheet :is(#openPlugins,#openChannels)::after, #pluginTitle::before { display: none; }
-#settingsSheet :is(#openPlugins,#openChannels) span { font-size: 1.35rem; }
+#settingsSheet :is(#openPlugins,#openChannels,#openConsole)::before, #settingsSheet :is(#openPlugins,#openChannels,#openConsole)::after, #pluginTitle::before { display: none; }
+#settingsSheet :is(#openPlugins,#openChannels,#openConsole) span { font-size: 1.35rem; }
 #pluginOptions { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; gap: 8px; }
 #pluginOptions label, .plugin-note {
   display: flex;
@@ -815,7 +815,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 [data-light="dusk"] .chat-panel::before { background: linear-gradient(150deg,#ffc27950,#ed97b72e 52%,#698bde36); }
 [data-light="night"] .chat-panel::before { background: linear-gradient(160deg,#23397564,#4e70b930 64%,#7260ad42); }
 
-#channelSheet .sheet-items, #channelSheet section, #qqPeers, #qqEvents, #qqAccount, #qqSpace, #qqSpace details[open], .qqCard {
+#channelSheet .sheet-items, #channelSheet section, #qqPeers, #qqAccount, #qqSpace, #qqSpace details[open], .qqCard {
   display:grid; min-width:0; gap:12px; grid-template-columns:minmax(0,1fr);
 }
 #qqFaceList { display:grid; gap:10px; }
@@ -833,8 +833,40 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #channelSheet details[open] > summary { font-weight:600; }
 #channelSheet .sheet-items { padding-bottom:max(20px,env(safe-area-inset-bottom)); }
 #channelSheet :is(input,select) { min-width:0; }
-#qqFilters,.qqActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:center; }
-#qqFilters > input { grid-column:1/-1; min-height:44px; padding:0 14px; border-radius:16px; }
+.qqActions,.logSearch,.logBar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:center; }
+#qqFilters { display:grid; gap:8px; min-width:0; }
+.logSearch { grid-template-columns:minmax(0,1fr) auto; }
+.logBar { grid-template-columns:minmax(0,1fr) auto auto; }
+#logPane .logSearch input { appearance:none; border:1px solid #ffffff87; color:var(--text); background:color-mix(in srgb,var(--panel,Canvas) 76%,transparent); box-shadow:inset 0 1px 5px #163a5b22; width:100%; min-height:44px; padding:0 14px; border-radius:16px; font-size:16px; }
+#qqFilters .ghost { padding:8px 14px; min-height:42px; }
+#logPane .choice-field { width:100%; min-width:0; }
+.logFrame {
+  background:linear-gradient(140deg,#142e42f7,#0c192bf7); color:#edf6fc;
+  border-radius:19px; overflow:hidden; box-shadow:inset 0 1px 1px #fff3,0 5px 15px #0018311a;
+  text-shadow:none; font:13px/1.65 ui-monospace,Consolas,monospace;
+}
+.logHeader { display:flex; justify-content:space-between; align-items:center; padding:0 14px; min-height:42px; background:#ffffff0b; color:#b7d7ee; }
+#logPane .logFrame button { background:none; color:#92efd9; font:inherit; text-shadow:none; border:none; padding:6px; min-height:36px; box-shadow:none; }
+#qqEvents { height:clamp(220px,calc(86dvh - 435px),530px); overflow:auto; overscroll-behavior:contain; overflow-anchor:none; padding:0 12px; user-select:text; -webkit-user-select:text; }
+#qqEvents:not(.selecting) article > input { display:none; }
+#qqEvents.selecting article { grid-template-columns:18px minmax(0,1fr); }
+#qqEvents article { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; align-items:start; border-top:1px solid #ffffff14; }
+#qqEvents input[type="checkbox"] { width:16px; height:16px; margin:11px 0; appearance:auto; -webkit-appearance:checkbox; accent-color:#80ebd6; }
+#qqEvents input::before,#qqEvents input::after { content:none; }
+#qqEvents summary { white-space:pre-wrap; overflow-wrap:anywhere; color:inherit; padding:8px 0; font:inherit; text-shadow:none; }
+#qqEvents summary::marker { color:#81e7d2; }
+#qqEvents summary span { color:#b4d3ea; }
+@media (min-width:760px) {
+  #qqEvents summary span { white-space:normal; margin-left:1em; }
+}
+#qqEvents article:is([data-state=failed],[data-state=unknown]) summary span { color:inherit; }
+#qqEvents article:is([data-state=failed],[data-state=unknown],[data-state=expired]) { color:#ffbd9c; }
+#qqEvents pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; color:#c4dcf1; font:inherit; }
+#qqEvents pre:empty { display:none; }
+#logLinks { display:flex; flex-wrap:wrap; gap:5px 14px; font-size:13px; line-height:1.5; }
+#logLinks span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; background:#c47a29; }
+#logLinks .online::before { background:#149775; }
+#qqPeers details small { display:block; }
 .qqCard, #qqHealth, #qqPeers + .qqActions { padding-inline:14px; }
 .qqCard,#qqHealth { padding-block:14px; border-radius:18px; background:color-mix(in srgb,var(--panel,Canvas) 72%,transparent); overflow-wrap:anywhere; }
 #qqDirectory button { min-width:0; white-space:normal; overflow-wrap:anywhere; }

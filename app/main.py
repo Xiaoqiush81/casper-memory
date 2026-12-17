@@ -9,6 +9,7 @@ from fastapi import (
     FastAPI,
     Header,
     HTTPException,
+    Query,
     Request,
     UploadFile,
 )
@@ -125,6 +126,26 @@ if HAS_QQ:
 
     for router in qq_routers():
         app.include_router(router, dependencies=api_dependencies)
+
+
+@app.get("/api/channels/logs", dependencies=api_dependencies)
+def channel_logs(q: str = Query("", max_length=80), source: str = "", state: str = "",
+                 contact: int = 0, hours: int = 0, slow: int = 0, worker: bool = False,
+                 before: str = ""):
+    from .services.channel_log import read_logs
+    cursor = None
+    if before:
+        try:
+            stamp, origin, seq = before.split(":")
+            cursor = (float(stamp), origin, int(seq))
+        except ValueError:
+            raise HTTPException(400, "日志位置无效，请刷新。") from None
+    data = read_logs(qq.owner().account if HAS_QQ else "", q=q, source=source, state=state,
+                     contact=contact, hours=hours, slow=slow, worker=worker, cursor=cursor)
+    data["online"] = {kind: link.online for kind, link in bots.links.items()}
+    if HAS_QQ:
+        data["online"]["qq"] = bool(qq.status["connected"] and qq.status["matched"])
+    return data
 
 
 @app.get("/api/health", dependencies=api_dependencies)

@@ -199,67 +199,9 @@ def events(
     slow: int = 0,
     worker: bool = False,
 ):
-    sql = """SELECT e.seq,e.arrived,e.details,r.state,s.alias
-             FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
-             JOIN channel_sessions s ON s.chat=e.chat
-             WHERE e.account=? AND (?=0 OR e.seq<?) AND (?='' OR CASE WHEN json_extract(e.details,'$.error')='Skipped'
-             THEN 'skipped' WHEN json_extract(e.details,'$.error')='Draft' THEN 'draft' ELSE r.state END=?)
-             AND (?=0 OR s.id=?) AND e.arrived>=?
-             AND (?=0 OR json_extract(e.details,'$.worker')=1)
-             AND (?=0 OR json_extract(e.details,'$.ms.sent')>=?)
-             AND instr(lower(s.alias || ' ' || r.state || ' ' ||
-                   coalesce(json_extract(e.details,'$.model'),'') || ' ' ||
-                   coalesce(json_extract(e.details,'$.error'),'')),lower(?))>0
-             ORDER BY e.seq DESC LIMIT 31"""
-    since = time.time() - min(720, hours or 720) * 3600
-    with database() as db:
-        rows = db.execute(
-            sql,
-            (
-                qq.owner().account,
-                before,
-                before,
-                state,
-                state,
-                contact,
-                contact,
-                since,
-                worker,
-                slow,
-                slow * 1000,
-                q.strip(),
-            ),
-        ).fetchall()
-    items = []
-    for row in rows[:30]:
-        data = json.loads(row["details"])
-        items.append(
-            dict(
-                seq=row["seq"],
-                arrived=row["arrived"],
-                alias=row["alias"],
-                state={"Skipped":"skipped","Draft":"draft"}.get(data.get("error"),row["state"]),
-                parts=len(data.get("acks", [])),
-                **{
-                    k: data[k]
-                    for k in (
-                        "ms",
-                        "calls",
-                        "model",
-                        "plugins",
-                        "worker",
-                        "files",
-                        "files_confirmed",
-                        "estimated",
-                        "omitted",
-                        "excerpt",
-                        "error",
-                    )
-                    if k in data
-                },
-            )
-        )
-    return {"items": items, "next": items[-1]["seq"] if len(rows) > 30 else None}
+    from .services.channel_log import read_logs
+    return read_logs(qq.owner().account, q=q, state=state, contact=contact, qq_before=before,
+                     hours=hours, slow=slow, worker=worker)
 
 
 def guest(sid):

@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=140" />
+    <link rel="stylesheet" href="/assets/styles.css?v=144" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=128" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -131,7 +131,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v143" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v144" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -142,6 +142,7 @@
           <button class="ghost full" id="openProvider">模型配置</button>
           <button class="ghost full" id="openPush">回复通知</button>
           <button class="ghost full" id="openTheme">装扮小家</button>
+          <button class="ghost" id="openConsole">运行日志<span aria-hidden="true">›</span></button>
           <button class="ghost" id="openChannels">渠道管理<span aria-hidden="true">›</span></button>
           <button class="ghost" id="openPlugins">插件管理<span aria-hidden="true">›</span></button>
       </div>
@@ -149,12 +150,6 @@
     <dialog data-panel="channels" id="channelSheet" aria-labelledby="channelTitle">
       <div class="dialog-head"><h2 id="channelTitle">渠道管理</h2><button class="icon-button" id="closeChannels" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="sheet-items">
-        <details id="ownerTasks" class="qqCard">
-          <summary>主号任务</summary>
-          <small>各主号私聊发 /任务 可查进度。这里显示进行中的任务和最近 10 次委派，点开查看原回复。</small>
-          <button type="button" class="ghost" id="refreshTasks">刷新任务</button>
-          <div id="ownerResults" class="botForm"></div>
-        </details>
         <section data-pane="TG/DC" hidden>
           <button class="ghost" id="refreshBots">刷新机器人状态</button>
           <div id="peopleList" class="botForm"></div>
@@ -176,7 +171,7 @@
             <label>号码<input name="peer" type="text" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required></label>
             <label>备注<input name="alias" maxlength="40" required></label>
             <label>背景<textarea name="note" rows="2" maxlength="500" placeholder="只写可与对方分享的资料"></textarea></label>
-            <label><input name="enabled" type="checkbox">启用这个联系人或群（关闭后暂停处理消息）</label>
+            <label><input name="enabled" type="checkbox">处理这里的消息</label>
             <label>群聊参与<select name="trigger" aria-label="群聊参与">
               <option value="mention">只回应 @ 我</option><option value="observe">仅统计 · 不回复</option>
               <option value="glance">空闲看看 · 群里不回复</option>
@@ -184,13 +179,13 @@
             </select></label>
             <label><input name="ambient" type="checkbox">也保留没有回应的群消息</label>
             <label><input name="sync_card" type="checkbox">应用小号昵称方案时，同步本群名片</label>
-            <small id="qqTriggerHint">择机参与会考虑 @、点名和向大家提问的消息，模型可以选择安静。仅统计不会调用模型。两种静默模式即使被 @ 也不会回复。</small>
+            <small id="qqTriggerHint">选「择机参与」时，遇到 @、点名或公开提问，模型自己决定是否回复。「仅统计」不调用模型。「空闲看看」和「仅统计」都不会发言。</small>
             <small id="qqGlanceHint" hidden>在「插件管理 → 自主活动」开启静默活动后，轮流看一个群最近一小时的新文字，最多 20 条。无需开启问候。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
             <label>面板里的好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
             <label hidden><input type="checkbox" name="space_reader">加入自主发布的常用读者</label>
-            <small id="qqSpaceHint">这里调整面板快捷入口。Casper 可用小号的 QQ 通讯录看动态和互动。不会因此开放好友聊天或派工。</small>
+            <small id="qqSpaceHint">只影响面板里的空间入口。聊天和委派要单独开启。</small>
             <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
-            <small>0 表示不限。按本机自然日统计尝试次数，含失败。主号只计主动问候，好友和群聊合计该会话的回复与问候。</small>
+            <small>填 0 不限，每天零点重算，失败也计一次。主号只算主动问候，好友和群聊还算日常回复。</small>
             <div id="qqWorkspace" class="collaboration"></div>
             <label><input name="media" type="checkbox">允许收发图片</label>
             <label><input name="files" type="checkbox">允许收发文本文件</label>
@@ -201,7 +196,7 @@
               <label><input name="proactive" type="checkbox">空闲后主动问候</label>
               <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
               <label hidden><input name="auto_space" type="checkbox">Casper 自主逛空间、互动和发说说</label>
-              <small id="qqAutoHint" hidden>在选定时段内，Casper 可以只看看、点赞、回复或直接发说说。独立于私聊问候。次数与可见范围在「偏好」里设置。</small>
+              <small id="qqAutoHint" hidden>可以只看、点赞、评论或发说说。和私聊问候分开计次。在「偏好」里设次数和可见范围。</small>
               <label hidden><input name="propose_space" type="checkbox">允许用一次主动问候机会写空间草稿</label>
               <small id="qqDraftHint" hidden>需要开启主动联系。最多保留 1 条，7 天后过期，关闭会清除。只在空间页审核，不自动发布。</small>
               <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
@@ -223,8 +218,8 @@
                 <div id="qqRhythm"></div>
                 <button type="button" id="qqSchedule" class="ghost">调整问候和逛空间的时间</button>
               </div>
-              <details class="qqCard" open>
-                <summary>自主逛空间和发布</summary>
+              <details class="qqCard">
+                <summary>QQ 空间 · 可见范围、配图和次数</summary>
                 <small id="qqSpaceCount"></small>
                 <label>说说默认可见范围<select name="audience" aria-label="说说默认可见范围">
                   <option value="auto">聊天只给我，主动时可加指定好友</option>
@@ -270,19 +265,40 @@
             </fieldset>
           </form>
         </section>
-        <section data-pane="控制台">
-          <div id="qqJobs" hidden></div>
+        <section data-pane="日志" id="logPane" hidden>
+          <div id="logLinks"></div>
           <form id="qqFilters">
-            <input name="q" maxlength="80" placeholder="搜索备注、模型或错误" aria-label="搜索运行记录">
-            <select name="state" aria-label="状态"><option value="">全部状态</option><option value="sent">已确认</option><option value="generating">生成中</option><option value="sending">发送中</option><option value="failed">失败</option><option value="skipped">选择不回复</option><option value="draft">留下草稿</option><option value="unknown">待核对</option></select>
-            <select name="hours" aria-label="范围"><option value="720">近 30 天</option><option value="24">近一天</option><option value="1">近一小时</option></select>
-            <select name="contact" aria-label="联系人"><option value="0">全部联系人</option></select>
-            <select name="slow" aria-label="耗时"><option value="0">全部耗时</option><option value="10">≥ 10 秒</option><option value="30">≥ 30 秒</option></select>
-            <label><input name="worker" type="checkbox" value="true">仅委派</label>
-            <button class="ghost">查询 / 刷新</button>
+            <div class="logSearch">
+              <input type="search" name="q" autocomplete="off" maxlength="80" placeholder="搜备注、模型或错误" aria-label="搜索日志">
+              <button class="ghost">搜索</button>
+            </div>
+            <div class="logBar">
+              <select name="source" aria-label="日志来源"><option value="">全部来源</option><option value="home">小家</option><option value="qq">QQ</option><option value="telegram">Telegram</option><option value="discord">Discord</option><option value="space">QQ 空间</option><option value="activity">自主活动</option></select>
+              <button type="button" class="ghost" id="logFilter" aria-expanded="false" aria-controls="logOptions">筛选</button>
+              <button type="button" class="ghost" id="logFollow">暂停</button>
+            </div>
+            <div class="qqActions" id="logOptions" hidden>
+              <select name="state" aria-label="状态"><option value="">全部状态</option><option value="sent">已发送</option><option value="queued">排队中</option><option value="generating">生成中</option><option value="running">执行中</option><option value="sending">发送中</option><option value="failed">失败</option><option value="skipped">已跳过</option><option value="draft">已存草稿</option><option value="unknown">待核对</option><option value="accepted">已受理</option><option value="confirmed">已核实</option><option value="cancelled">已取消</option><option value="pending">等待结果</option><option value="ready">已有话题</option><option value="expired">已过期</option></select>
+              <select name="hours" aria-label="时间范围"><option value="720">近 30 天</option><option value="24">近一天</option><option value="1">近一小时</option></select>
+              <select name="contact" aria-label="QQ 联系人"><option value="0">全部联系人</option></select>
+              <select name="slow" aria-label="耗时"><option value="0">全部耗时</option><option value="10">至少 10 秒</option><option value="30">至少 30 秒</option></select>
+              <label><input name="worker" type="checkbox" value="true">只看委派</label>
+              <button class="ghost" type="button" id="clearLogs">清除筛选</button>
+            </div>
           </form>
-          <div id="qqEvents"></div>
-          <div class="qqActions"><button class="ghost" id="qqCopy">复制选中</button><button class="ghost" id="qqMore" hidden>更早记录</button></div>
+          <div id="qqJobs" hidden></div>
+          <div class="logFrame">
+            <div class="logHeader"><span id="logStatus" role="status"></span><button id="qqMore" hidden>更早 ↑</button><button id="logSelect" aria-pressed="false">多选</button></div>
+            <div id="qqEvents" tabindex="0" aria-label="运行日志，最新记录在下方"></div>
+          </div>
+          <div class="qqActions"><button class="ghost" id="logRefresh">刷新到最新</button><button class="ghost" id="qqCopy">复制日志</button></div>
+          <small>点一行看耗时和用量。上翻暂停更新，复制时不含聊天正文。</small>
+        <details id="ownerTasks" class="qqCard">
+          <summary>委派进度和回复</summary>
+          <small>主号私聊发 /任务 也能查进度。这里显示最近 10 次委派。</small>
+          <button type="button" class="ghost" id="refreshTasks">刷新任务</button>
+          <div id="ownerResults" class="botForm"></div>
+        </details>
         </section>
         <section data-pane="账号">
           <div id="qqAccount"></div>
@@ -701,6 +717,6 @@
       <div id="choiceList"></div>
       <p id="choiceEmpty" hidden>没有匹配项，换个关键词试试</p>
     </div>
-    <script src="/assets/app.js?v=143" type="module"></script>
+    <script src="/assets/app.js?v=144" type="module"></script>
   </body>
 </html>

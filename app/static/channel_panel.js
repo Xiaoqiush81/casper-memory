@@ -5,7 +5,8 @@ import { panel, loadSection } from "./panels.js?v=79";
 
 import { showBots } from "./bots.js?v=140";
 
-const sheet = $("#channelSheet"), filters = $("#qqFilters"), list = $("#qqEvents");
+import { startConsole, stopConsole } from "./log_console.js?v=144";
+const sheet = $("#channelSheet");
 const base = "/api/channels/qq";
 for (const input of sheet.querySelectorAll(".file-picker input")) {
   const caption = input.parentElement.querySelector("small");
@@ -13,108 +14,9 @@ for (const input of sheet.querySelectorAll(".file-picker input")) {
   if (input.form) input.addEventListener("change", () => { caption.textContent = input.files[0]?.name || empty; });
   input.form?.addEventListener("reset", () => { caption.textContent = empty; });
 }
-const labels = { draft:"留下草稿", skipped:"选择不回复", generating:"生成中", sending:"发送中", sent:"已确认", failed:"失败", unknown:"待核对" };
-const seconds = ms => ms == null ? "未测" : (ms / 1000).toFixed(2) + " 秒";
 const when = ts => ts ? new Date(ts * 1000).toLocaleString() : "暂无";
 const feedback = text => { $("#qqFeedback").textContent = text; };
-let timer, page, activeRead, snapshotRead;
-async function copy(text) {
-  if (!text) return feedback("先选择需要复制的记录");
-  try { await navigator.clipboard.writeText(text); feedback("已复制诊断记录"); }
-  catch { feedback("无法访问剪贴板，请展开详情后长按复制"); }
-}
-function timings(ms = {}) {
-  const lines = [];
-  function span(label, start, end) {
-    if (start != null && end >= start) lines.push(label + " " + seconds(end - start));
-  }
-  span("排队", 0, ms.queue);
-  span("准备上下文", ms.context, ms.prepared ?? ms.ready ?? ms.model);
-  span("等待工作区", ms.prepared ?? ms.ready, ms.model);
-  span("等待首字", ms.model, ms.first);
-  if (ms.selected != null) {
-    span("选择工具", ms.model, ms.selected);
-    span("准备参数", ms.selected, ms.dispatch);
-    span("执行工具", ms.dispatch, ms.receipt);
-    span("组织回复", ms.receipt, ms.generated);
-  } else {
-    span("生成回复", ms.model, ms.generated);
-  }
-  span("保存回复", ms.generated, ms.saved);
-  span("发送到首段确认", ms.saved ?? ms.generated, ms.first_ack);
-  span("全部发送", ms.saved ?? ms.generated, ms.sent);
-  return lines;
-}
-
-function record(row) {
-  const box = el("article", null, "qqCard");
-  const details = el("details");
-  const heading = [row.alias,labels[row.state],seconds(row.ms?.sent ?? row.ms?.error)].join(" · ");
-  const lines = [when(row.arrived), labels[row.state] + " · 已确认 " + row.parts + " 段",
-    row.model, ["draft","skipped"].includes(row.state) ? "" : row.error, ...timings(row.ms)];
-  for (const call of row.calls || []) {
-    const {input_tokens:i, cached_input_tokens:c, output_tokens:o} = call;
-    lines.push((call.kind === "worker" ? "派工" : "模型") + " · 输入 " + (i ?? "—") +
-      " · 输出 " + (o ?? "—") + (i!=null && c!=null?" · 未缓存 "+Math.max(0,i-c):"") + " · 缓存 " + (i && c != null ? Math.round(100*c/i)+"%" : "未测"));
-  }
-  if (row.files) lines.push("附件已确认 " + row.files_confirmed + "/" + row.files + " 份");
-  if (row.estimated) lines.push("本地文本估算 " + row.estimated + " tokens（不含模型自身开销）");
-  if (row.omitted!=null) lines.push("最近窗口内省略 "+row.omitted+" 条"+(row.excerpt?"，另有 1 条保留首尾":""));
-  if (row.plugins) lines.push("已用插件 " + Object.entries(row.plugins).filter(([,v])=>v==="included")
-    .map(([k])=>({summary:"摘要",time:"时间",life:"生活"}[k])).join("、"));
-  const text = lines.filter(Boolean).join("\n");
-  details.append(el("summary",heading), el("pre",text), button("复制详情",()=>copy(text)));
-  const label = el("label"), check = el("input");
-  check.type = "checkbox";
-  label.append(check,el("small",when(row.arrived)));
-  box.append(label,details);
-  return box;
-}
-let jobsRead;
-async function jobs(){
-  const host=$("#qqJobs");
-  if (!sheet.open || document.hidden || !host || host.closest("section").hidden) return;
-  jobsRead?.abort();
-  const request=jobsRead=new AbortController();
-  try {
-    const data=await api(base+"/jobs",{signal:request.signal,cache:"no-store"});
-    if(request.signal.aborted) return;
-    host.hidden=!data.length;
-    host.replaceChildren(...data.map(job=>{
-      const card=el("article",null,"qqCard");
-      const phase={queued:"消息排队",preparing:"准备委派",waiting:"等待工作区",running:"执行中",command:"已运行检查",changed:"已写入改动",review:"核对结果",git:"核对并交付 Git 改动"}[job.phase];
-      card.append(el("strong",job.alias+" · "+phase),el("small",when(job.arrived)));
-      if(["waiting","queued"].includes(job.phase)) card.append(button("取消等待",async e=>{
-        if(!confirm("取消 "+job.alias+" 在 "+when(job.arrived)+" 发起的这条委派？")) return;
-        e.currentTarget.disabled=true;
-        try {
-          await api(base+"/jobs/"+job.key,{method:"DELETE"});
-          feedback("已取消等待，没有启动电脑任务。");
-        } catch(error) {feedback(error.message);}
-        await jobs();
-      }));
-      else card.append(el("small","已经交给电脑执行，关闭面板不会中止任务。"));
-      return card;
-    }));
-  } catch(error) { if(!request.signal.aborted) feedback(error.message); }
-}
-async function events(before=0) {
-  if(!before) jobs();
-  activeRead?.abort();
-  const request = activeRead = new AbortController();
-  const params = new URLSearchParams(new FormData(filters));
-  params.set("before",before);
-  try {
-    const result = await api(base+"/events?"+params,{signal:request.signal});
-    if (request.signal.aborted) return;
-    if (!before) list.replaceChildren();
-    list.append(...result.items.map(record));
-    if (!list.childElementCount) list.append(el("small","暂无符合条件的新记录。启用诊断后才会记录耗时。"));
-    page = result.next;
-    $("#qqMore").hidden = !page;
-    feedback("");
-  } catch (e) { if (!request.signal.aborted) feedback(e.message); }
-}
+let timer, snapshotRead;
 const form = $("#qqEdit"), history = $("#qqHistory");
 let editing, scene, projects = [], capabilities, readCollaboration;
 function edit(person, kind) {
@@ -341,21 +243,22 @@ async function showHistory(c) {
   } catch(e) {if(request===memoryRead && !request.signal.aborted)history.textContent=e.message;}
 }
 function contacts(data) {
-  const peers = $("#qqPeers"), select = filters.elements.contact;
+  const peers = $("#qqPeers");
   peers.replaceChildren();
   projects = data.workspaces;
   capabilities = data.capabilities;
   $("#qqAdd").disabled = false;
-  select.replaceChildren(new Option("全部联系人","0"));
   for (const c of data.contacts) {
-    select.add(new Option(c.alias,c.id));
     const card = el("article",null,"qqCard");
     card.append(el("strong",c.alias + " · 尾号 " + c.suffix),el("small",c.owner ? "主号私聊" : c.note));
     if (c.usage.rounds) {
-      const {rounds,inputs,cached,outputs,greetings,sent,failed}=c.usage;
-      card.append(el("small","今日尝试 "+rounds+" 轮 · 已确认 "+sent+" · 失败 "+failed+
+      const stats = el("details");
+      stats.append(el("summary", "今天聊天 " + c.usage.rounds + " 轮，查看用量"));
+      card.append(stats);
+      const {inputs,cached,outputs,greetings,sent,failed}=c.usage;
+      stats.append(el("small","已发送 "+sent+" · 失败 "+failed+
         (c.owner?" · 主动问候 "+greetings+" 次":"")));
-      card.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
+      stats.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
     if (c.owner && c.options.auto_space) card.append(el("small","自主空间活动 · 已开启"));
@@ -423,8 +326,8 @@ function contacts(data) {
     peers.append(card);
   }
   if (!data.contacts.length) peers.append(el("small","尚未绑定 QQ 会话"));
-  $("#qqAccount").replaceChildren(el("p","主号可发 /任务 查进度 · 电脑权限 · "+({"workspace-write":"工作区读写","read-only":"只读",disabled:"关闭"}[data.mode])),
-    el("small","最近核对账号 · "+when(data.checked)),el("small","只显示近 30 天诊断，不含聊天正文。"));
+  $("#qqAccount").replaceChildren(el("p","主号的电脑权限 · "+({"workspace-write":"工作区读写","read-only":"只读",disabled:"关闭"}[data.mode])),
+    el("small","最近核对账号 · "+when(data.checked)),el("small","在「日志」里查看最近 30 天的运行情况。"));
 }
 async function refresh(full=false) {
   if (!sheet.open || document.hidden || $("#qqHealth").hidden) return;
@@ -444,7 +347,6 @@ async function refresh(full=false) {
       status.textContent="自主空间活动 · "+(owner?.options.auto_space?"已开启":"已关闭")+
         (today?" · "+today:"")+" · 在主号的私聊问候与空间设置里调整";
     }
-    if(data.queued || data.busy || $("#qqJobs")?.hidden===false) jobs();
     if (data.matched===false) {closeDirectory();clearSpace();}
     const health=$("#qqHealth");
     const state=!data.enabled ? "已停用" : !data.listening ? "已手动断开" :
@@ -464,10 +366,10 @@ async function refresh(full=false) {
         }catch(e){toggle.disabled=false;health.append(el("small",e.message));}
       });
       actions.append(toggle);
-      health.append(el("small",data.listening?"掉线自动重连。手动断开会暂停小家收发，不退出 QQ。":"已暂停收发和主动联系。重启后仍保持断开。"));
+      health.append(el("small",data.listening?"掉线后自动重连。断开只暂停收发。":"已暂停收发和主动联系。重启后仍保持断开。"));
       if(!data.connected && data.background && data.listening) {
         if(data.background==="running"){
-          health.append(el("small","后台已启动。请在电脑的 SnowLuma 中接入小号，随后小家会自动连接。"));
+          health.append(el("small","后台已启动。请在电脑上确认 QQ 已登录小号，再到 SnowLuma 里选中它并接入。"));
         }else if(data.background==="starting"){
           health.append(el("small","后台正在启动…"));
         }else{
@@ -483,10 +385,6 @@ async function refresh(full=false) {
     if (full || !$("#qqPeers").childElementCount) contacts(data);
   } catch(e) { if (!request.signal.aborted) $("#qqHealth").textContent = e.message; }
   finally { if (!request.signal.aborted && sheet.open && !document.hidden) timer=setTimeout(refresh,10000); }
-}
-function stopConsole() {
-  jobsRead?.abort();
-  activeRead?.abort();
 }
 function stop() {
   stopConsole();
@@ -616,7 +514,7 @@ tasks.ontoggle = readTasks;
 $("#refreshTasks").onclick = readTasks;
 
 const hasQQ = $("#openChannels").dataset.qq !== "false";
-const tabs = hasQQ ? ["联系人","控制台","账号"] : [];
+const tabs = hasQQ ? ["联系人","日志","账号"] : ["日志"];
 if (hasQQ && $("#qqSpace")) {
   $("#qqSpaceRefresh").onclick=()=>showSpace();
   tabs.push("空间");
@@ -628,12 +526,14 @@ if(botList) {
   $("#refreshBots").onclick=()=>showBots(botList);
 }
 const select = panel(sheet,tabs,name=>{
-  $("#qqHealth").hidden=$("#qqFeedback").hidden=name==="TG/DC";
-  if(name==="TG/DC") {
+  $("#qqHealth").hidden=name==="TG/DC" || name==="日志";
+  $("#qqFeedback").hidden=name==="TG/DC";
+  if(name==="日志" || name==="TG/DC") {
     stop();
-    showBots(botList);
+    if (name==="日志") startConsole();
+    else showBots(botList);
   } else {
-    if (name!=="控制台") stopConsole();
+    stopConsole();
     botList?.replaceChildren();
     if (!timer && !snapshotRead) refresh(true);
   }
@@ -641,12 +541,8 @@ const select = panel(sheet,tabs,name=>{
   if (name!=="联系人") closeDirectory();
   if (name==="空间") showSpace();
   else clearSpace();
-  if (name==="控制台") events();
   if (name==="账号") looks();
 });
-filters.onsubmit = event => {event.preventDefault(); events();};
-$("#qqMore").onclick = () => events(page);
-$("#qqCopy").onclick = () => copy([...list.querySelectorAll("input:checked")].map(input=>input.closest("article").querySelector("pre").textContent).join("\n\n"));
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{
   tasks.open = false;
@@ -662,9 +558,13 @@ sheet.addEventListener("close",()=>{
   history.replaceChildren();
   form.hidden = history.hidden = true;
 });
-document.addEventListener("visibilitychange",()=>document.hidden ? stop() : refresh());
-export function openChannels() {
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) stop();
+  else if (sheet.open && !$("#logPane").hidden) startConsole(true);
+  else refresh();
+});
+export function openChannels(logs=false) {
   sheet.showModal();
-  select();
+  select(logs ? "日志" : tabs[0]);
   feedback("");
 }

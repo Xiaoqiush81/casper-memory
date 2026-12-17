@@ -227,8 +227,9 @@ const { reloadMessages, syncMessages } = initChat({
 initPersonality({ elements, closeSidebar });
 bindFeedback();
 initPluginPanel(state);
-$("#openChannels").onclick = async () => {
-  try { (await import("./channel_panel.js?v=142")).openChannels(); }
+$("#openConsole").onclick = $("#openChannels").onclick = async event => {
+  const logs = event.currentTarget.id === "openConsole";
+  try { (await import("./channel_panel.js?v=144")).openChannels(logs); }
   catch (error) { toast(error.message); }
 };
 bindOrb($(".orb"), elements.input);
