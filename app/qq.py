@@ -389,7 +389,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
             return binding == owner()
         row = contacts.settings(db, binding.account, binding.scene, binding.peer)
         return bool(row and row["chat"] == binding.chat and row["enabled"]
-                    and (policy is None or contacts.policy(row) == policy))
+                    and (policy is None or policy.same_access(contacts.policy(row))))
 
     def generating(db):
         return current(db, "generating")

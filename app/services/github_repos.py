@@ -14,13 +14,7 @@ def catalog():
          "--jq", ".[] | [.full_name,.private,.permissions.push,.archived] | @tsv"],
         capture_output=True, check=True, timeout=45, env=git_delivery.github_env(),
     ).stdout.decode()
-    local = {}
-    for name in contacts.workspaces():
-        try:
-            url = git_delivery.remote(name)
-        except (ValueError, OSError, subprocess.SubprocessError):
-            continue
-        local[url.removeprefix("https://github.com/").removesuffix(".git").lower()] = name
+    local = git_delivery.repositories(contacts.workspaces())
     result = []
     for line in rows.splitlines():
         if not line.strip():
@@ -57,5 +51,5 @@ def clone(target, url):
         try:
             git_delivery.snapshot(path)
         except subprocess.CalledProcessError as exc:
-            raise ValueError("仓库没有可用的默认版本，请先检查默认分支和首个提交。") from exc
+            raise ValueError("仓库存在分支但未能检出默认版本，请检查默认分支。") from exc
         path.rename(target)

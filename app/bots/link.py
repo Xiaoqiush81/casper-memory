@@ -232,7 +232,7 @@ class Link:
 
         def valid(db):
             latest = contacts.settings(db, self.account, "friend", event.peer)
-            return (latest and latest["id"] == sid and contacts.policy(latest) == rules
+            return (latest and latest["id"] == sid and rules.same_access(contacts.policy(latest))
                     and db.execute("""SELECT 1 FROM bot_links WHERE account=? AND enabled
                         AND revision=? AND owner_session IS NOT NULL""",
                         (self.account, config["revision"])).fetchone())

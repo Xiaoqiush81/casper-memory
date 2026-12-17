@@ -149,7 +149,7 @@ def save(data: Person):
         old = {
             r["id"]: r
             for r in db.execute(
-                """SELECT s.* FROM person_accounts a
+                """SELECT s.*,a.shared FROM person_accounts a
             JOIN channel_sessions s ON s.id=a.session WHERE a.person=?""",
                 (person,),
             )
@@ -180,17 +180,14 @@ def save(data: Person):
             ):
                 raise HTTPException(409, "该账号已被使用，不能重复关联")
             try:
-                base = contacts.policy(row).model_dump() if row else {}
+                previous = contacts.policy(row) if row else None
+                base = previous.model_dump() if previous else {}
                 base.update(data.model_dump(exclude={"id", "shared", "accounts", "attachments"}))
                 if kind in data.attachments:
                     base.update(data.attachments[kind].model_dump())
                 cls = contacts.NewContact if kind == "qq" else contacts.ChannelContact
-                sid = contacts.upsert(
-                    account,
-                    cls(scene="friend", peer=peer, **base),
-                    row["id"] if row else None,
-                    connection=db,
-                )
+                contact = cls(scene="friend", peer=peer, **base)
+                sid = contacts.upsert(account, contact, row["id"] if row else None, connection=db)
             except ValueError as exc:
                 raise HTTPException(
                     400, "请核对好友 ID、模型名、协作副本和记忆设置"
@@ -199,15 +196,13 @@ def save(data: Person):
                 "INSERT OR REPLACE INTO person_accounts VALUES(?,?,?)",
                 (sid, person, data.shared and data.remember),
             )
+            if (sid not in old or old[sid]["shared"] != (data.shared and data.remember)
+                    or not previous.same_access(contact)):
+                db.execute("UPDATE bot_links SET revision=revision+1 WHERE account=?", (account,))
             used.add(sid)
         if set(old) - used:
             raise HTTPException(
                 409, "已关联账号不能直接替换，请先暂停人物，避免历史记录混到别人名下"
-            )
-        for kind in data.accounts:
-            db.execute(
-                "UPDATE bot_links SET revision=revision+1 WHERE account=?",
-                (sources[kind][0],),
             )
     return {"id": person}
 

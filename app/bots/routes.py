@@ -233,15 +233,14 @@ async def group(kind: str, data: Room):
         raise HTTPException(409, "请先绑定主号")
     if data.peer.startswith("-") != (kind == "telegram"):
         raise HTTPException(400, "Telegram 群号以负号开头，Discord 请用频道 ID")
-    with database() as db:
-        row = contacts.settings(db, link.account, "group", data.peer)
     try:
         contact = contacts.ChannelContact(scene="group", **data.model_dump())
-        contacts.upsert(link.account, contact, row["id"] if row else None)
+        with database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = contacts.settings(db, link.account, "group", data.peer)
+            contacts.upsert(link.account, contact, row["id"] if row else None, connection=db)
+            if not row or not contacts.policy(row).same_access(contact):
+                db.execute("UPDATE bot_links SET revision=revision+1 WHERE account=?", (link.account,))
     except ValueError as exc:
         raise HTTPException(400, "请检查群号、名称、记忆天数和每日上限") from exc
-    with database() as db:
-        db.execute(
-            "UPDATE bot_links SET revision=revision+1 WHERE account=?", (link.account,)
-        )
     return {"ok": True}

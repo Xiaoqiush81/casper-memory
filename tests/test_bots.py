@@ -554,6 +554,10 @@ def test_shared_person(bot, monkeypatch, tmp_path):
         assert saved["reasoning_effort"] == "low" and saved["worker_reasoning_effort"] == "high"
         assert saved["extra_workspaces"] == ["el-seed"] and saved["worker_model"] == "build-model"
         await bot.receive(Incoming("22222", "22222", "7", "/委派 检查"))
+        links = (bot, other)
+        revisions = [link.config()["revision"] for link in links]
+        people.save(config.model_copy(update={"id": person, "alias": "新备注", "note": "改个名字"}))
+        assert [link.config()["revision"] for link in links] == revisions
         await drain(bot)
         assert len(seen) == 1 and bot.adapter.sent[-1][1] == "检查结束"
         with database() as db:
@@ -974,6 +978,9 @@ def test_friend_github_read_before_issue(bot, tmp_path, monkeypatch, account):
     def api(endpoint, method="GET", **fields):
         calls.append((endpoint, method))
         if method == "GET":
+            person = contacts.ChannelContact(scene="friend", peer="22222", alias="新备注", note="编辑显示信息",
+                                             enabled=True, trusted=True, workspace="team@demo")
+            contacts.upsert(account, person, row["id"])
             return [{"title":"already known", "number":1}]
         return {"html_url":"https://github.com/team/demo/issues/42"}
 

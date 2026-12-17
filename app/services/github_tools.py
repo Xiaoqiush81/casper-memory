@@ -37,7 +37,6 @@ class Request(BaseModel):
 
 
 READS = {"repo_view", "issue_list", "issue_view", "pr_list", "pr_view", "pr_diff", "checks"}
-REPO = re.compile(r"[a-zA-Z0-9-]{1,39}/(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,100}")
 
 
 def api(route, method="GET", **fields):
@@ -46,7 +45,7 @@ def api(route, method="GET", **fields):
         args += ["--input", "-"]
     for _ in range(2 if method == "GET" else 1):
         result = subprocess.run(args, input=json.dumps(fields).encode() if fields else b"",
-                                env=git.github_env(), capture_output=True, timeout=45)
+                                env=git.github_env(), capture_output=True, check=False, timeout=45)
         if not result.returncode or b"HTTP 4" in result.stderr:
             break
     if result.returncode:
@@ -61,13 +60,6 @@ def api(route, method="GET", **fields):
 def summary(row):
     return {key: row[key] for key in ("number", "title", "state", "html_url", "name", "status", "conclusion")
             if key in row}
-
-
-def repo_from_url(url):
-    name = url.removeprefix("https://github.com/").removesuffix(".git")
-    if not url.startswith("https://github.com/") or not REPO.fullmatch(name):
-        raise ValueError("需要 GitHub HTTPS 远端。")
-    return name
 
 
 class CollaborationReport(git.Report):
@@ -87,13 +79,9 @@ class CollaborationReport(git.Report):
 class GitHub:
     def __init__(self, valid, *, roots=(), heads=None):
         self.valid, self.roots, self.heads = valid, roots, heads
-        self.targets = {}
+        self.targets = git.repositories(heads or ())
         self.writes = {}
-        for name in heads or {}:
-            try:
-                self.targets[repo_from_url(git.remote(name)).lower()] = name
-            except (OSError, ValueError, subprocess.SubprocessError):
-                continue
+        self.unmapped = sorted(set(heads or ()) - set(self.targets.values()))
 
     def instructions(self):
         return (GUIDE + "\n可用 GitHub 仓库（全名对应本地项目）：" + json.dumps(self.targets)
@@ -150,7 +138,7 @@ class GitHub:
         return {"success": ok, "contentItems": [{"type": "inputText", "text": text}]}
 
     def request(self, call):
-        if not REPO.fullmatch(call.repo) or (
+        if not git.REPO.fullmatch(call.repo) or (
             self.heads is not None and call.repo.lower() not in self.targets
         ):
             raise ValueError("请使用本轮已授权的 GitHub 仓库。")
@@ -237,7 +225,7 @@ class GitHub:
             if not call.checkout or not any(path.is_relative_to(root) for root in self.roots):
                 raise ValueError("请指定工作区中的仓库绝对路径。")
             origin = git.git(path, "remote", "get-url", "origin").decode().strip()
-            if not (path / ".git").is_dir() or repo_from_url(origin).lower() != call.repo.lower():
+            if not (path / ".git").is_dir() or git.repo_from_url(origin).lower() != call.repo.lower():
                 raise ValueError("工作区 origin 与目标仓库不一致。")
             name, head = path.name, git.snapshot(path)
         dest = call.repo

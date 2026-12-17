@@ -73,6 +73,11 @@ class Policy(Collaboration):
     end: int = Field(default=21, ge=0, le=24)
     wait_reply: bool = True
 
+    def same_access(self, other):
+        # Display edits do not revoke ongoing work. New policy fields are checked by default.
+        return all(getattr(self, key) == getattr(other, key)
+                   for key in Policy.model_fields.keys() - {"alias", "note"})
+
     @property
     def silent(self):
         return self.trigger in {"observe", "glance"}
@@ -105,7 +110,7 @@ class NewContact(ChannelContact):
 
 
 def workspace_root():
-    root = os.getenv("CASPER_QQ_WORKSPACES")
+    root = os.getenv("CASPER_WORKSPACES") or os.getenv("CASPER_QQ_WORKSPACES")
     if root and (base := Path(root).resolve()).is_dir():
         return base
 

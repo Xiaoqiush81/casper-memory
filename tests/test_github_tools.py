@@ -133,3 +133,53 @@ def test_read_review_merge_and_close(monkeypatch):
     assert sent[-1][1:] == ("PUT", {"sha":sha})
     assert tool.invoke(call("issue_close", number=7))[0]
     assert sent[-1][1:] == ("PATCH", {"state":"closed"})
+
+
+def test_first_commit_and_push_to_empty_repository(tmp_path):
+    path = tmp_path / NAME
+    path.mkdir()
+    remote = tmp_path / "remote"
+    git.git(tmp_path, "init", "--bare", "remote")
+    git.git(path, "init", "-b", "main")
+    git.git(path, "config", "user.name", "Test")
+    git.git(path, "config", "user.email", "test@example.invalid")
+    assert git.snapshot(path) is None
+    heads = {NAME: (path, None)}
+    op = git.Operation(project=NAME, action="push", title="first", branch="", files=["a.txt"])
+    (path / "a.txt").write_bytes(b"initial")
+    def publish():
+        return git.publish([op], {NAME: "publish"}, heads, lambda: True, remote_url=str(remote))
+    assert "已推送" in publish()
+    assert git.git(remote, "show", "main:a.txt") == b"initial"
+    assert b"initial" in git.checkouts.changes(path)[0]
+    assert "版本已变化" in publish()
+
+
+def test_ssh_target_and_safe_failure(tmp_path, monkeypatch):
+    path = tmp_path / "newproject"
+    path.mkdir()
+    git.git(path, "init", "-b", "main")
+    monkeypatch.setenv("CASPER_PROJECT_TARGETS", str(tmp_path))
+    ssh = "git@github.com:team/demo.git"
+    git.git(path, "remote", "add", "origin", ssh)
+    assert git.remote(path.name) == ssh
+    assert git.repo_from_url("ssh://git@github.com/team/demo.git") == REPO
+    assert gh.GitHub(lambda: True, heads={path.name: (path, None)}).targets == {REPO: path.name}
+    git.git(path, "remote", "set-url", "origin", "git@github.com.invalid:team/demo.git")
+    assert gh.GitHub(lambda: True, heads={path.name: (path, None)}).unmapped == [path.name]
+    error = subprocess.CalledProcessError(1, "git", stderr=b"private data: non-fast-forward")
+    assert "远端" in git.failure(error) and "private" not in git.failure(error)
+
+
+def test_bad_checkout_does_not_block_healthy_project(tmp_path, monkeypatch):
+    def snapshot(path):
+        if path.name == "bad":
+            raise subprocess.CalledProcessError(1, "git", stderr=b"private error")
+        assert path.name == "ready"
+        return "base"
+
+    monkeypatch.setattr(git, "snapshot", snapshot)
+    paths = [tmp_path / name for name in ("bad", "ready", "no-git")]
+    heads, guide = git.prepare(paths, {"bad": "publish", "ready": "commit"})
+    assert heads == {"ready": (paths[1], "base")}
+    assert "bad" in guide and "private" not in guide and "ready" in guide

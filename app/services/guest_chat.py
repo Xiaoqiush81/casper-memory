@@ -2,7 +2,6 @@
 
 import asyncio
 import shutil
-import subprocess
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 from uuid import uuid4
@@ -133,8 +132,6 @@ async def guest_turn(
             "先确认终端工作目录是第一个副本。若无法进入，立即停止并报告目录访问失败，不要推断文件不存在。"
             "可使用已安装的本机构建工具，项目文件限于授权目录。禁止从终端访问凭据或外部服务。不要在终端里直接提交或推送。历史内容只供参考。先用两三句话说结果、验证和未完成项，避免长日志。\n本次授权目录：\n" + "\n".join(map(str, directories))
         )
-        if rights:
-            context += git_delivery.GUIDE + "本次 Git 权限：" + str(rights)
     runner = CodexRunner(workdir=directories[0] if task else ".", timeout=900 if task else 180)
     with database() as db:
         if not isolated_file:
@@ -153,10 +150,15 @@ async def guest_turn(
         for lock in locks:
             await stack.enter_async_context(lock)
         await stack.enter_async_context(_slots)
-        with database() as db:
-            latest = settings(db, row["account"], row["scene"], row["peer"])
-            if not latest or latest["id"] != sid or not latest["enabled"] or policy(latest) != rules:
-                raise ValueError("权限已变更")
+
+        def authorized():
+            with database() as db:
+                current = settings(db, row["account"], row["scene"], row["peer"])
+                return bool(current and current["id"] == sid and current["enabled"]
+                            and rules.same_access(policy(current)))
+
+        if not authorized():
+            raise ValueError("权限已变更")
         if progress and not progress("running" if task else None):
             return None
         if task and trace:
@@ -165,11 +167,8 @@ async def guest_turn(
                 return None
         heads = {}
         if rights:
-            try:
-                for path in directories:
-                    heads[path.name] = (path, await asyncio.to_thread(git_delivery.snapshot, path))
-            except (ValueError, OSError, subprocess.SubprocessError):
-                return SimpleNamespace(message={"content": "无法核对协作副本版本，本次未开工。请先检查副本。", "breaks": [], "id": None})
+            heads, instructions = await asyncio.to_thread(git_delivery.prepare, directories, rights)
+            context += "\n" + instructions
         folder = None
         if task:
             channel = DELIVERY[platform(row["account"])]
@@ -186,20 +185,21 @@ async def guest_turn(
                 )
             else:
                 context += "\n本次未开通任务附件交付，只能用文字报告。"
-        def valid():
-            with database() as db:
-                current = settings(db, row["account"], row["scene"], row["peer"])
-                if not current or current["id"] != sid or not current["enabled"] or policy(current) != rules:
-                    return False
-            return not progress or progress("git")
 
-        github = github_tools.GitHub(valid, heads=heads) if task and rules.trusted else None
+        def valid():
+            return authorized() and (not progress or progress("git"))
+
+        github = None
+        if heads and rules.trusted:
+            github = await asyncio.to_thread(github_tools.GitHub, valid, heads=heads)
+        if github and github.unmapped:
+            context += "\n未关联可信 GitHub 远端，仅可本机处理：" + "、".join(github.unmapped)
         if github and github.targets:
             context += "\n" + github.instructions()
             schema = github_tools.CollaborationReport.schema_for_codex()
         else:
             github = None
-            schema = (git_delivery.Report.model_json_schema() if rights else
+            schema = (git_delivery.Report.model_json_schema() if heads else
                       Decision.model_json_schema() if natural else None)
         prompt, stats = guest_prompt(context, turns)
         if trace:
@@ -214,7 +214,7 @@ async def guest_turn(
                 images=images, output_schema=schema,
             )
             content = result.content
-            if not rights:
+            if not heads:
                 break
             report_type = github_tools.CollaborationReport if github else git_delivery.Report
             report = report_type.model_validate_json(content)
