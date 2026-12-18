@@ -62,6 +62,8 @@ class Action:
 
 
 def offers(text, images, active, files=(), *, chat=None):
+    # Each offer set owns its numbered images. A drawing may be used later in this batch.
+    images = list(images)
     enabled = enabled_plugins(tools=True)
     actions = {}
     for name, path in ACTION_PLUGINS.items():
@@ -125,7 +127,7 @@ def select(actions, answer):
 def guidance(actions, *, native=False):
     batch = ""
     if sum(not (a.lookup or a.standalone) for a in actions.values()) > 1:
-        batch = '同一轮明确要求多个独立操作时可输出 {"calls":[完整调用对象,...]}，每种最多一次，最多三个。'
+        batch = '同一轮需要多项操作时按执行顺序输出 {"calls":[完整调用对象,...]}，每种最多一次，最多三个。'
     return (
         batch
         + '\n格式 {"action":"call","name":"操作名","args":{参数}}。按各工具说明填写必填参数；用户委托你创作时自己完成内容，不要求用户代写。'

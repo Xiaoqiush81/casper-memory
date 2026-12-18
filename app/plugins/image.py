@@ -25,6 +25,7 @@ def offer(text, images, active, files=(), *, chat=None):
             asset = await asyncio.to_thread(generate_image, args["prompt"])
         except ImageUnavailable as error:
             return str(error)
+        images.append(asset)
         return Result.with_attachment(
             "图片已经生成，随本轮回复附上。", asset, "chat.image"
         )

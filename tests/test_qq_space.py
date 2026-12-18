@@ -1476,3 +1476,43 @@ def test_manage_own_and_cross_post_mismatch(owner_chat, scoped, monkeypatch):
     assert sent[-1] == ("delete_qzone_msg", {"tid": "older"})
     assert "受理" in run("space.interact", "p", verb="改资料", name="小屋")
     assert sent[-1] == ("set_qzone_profile", {"name": "小屋"})
+
+
+def test_publish_drawing_then_reuse_in_same_chat(owner_chat, monkeypatch):
+    import json
+    from uuid import uuid4
+
+    from app.plugins import actions
+    from app.services.conversation_history import create_conversation, save_reply
+
+    binding, sent, _ = owner_chat
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "space,images")
+    uploads = []
+
+    def post(chat, **args):
+        menu = actions.offers("", uploads, lambda db: True, chat=chat)
+        calls = [{"action": "call", "name": "space.publish", "args": {"content": "晚风", **args}}]
+        if args.get("images"):
+            calls.insert(0, {"action": "call", "name": "image.generate", "args": {"prompt": "月亮"}})
+        return asyncio.run(actions.dispatch(menu, str(uuid4()), json.dumps({"calls": calls})))
+
+    result = post(binding.chat, images=[1])
+    assert "附图 1 张" in result.text and not uploads
+    wire = sent[-1][1]["images"]
+    assert len(wire) == 1 and wire[0].startswith("base64://")
+    item, = result.attachments
+    save_reply(binding.chat, "画好了", {"attachments": [{"id": item.asset, "action_target": item.target}]}, [])
+    save_reply(binding.chat, "上次没发出去", {}, [])
+    assert "附图 1 张" in post(binding.chat, image="previous").text
+    assert sent[-1][1]["images"] == wire
+    assert "未发布" in post(create_conversation("另一个窗口")["id"], image="previous").text
+    from app.services.portraits import ImageUnavailable
+
+    def fail(prompt):
+        raise ImageUnavailable("未生成图片")
+
+    monkeypatch.setattr("app.plugins.image.generate_image", fail)
+    assert "未发送" in post(binding.chat, images=[1]).text
+    monkeypatch.setenv("CASPER_ACTION_PLUGINS", "space")
+    assert "没有发布" in post(binding.chat, image=True).text
+    assert len(sent) == 2
