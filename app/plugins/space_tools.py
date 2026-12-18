@@ -444,22 +444,19 @@ class Space:
                 f"空间操作「{verb}」结果待核对，别重复提交。") + subject
 
     async def ordinary(self, verb, args, peer, item, comment):
-        params = {"tid": item["tid"], "target_uin": int(peer)}
         if verb in ("点赞", "取消赞") and not comment:
-            params["abstime"] = int(item["time"])
-            return ("like_qzone" if verb == "点赞" else "unlike_qzone"), params
+            return qq_space_actions.ordinary_params("like" if verb == "点赞" else "unlike", peer, item)
         if verb not in ("评论", "回复") or args.get("reply"):
             raise HTTPException(409, "普通说说只支持点赞、取消赞、评论、回复一级评论。")
-        params["content"] = args.get("content", "")
-        if verb == "回复":
-            if not comment.get("comment_id") or not comment.get("uin"):
-                raise HTTPException(409, "QQ 没返回可回复的评论编号。")
-            params.update(comment_id=comment["comment_id"], comment_uin=comment["uin"])
+        images = None
         if indices := args.get("images"):
             from .space_post import post_images
 
-            params["images"] = await post_images(self.images, indices)
-        return "comment_qzone", params
+            images = await post_images(self.images, indices)
+        return qq_space_actions.ordinary_params(
+            "comment", peer, item, content=args.get("content", ""),
+            comment=comment if verb == "回复" else None, images=images,
+        )
 
 
 def public_action(verb, args, feed, comment, reply):

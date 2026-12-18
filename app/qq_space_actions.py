@@ -144,6 +144,21 @@ async def publish(
                               images=images, authorize=lambda db: qq.owner() == binding)
 
 
+def ordinary_params(action, peer, post, *, content="", comment=None, images=None):
+    params = {"tid": post["tid"], "target_uin": int(peer)}
+    if action in ("like", "unlike"):
+        params["abstime"] = int(post["time"])
+        return action + "_qzone", params
+    params["content"] = content
+    if comment is not None:
+        if not comment.get("comment_id") or not comment.get("uin"):
+            raise HTTPException(409, "QQ 没返回可回复的评论编号。")
+        params.update(comment_id=comment["comment_id"], comment_uin=comment["uin"])
+    if images:
+        params["images"] = images
+    return "comment_qzone", params
+
+
 @router.post("/interact")
 async def interact(item: Interaction):
     if (item.action == "comment") != bool(item.content) or (
@@ -152,18 +167,14 @@ async def interact(item: Interaction):
         raise HTTPException(400, "请核对评论内容和操作")
     peer = target(item.sid, write=True)
     post = await resolve(item.sid, item.post, item.page)
-    params = {"tid": post["tid"], "target_uin": int(peer)}
-    if item.action == "comment":
-        params["content"] = item.content
-        if item.reply:
-            data = await read("msg_detail", item.sid, tid=post["tid"], pos=item.offset, num=PAGE)
-            parent = next((m for m in rows(data, "comments") if comment_key(m) == item.reply), None)
-            if key(data, item.sid) != item.post or not parent:
-                raise HTTPException(409, "评论已变化，请重新打开详情")
-            params.update(comment_id=parent["comment_id"], comment_uin=parent["uin"])
-    else:
-        params["abstime"] = post["time"]
+    parent = None
+    if item.action == "comment" and item.reply:
+        data = await read("msg_detail", item.sid, tid=post["tid"], pos=item.offset, num=PAGE)
+        parent = next((m for m in rows(data, "comments") if comment_key(m) == item.reply), None)
+        if key(data, item.sid) != item.post or not parent:
+            raise HTTPException(409, "评论已变化，请重新打开详情")
+    action, params = ordinary_params(item.action, peer, post, content=item.content, comment=parent)
     return await submit(
-        item.request_id, item.sid, peer, item.action + "_qzone", params,
+        item.request_id, item.sid, peer, action, params,
         trace={"posts": [post_info(peer, post)]},
     )

@@ -1516,3 +1516,49 @@ def test_publish_drawing_then_reuse_in_same_chat(owner_chat, monkeypatch):
     monkeypatch.setenv("CASPER_ACTION_PLUGINS", "space")
     assert "没有发布" in post(binding.chat, image=True).text
     assert len(sent) == 2
+
+
+def test_ordinary_interaction_parity_and_safety(scoped, monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from app import qq, qq_space, qq_space_actions as actions
+    from app.plugins.space_tools import Space
+    from app.services import contacts
+
+    sid, sent, _ = scoped
+    contacts.upsert("10001", contacts.Policy(alias="模拟", space="interact"), sid)
+    post_data = {"tid": "t-parity", "time": "1700000123", "uin": 10003, "content": "晚风"}
+    comment_data = {"comment_id": "c-1", "uin": 10003, "content": "好看"}
+    detail_post_key = qq_space.key(post_data, sid)
+    reply_key = qq_space.comment_key(comment_data)
+
+    monkeypatch.setattr(actions, "resolve", lambda s, p, page: asyncio.sleep(0, result=post_data))
+    detail_payload = {"tid": "t-parity", "time": "1700000123", "uin": 10003, "content": "晚风", "comments": [comment_data]}
+    monkeypatch.setattr(actions, "read", lambda action, s, **kw: asyncio.sleep(0, result=detail_payload))
+
+    space_tool = Space(qq.owner(), lambda db: True, ())
+    # Like & reply via web vs tool produce identical protocol action & params (including int abstime).
+    asyncio.run(actions.interact(actions.Interaction(sid=sid, request_id=uuid4(), action="like", post=detail_post_key, page=0)))
+    tool_like = asyncio.run(space_tool.ordinary("点赞", {}, "10003", post_data, None))
+    assert sent[-1] == tool_like and tool_like[1]["abstime"] == 1700000123
+
+    asyncio.run(actions.interact(actions.Interaction(
+        sid=sid, request_id=uuid4(), action="comment", post=detail_post_key, page=0, content="赞同", reply=reply_key,
+    )))
+    tool_reply = asyncio.run(space_tool.ordinary("回复", {"content": "赞同"}, "10003", post_data, comment_data))
+    assert sent[-1] == tool_reply
+    before_writes = len(sent)
+
+    # Cross-post comment mismatch -> 409 and zero writes.
+    detail_payload["tid"] = "t-other-post"
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(actions.interact(actions.Interaction(
+            sid=sid, request_id=uuid4(), action="comment", post=detail_post_key, page=0, content="错帖", reply=reply_key,
+        )))
+    assert exc.value.status_code == 409 and len(sent) == before_writes
+
+    # Target changed (space disabled) -> 403/409 and zero writes.
+    contacts.upsert("10001", contacts.Policy(alias="模拟", space="off"), sid)
+    with pytest.raises(HTTPException) as exc2:
+        asyncio.run(actions.interact(actions.Interaction(sid=sid, request_id=uuid4(), action="like", post=detail_post_key, page=0)))
+    assert exc2.value.status_code in (403, 409) and len(sent) == before_writes
