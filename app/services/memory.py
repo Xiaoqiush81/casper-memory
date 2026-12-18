@@ -175,10 +175,12 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
     with database() as connection:
         indexed, fts_rank = [], {}
         for expr in exprs:
-            for pos, row in enumerate(connection.execute(
-                "SELECT m.* FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid WHERE memories_fts MATCH ? AND m.status='active' ORDER BY rank LIMIT 32",
+            hits = connection.execute(
+                """SELECT m.* FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
+                   WHERE memories_fts MATCH ? AND m.status = 'active' ORDER BY rank LIMIT 32""",
                 (expr,),
-            ), start=1):
+            )
+            for pos, row in enumerate(hits, start=1):
                 if (rid := row["id"]) not in excluded:
                     fts_rank[rid] = min(fts_rank.get(rid, pos), pos)
                     indexed.append(dict(row))
@@ -206,15 +208,21 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
         return []
     with database() as connection:
         support = dict(connection.execute(
-            "SELECT memory_id,count(DISTINCT m.conversation_id) FROM memory_sources s JOIN visible_messages m ON m.id=s.message_id WHERE memory_id IN (SELECT value FROM json_each(?)) GROUP BY memory_id",
+            """SELECT memory_id, count(DISTINCT m.conversation_id)
+               FROM memory_sources s JOIN visible_messages m ON m.id = s.message_id
+               WHERE memory_id IN (SELECT value FROM json_each(?)) GROUP BY memory_id""",
             (json.dumps(list(candidates)),),
         ))
     now = time.time()
-    def priority(k: str) -> float:
-        r = rows[k]
-        s = (1.0 / (60 + lex_rank[k]) + 0.008 * lex_scores[k] if k in lex_rank else 0.0)
-        s += (1.0 / (60 + sem_rank[k]) + 0.005 * float(r.get("semantic_score", 0)) if k in sem_rank else 0.0)
-        return s + 0.0012 * (r["importance"] + min(2, max(0, support.get(k, 0) - 1))) + 0.0025 / (1 + max(0.0, now - r["updated_at"]) / 2_592_000)
+
+    def priority(key: str) -> float:
+        row = rows[key]
+        score = 1.0 / (60 + lex_rank[key]) + 0.008 * lex_scores[key] if key in lex_rank else 0.0
+        if key in sem_rank:
+            score += 1.0 / (60 + sem_rank[key]) + 0.005 * float(row.get("semantic_score", 0))
+        corroboration = min(2, max(0, support.get(key, 0) - 1))
+        recency = 0.0025 / (1 + max(0.0, now - row["updated_at"]) / 2_592_000)
+        return score + 0.0012 * (row["importance"] + corroboration) + recency
     deduped, seen = [], set()
     for item in (rows[k] for k in sorted(candidates, key=priority, reverse=True)):
         norm = re.sub(r"\s+", "", item["content"]).lower()

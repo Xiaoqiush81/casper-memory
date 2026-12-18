@@ -201,6 +201,11 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         parts.reports.append(part.metadata())
         return part.text
 
-    img_lookup = None if greeting else make_image_lookup(conversation_id, image_handles, attached_images, vision_enabled, parts.reports, lambda: check_budget(settings))
+    img_lookup = (
+        None if greeting else make_image_lookup(
+            conversation_id, image_handles, attached_images,
+            vision_enabled, parts.reports, lambda: check_budget(settings),
+        )
+    )
     return TurnContext(history, system, [*core_memories, *recalled_memories], context_stats,
                        None if greeting else lookup, cache_checkpoint=checkpoint, image_lookup=img_lookup)

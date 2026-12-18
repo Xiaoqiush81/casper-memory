@@ -224,30 +224,67 @@ async def reflect():
         recover_stale_attempts(db)
         if reflect_blocked(db, policy(db), now):
             return None
-        recent = db.execute("SELECT m.id,m.conversation_id,m.role,substr(m.content,1,240) AS content,c.title FROM visible_messages m JOIN web_conversations c ON c.id=m.conversation_id WHERE m.created_at>=? AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 20", (now.timestamp() - 48 * 3600,)).fetchall()
+        recent = db.execute(
+            """SELECT m.id, m.conversation_id, m.role, substr(m.content, 1, 240) AS content, c.title
+               FROM visible_messages m JOIN web_conversations c ON c.id = m.conversation_id
+               WHERE m.created_at >= ? AND m.role IN ('user', 'assistant')
+               ORDER BY m.created_at DESC, m.id DESC LIMIT 20""",
+            (now.timestamp() - 48 * 3600,),
+        ).fetchall()
         settings = active_chat_settings()
         if not recent or settings.provider == "demo":
             return None
         check_budget(settings)
-        attempt = db.execute("INSERT INTO activity_attempts(day,started,kind,outcome,details) VALUES (?,?,'reflect','pending',?)",
-                             (now.date().isoformat(), now.timestamp(), json.dumps({"messages": len(recent)}))).lastrowid
+        attempt = db.execute(
+            "INSERT INTO activity_attempts(day, started, kind, outcome, details) VALUES (?, ?, 'reflect', 'pending', ?)",
+            (now.date().isoformat(), now.timestamp(), json.dumps({"messages": len(recent)})),
+        ).lastrowid
+
     outcome, details = "failed", {}
     try:
         known = "\n".join(f"- {n.get('content', '')}" for n in list_activity_notes("open", 8)) or "（无）"
-        transcript = "\n".join(f"- [{r['title'][:20]}] {'用户' if r['role']=='user' else 'Casper'}: {r['content']}" for r in reversed(recent))
-        reply = await generate_reply(settings, [{"role": "user", "content": f"已有笔记：\n{known}\n\n最近对话：\n{transcript}"}],
-                                     '内部空闲整理（不发消息，不写入长期记忆）。如有值得记下的待办/思绪/话题，输出JSON：{"kind":"thought|todo|topic","content":"120字内中文"}；否则只输出 SKIP。')
-        record_usage(None, reply.provider, reply.model, reply.input_tokens, reply.output_tokens, reply.cached_input_tokens, settings=settings, activity="整理")
+        transcript = "\n".join(
+            f"- [{r['title'][:20]}] {'用户' if r['role'] == 'user' else 'Casper'}: {r['content']}"
+            for r in reversed(recent)
+        )
+        system = (
+            "内部空闲整理（不发消息，不写入长期记忆）。"
+            '如有值得记下的待办/思绪/话题，输出JSON：{"kind":"thought|todo|topic","content":"120字内中文"}；否则只输出 SKIP。'
+        )
+        reply = await generate_reply(
+            settings,
+            [{"role": "user", "content": f"已有笔记：\n{known}\n\n最近对话：\n{transcript}"}],
+            system,
+        )
+        record_usage(
+            None, reply.provider, reply.model,
+            reply.input_tokens, reply.output_tokens, reply.cached_input_tokens,
+            settings=settings, activity="整理",
+        )
         raw = reply.content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        if not raw or raw.startswith("SKIP") or not (text := str((parsed := json.loads(raw)).get("content", "")).strip()):
+        if not raw or raw.startswith("SKIP"):
+            outcome = "skipped"
+            return None
+        parsed = json.loads(raw)
+        text = str(parsed.get("content", "")).strip()
+        if not text:
             outcome = "skipped"
             return None
         with database() as db:
-            if not (cur := policy(db)).enabled or not cur.reflect:
+            cur = policy(db)
+            if not cur.enabled or not cur.reflect:
                 outcome = "cancelled"
                 return None
-        kind = k if (k := str(parsed.get("kind", "thought")).strip()) in ("thought", "todo", "topic") else "thought"
-        details = {"kind": kind, "content": text[:400], "status": "open", "conversation_id": recent[0]["conversation_id"], "source_ids": [r["id"] for r in recent[:6]]}
+        kind = str(parsed.get("kind", "thought")).strip()
+        if kind not in ("thought", "todo", "topic"):
+            kind = "thought"
+        details = {
+            "kind": kind,
+            "content": text[:400],
+            "status": "open",
+            "conversation_id": recent[0]["conversation_id"],
+            "source_ids": [r["id"] for r in recent[:6]],
+        }
         outcome = "saved"
         return {"id": str(attempt), "created_at": now.timestamp(), **details}
     except Exception:
@@ -255,7 +292,10 @@ async def reflect():
         return None
     finally:
         with database() as db:
-            db.execute("UPDATE activity_attempts SET outcome=?,details=? WHERE id=?", (outcome, json.dumps(details, ensure_ascii=False), attempt))
+            db.execute(
+                "UPDATE activity_attempts SET outcome = ?, details = ? WHERE id = ?",
+                (outcome, json.dumps(details, ensure_ascii=False), attempt),
+            )
 
 
 async def run(deliver, maintenance=None, schedule=None):

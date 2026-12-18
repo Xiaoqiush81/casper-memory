@@ -42,13 +42,20 @@ def topic_query(text: str, history=()) -> str:
 
 
 def query_variants(text: str, history=()) -> list[str]:
-    if not (primary := topic_query(text, history)):
+    primary = topic_query(text, history)
+    if not primary:
         return []
     variants = [primary]
     sents = [s.strip() for s in re.split(r"[。？！!?\n]+", (text or "").strip()) if s.strip()]
-    focused = re.sub(r"\s+", " ", re.sub(r"(?:我|你|他|她|它|当时|之前|上次|后来|纠结|为什么|到底|最后|那个|那条|那张|这件|那件|吗|呢)" + (r"|的|了" if len(primary) > 6 else ""), " ", primary)).strip()
+    strip_pat = r"(?:我|你|他|她|它|当时|之前|上次|后来|纠结|为什么|到底|最后|那个|那条|那张|这件|那件|吗|呢)"
+    if len(primary) > 6:
+        strip_pat += r"|的|了"
+    focused = re.sub(r"\s+", " ", re.sub(strip_pat, " ", primary)).strip()
     clauses = [c.strip() for c in re.split(r"[，,、；;\s]+", primary) if len(c.strip()) >= 2]
-    for cand in ([topic_query(sents[0], history)] if len(sents) >= 2 else []) + [focused] + ([clauses[0], clauses[-1]] if len(clauses) >= 2 else []):
+    candidates = ([topic_query(sents[0], history)] if len(sents) >= 2 else []) + [focused]
+    if len(clauses) >= 2:
+        candidates.extend([clauses[0], clauses[-1]])
+    for cand in candidates:
         if len(cand) >= 2 and cand not in variants:
             variants.append(cand)
     return variants[:3]
@@ -339,7 +346,14 @@ def expand_sources(chat, ids, *, before: int = 1, after: int = 1):
                     if key == "next" and len(nb) > 1:
                         entry["next_more"] = nb[1:]
                     related.extend(r["id"] for r in nb if r.get("id"))
-            imgs = db.execute("SELECT m.id AS message_id,a.id AS attachment_id,a.name FROM visible_messages m, json_each(CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json ELSE '{}' END,'$.attachments') je JOIN attachments a ON a.id=json_extract(je.value,'$.id') WHERE m.id IN (SELECT value FROM json_each(?)) AND a.media_type LIKE 'image/%'", (json.dumps(list(dict.fromkeys(related))),)).fetchall()
+            imgs = db.execute(
+                """SELECT m.id AS message_id, a.id AS attachment_id, a.name
+                   FROM visible_messages m,
+                        json_each(CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json ELSE '{}' END, '$.attachments') je
+                   JOIN attachments a ON a.id = json_extract(je.value, '$.id')
+                   WHERE m.id IN (SELECT value FROM json_each(?)) AND a.media_type LIKE 'image/%'""",
+                (json.dumps(list(dict.fromkeys(related))),),
+            ).fetchall()
             if imgs:
                 entry["images"] = [{"handle": r["attachment_id"][:10], "name": r["name"], "message_id": r["message_id"]} for r in imgs]
             result.append(entry)

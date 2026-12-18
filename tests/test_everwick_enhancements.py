@@ -51,6 +51,22 @@ def test_p0_cache_and_historical_image_reread(env, monkeypatch):
             ("m-d3", old, "user", "后来想了一晚上还是没买，留着秋天旅游", ts + 60, "{}"),
             ("m-s1", secret, "user", "私密裙子", ts, json.dumps({"attachments": [priv]})),
         ])
+    # Bare photo preceded by descriptive message must match via prev_text; corrupt GIF must not crash enrich_history_images.
+    bare_chat = create_conversation("日常随手拍")["id"]
+    bare_img = save_attachment(io.BytesIO(_png((40, 120, 200))), "bare.png")
+    bad_gif = save_attachment(io.BytesIO(b"GIF89a-corrupt"), "bad.gif")
+    with database() as db:
+        db.executemany("INSERT INTO messages(id,conversation_id,role,content,created_at,metadata_json) VALUES (?,?,?,?,?,?)", [
+            ("m-prev", bare_chat, "user", "你看我刚试的这条波点连衣裙", ts + 100, "{}"),
+            ("m-bare", bare_chat, "user", "[附件：bare.png]", ts + 105, json.dumps({"attachments": [bare_img]})),
+            ("m-bad", new, "user", "坏图测试", ts + 200, json.dumps({"attachments": [bad_gif]})),
+        ])
+    assert any(i["attachment_id"] == bare_img["id"] for i in image_memory.search_images(new, "波点")[0])
+    bad_hist = [{"id": "m-bad", "role": "user", "content": "坏图测试"}, {"id": "m-now", "role": "user", "content": "下一句"}]
+    with database() as db:
+        image_memory.enrich_history_images(db, new, bad_hist, vision_enabled=True)
+    assert "[历史图片 handle=" in bad_hist[0]["content"]
+
     items, handles = image_memory.search_images(new, "三个月前 裙子")
     assert [i["attachment_id"] for i in items] == [dress["id"]] and image_memory.search_images(new, "上个月 冰岛极光")[0] == []
     h, attached = items[0]["handle"], set()
@@ -106,6 +122,14 @@ def test_p1_p2_compaction_hybrid_recall_and_reflection(env, monkeypatch):
     monkeypatch.setattr(proactive, "generate_reply", fake_reflect)
     note = asyncio.run(proactive.reflect())
     assert note and note["kind"] == "todo" and len(activity.list_activity_notes("open")) == 1 and any(h["outcome"] == "expired" for h in activity.list_activity_history())
+    # Older open note must not be truncated by many newer done notes.
+    with database() as db:
+        for i in range(15):
+            db.execute(
+                "INSERT INTO activity_attempts(day,started,kind,outcome,details) VALUES ('2026-12-18',?,'reflect','saved',?)",
+                (now.timestamp() + 10 + i, json.dumps({"kind": "todo", "content": f"已完成{i}", "status": "done"})),
+            )
+    assert [n["id"] for n in activity.list_activity_notes("open", limit=5)] == [note["id"]]
     assert activity.update_activity_note(note["id"], "done")["status"] == "done" and len(memory.list_memories()) == 2
     with database() as db:
         db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES ('activity',?)", (activity.Activity(enabled=False, reflect=True, browse=True, all_day=True).model_dump_json(),))
