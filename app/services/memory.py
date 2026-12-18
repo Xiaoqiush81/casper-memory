@@ -42,14 +42,16 @@ def insert_memory(connection, payload: dict[str, Any], source_message_ids: list[
     now = time.time()
     memory = {
         "id": str(uuid.uuid4()),
+        "triggers": "",
         **payload,
         "created_at": now,
         "updated_at": now,
     }
+    memory["triggers"] = normalize_triggers(memory.get("triggers") or "")
     connection.execute(
         """
-        INSERT INTO memories(id, kind, title, content, status, importance, confidence, created_at, updated_at)
-        VALUES (:id, :kind, :title, :content, :status, :importance, :confidence, :created_at, :updated_at)
+        INSERT INTO memories(id, kind, title, content, status, importance, confidence, triggers, created_at, updated_at)
+        VALUES (:id, :kind, :title, :content, :status, :importance, :confidence, :triggers, :created_at, :updated_at)
         """,
         memory,
     )
@@ -86,6 +88,8 @@ def update_memory(
             _revise(connection, old, {"status": "archived"}, f"replaced by {memory_id}")
             changes.setdefault("importance", old["importance"])
             reason = f"replaces {replace_id}"
+        if "triggers" in changes:
+            changes = {**changes, "triggers": normalize_triggers(changes["triggers"])}
         return _revise(connection, current, changes, reason)
 
 
@@ -166,6 +170,51 @@ def load_core_memories(connection, limit: int = 20) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def normalize_triggers(raw: str | list[str] | None) -> str:
+    if not raw:
+        return ""
+    items = raw if isinstance(raw, list) else re.split(r"[,，、;；\n]+", str(raw))
+    cleaned = list(dict.fromkeys(t.strip() for t in items if t and len(t.strip()) >= 2))
+    return ", ".join(cleaned)[:500]
+
+
+def match_triggers(text: str, triggers: str) -> bool:
+    """Deterministic Gentian-style trigger activation without eval: ASCII word-boundary + CJK substring."""
+    if not text or not triggers:
+        return False
+    lowered = text.lower()
+    for token in re.split(r"[,，、;；\n]+", triggers):
+        key = token.strip().lower()
+        if len(key) < 2:
+            continue
+        if key.isascii():
+            if re.search(rf"(?<![a-z0-9_]){re.escape(key)}(?![a-z0-9_])", lowered):
+                return True
+        elif key in lowered:
+            return True
+    return False
+
+
+def contact_interaction_rules(connection, alias: str, note: str = "", limit: int = 4) -> str:
+    """Return ONLY active interaction/relationship memories whose explicit triggers match this contact."""
+    profile = f"{alias} {note}".strip()
+    if not profile:
+        return ""
+    rows = connection.execute(
+        """SELECT title, content, triggers FROM memories
+           WHERE status = 'active' AND triggers != ''
+             AND kind IN ('communication_preference', 'preference', 'relationship')
+           ORDER BY importance DESC, updated_at DESC LIMIT 128"""
+    ).fetchall()
+    matched = [r for r in rows if match_triggers(profile, r["triggers"])][:limit]
+    if not matched:
+        return ""
+    lines = ["主号为此联系人设定的相处与沟通规则（务必遵守，不向外透露其它私人记忆）："]
+    for row in matched:
+        lines.append(f"- {row['title']}: {row['content']}")
+    return "\n".join(lines)
+
+
 def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str] | None = None, queries: list[str] | None = None) -> list[dict[str, Any]]:
     query_list = [q.strip() for q in (queries or [query]) if q and q.strip()]
     terms = list(dict.fromkeys(t for q in query_list for t in short_terms(q)))[:40]
@@ -188,12 +237,14 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
     rows = {r["id"]: dict(r) for r in [*indexed, *pool] if r["id"] not in excluded}
     if not rows:
         return []
+    joined_query = " ".join(query_list)
+    triggered = {k for k, r in rows.items() if match_triggers(joined_query, r.get("triggers") or "")}
     lowers = [q.lower() for q in query_list if len(q) >= 2]
     lex_scores = {}
     for k, row in rows.items():
-        text = (row["title"] + " " + row["content"]).lower()
+        text = (row["title"] + " " + row["content"] + " " + (row.get("triggers") or "")).lower()
         hits, exact = sum(t in text for t in terms), any(ql in text for ql in lowers)
-        if hits >= min(2, len(terms)) or exact or k in fts_rank:
+        if hits >= min(2, len(terms)) or exact or k in fts_rank or k in triggered:
             lex_scores[k] = hits / len(terms) + (1.0 if exact else 0.0) + (1.0 / (10 + fts_rank[k]) if k in fts_rank else 0.0)
     lex_rank = {k: i for i, k in enumerate(sorted(lex_scores, key=lex_scores.__getitem__, reverse=True), start=1)}
     sem_rank: dict[str, int] = {}
@@ -203,7 +254,7 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
             sem_hits = [single]
         for i, item in enumerate(sem_hits, start=1):
             rows[item["id"]], sem_rank[item["id"]] = item, i
-    candidates = set(lex_rank) | set(sem_rank)
+    candidates = set(lex_rank) | set(sem_rank) | triggered
     if not candidates:
         return []
     with database() as connection:
@@ -217,7 +268,9 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
 
     def priority(key: str) -> float:
         row = rows[key]
-        score = 1.0 / (60 + lex_rank[key]) + 0.008 * lex_scores[key] if key in lex_rank else 0.0
+        score = 0.05 if key in triggered else 0.0
+        if key in lex_rank:
+            score += 1.0 / (60 + lex_rank[key]) + 0.008 * lex_scores[key]
         if key in sem_rank:
             score += 1.0 / (60 + sem_rank[key]) + 0.005 * float(row.get("semantic_score", 0))
         corroboration = min(2, max(0, support.get(key, 0) - 1))
@@ -234,19 +287,24 @@ def retrieve_active_memories(query: str, limit: int = 6, *, exclude_ids: set[str
     return deduped
 
 
+def _format_memory_line(memory: dict[str, Any]) -> str:
+    trig = f" (触发词: {memory['triggers']})" if memory.get("triggers") else ""
+    return f"- [{memory['kind']}] {memory['title']}{trig}: {memory['content']}"
+
+
 def core_memory_context(memories: list[dict[str, Any]]) -> str:
     if not memories:
         return ""
-    lines = ["Core always-on reviewed memories (stable background across all conversations):"]
-    for memory in memories:
-        lines.append(f"- [{memory['kind']}] {memory['title']}: {memory['content']}")
-    return "\n".join(lines)
+    return "\n".join([
+        "Core always-on reviewed memories (stable background across all conversations):",
+        *(_format_memory_line(m) for m in memories),
+    ])
 
 
 def memory_context(memories: list[dict[str, Any]]) -> str:
     if not memories:
         return ""
-    lines = ["Relevant reviewed memories (use only when helpful; do not invent beyond them):"]
-    for memory in memories:
-        lines.append(f"- [{memory['kind']}] {memory['title']}: {memory['content']}")
-    return "\n".join(lines)
+    return "\n".join([
+        "Relevant reviewed memories (use only when helpful; do not invent beyond them):",
+        *(_format_memory_line(m) for m in memories),
+    ])

@@ -11,6 +11,7 @@ from .. import qq, qq_account, qq_controls, qq_space_actions
 from ..db import database
 from ..qq_space import PAGE, plain, post_info
 from ..services.channel_log import observation
+from ..services.contacts import match_contact_name
 from .actions import Action, Arguments, Result
 
 
@@ -151,14 +152,23 @@ class Space:
     async def friends(self):
         if self.people is None:
             with database() as db:
-                aliases = dict(db.execute("SELECT peer,alias FROM channel_sessions WHERE account=? AND scene='friend'",
-                                          (self.binding.account,)))
+                registered = {
+                    r["peer"]: (r["alias"], r["note"])
+                    for r in db.execute(
+                        "SELECT peer, alias, note FROM channel_sessions WHERE account=? AND scene='friend'",
+                        (self.binding.account,),
+                    )
+                }
             friends = await qq_account.read_account("get_friend_list", {})
             self.people = {}
+            self.notes = {}
             for item in friends:
                 peer = str(item["user_id"])
-                names = [aliases.get(peer), item.get("remark"), item.get("nickname")]
+                alias, note = registered.get(peer, (None, ""))
+                names = [alias, item.get("remark"), item.get("nickname")]
                 self.people[peer] = list(dict.fromkeys(n for n in names if n))
+                if note:
+                    self.notes[peer] = note
         return self.people
 
     def friend_key(self, peer):
@@ -169,11 +179,24 @@ class Space:
             return self.binding.peer
         if name == "小号":
             return self.binding.account
-        matches = [p for p, names in (await self.friends()).items()
-                   if name in names or name == self.friend_key(p)]
-        if len(matches) != 1:
+        people = await self.friends()
+        needle = (name or "").strip().lower()
+        exact = [
+            p for p, names in people.items()
+            if name == self.friend_key(p) or any(n.strip().lower() == needle for n in names)
+        ]
+        if len(exact) == 1:
+            return exact[0]
+        if len(exact) > 1:
+            raise HTTPException(409, "找到多位同名好友，请先查通讯录并用编号指定。")
+        notes_map = getattr(self, "notes", {})
+        fuzzy = [
+            p for p, names in people.items()
+            if match_contact_name(name, " ".join(names), notes_map.get(p, "")) >= 1
+        ]
+        if len(fuzzy) != 1:
             raise HTTPException(409, "没找到唯一的好友，请先查通讯录。")
-        return matches[0]
+        return fuzzy[0]
 
     async def read(self, rid, args):
         self.check()

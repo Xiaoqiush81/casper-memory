@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 import uuid
 from contextlib import nullcontext
@@ -220,6 +221,92 @@ def unregister(db, row):
     # Keep the internal conversation out of web_conversations after unlinking.
     db.execute("UPDATE conversations SET deleted_at=unixepoch() WHERE id=?", (row["chat"],))
     db.execute("DELETE FROM channel_sessions WHERE id=?", (sid,))
+
+
+def match_contact_name(name: str, alias: str, note: str = "") -> int:
+    """Return 2 on case-insensitive alias match, 1 on background/alias token match, else 0."""
+    needle = (name or "").strip().lower()
+    if not needle:
+        return 0
+    alias_low = (alias or "").strip().lower()
+    if alias_low == needle:
+        return 2
+    if len(needle) < 2:
+        return 0
+    haystack = f"{alias_low} {(note or '').lower()}"
+    if needle.isascii():
+        return 1 if re.search(rf"(?<![a-z0-9_]){re.escape(needle)}(?![a-z0-9_])", haystack) else 0
+    return 1 if needle in haystack else 0
+
+
+def resolve_contact(db, account: str, name: str, *, exclude_chat: str | None = None):
+    """Resolve an enabled contact uniquely by case-insensitive alias or background note."""
+    sql = "SELECT * FROM channel_sessions WHERE account = ? AND enabled"
+    params: list = [account]
+    if exclude_chat:
+        sql += " AND chat <> ?"
+        params.append(exclude_chat)
+    rows = db.execute(sql, params).fetchall()
+    exact = [r for r in rows if match_contact_name(name, r["alias"]) == 2]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    fuzzy = [r for r in rows if match_contact_name(name, r["alias"], r["note"]) >= 1]
+    return fuzzy[0] if len(fuzzy) == 1 else None
+
+
+def owner_directory_context(db, *, limit: int = 30) -> str:
+    """Compact read-only directory of enabled external contacts for owner chats."""
+    qq_owner_chat = os.getenv("CASPER_QQ_CHAT", "").strip()
+    rows = db.execute(
+        """SELECT account, scene, alias, note FROM channel_sessions
+           WHERE enabled AND trim(alias) != '' AND chat <> ?
+             AND id NOT IN (SELECT owner_session FROM bot_links WHERE owner_session IS NOT NULL)
+           ORDER BY id ASC LIMIT ?""",
+        (qq_owner_chat, limit),
+    ).fetchall()
+    if not rows:
+        return ""
+    lines = ["已登记联系人目录（仅作认人背景参考；发消息或空间互动时 target 填备注或唯一别名）："]
+    for row in rows:
+        kind = row["account"].partition(":")[0].upper() if ":" in row["account"] else "QQ"
+        scene = "群聊" if row["scene"] == "group" else "好友"
+        note = f"：{row['note']}" if row["note"] else ""
+        lines.append(f"- {row['alias']}（{kind} {scene}）{note}")
+    return "\n".join(lines)
+
+
+def contact_aliases_for_query(db, query: str) -> list[str]:
+    """Expand a query mentioning a contact's alias or background name to link its alias/names."""
+    if not query:
+        return []
+    qq_owner_chat = os.getenv("CASPER_QQ_CHAT", "").strip()
+    rows = db.execute(
+        """SELECT alias, note FROM channel_sessions
+           WHERE enabled AND trim(alias) != '' AND chat <> ?
+             AND id NOT IN (SELECT owner_session FROM bot_links WHERE owner_session IS NOT NULL)
+           LIMIT 50""",
+        (qq_owner_chat,),
+    ).fetchall()
+    extras: list[str] = []
+    lowered = query.lower()
+    for row in rows:
+        alias = row["alias"].strip()
+        note = row["note"] or ""
+        matched_alias = match_contact_name(alias, query) > 0
+        matched_note = any(
+            len(tok) >= 2 and (
+                re.search(rf"(?<![a-z0-9_]){re.escape(tok.lower())}(?![a-z0-9_])", lowered)
+                if tok.isascii() else tok.lower() in lowered
+            )
+            for tok in re.findall(r"[A-Za-z][A-Za-z0-9_-]{1,24}|[\u4e00-\u9fff]{2,6}", note)
+        )
+        if matched_note and not matched_alias:
+            extras.append(alias)
+        elif matched_alias and note:
+            for tok in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,24}", note)[:2]:
+                if tok.lower() not in lowered:
+                    extras.append(tok)
+    return list(dict.fromkeys(extras))[:3]
 
 
 def settings(db, account, scene, peer):

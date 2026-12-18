@@ -11,6 +11,7 @@ from .. import qq, qq_account, qq_controls
 from ..db import database
 from ..qq_delivery import send_text
 from ..services.attachments import attachment_path
+from ..services.contacts import resolve_contact
 from .actions import Action, Arguments, Result, claim_action
 from .space_tools import Space
 from . import group_glance
@@ -64,14 +65,11 @@ def contact(db, binding, name):
             "SELECT * FROM channel_sessions WHERE account=? AND chat=? AND peer=? AND enabled",
             (binding.account, binding.chat, binding.peer),
         ).fetchall()
+        row = rows[0] if len(rows) == 1 else None
     else:
-        rows = db.execute(
-            "SELECT * FROM channel_sessions WHERE account=? AND alias=? AND enabled AND chat<>?",
-            (binding.account, name, binding.chat),
-        ).fetchall()
-    if len(rows) == 1:
-        r = rows[0]
-        return (r["id"], r["scene"], r["peer"])
+        row = resolve_contact(db, binding.account, name, exclude_chat=binding.chat)
+    if row:
+        return (row["id"], row["scene"], row["peer"])
 
 
 def previous_preview(db, chat, account):

@@ -10,7 +10,7 @@ from ..services.context_budget import ContextParts
 CONTEXT_PLUGINS = {"summary": ".summary", "time": ".temporal", "life": ".life"}
 
 
-ACTION_PLUGINS = {"images": ".image", "bots": ".bot_message", "voice": ".voice"}
+ACTION_PLUGINS = {"memory": ".memory_tools", "images": ".image", "bots": ".bot_message", "voice": ".voice"}
 if HAS_QQ:
     ACTION_PLUGINS.update(space=".space_post", account=".qq_actions", snow=".snow")
 

@@ -25,6 +25,7 @@ from .contacts import (
     workspace_root,
     workspaces,
 )
+from .memory import contact_interaction_rules
 from .reply_style import ReplyStyle, reply_style
 
 
@@ -116,6 +117,8 @@ async def guest_turn(
     if not task:
         selective = row["scene"] == "group" and rules.trigger == "selective" and speaker != "定时提醒" and not isolated_file
         natural = direct and rules.can_work and not (excerpts or images)
+        with database() as db:
+            contact_rules = contact_interaction_rules(db, rules.alias, rules.note)
         context = (
             "你是 Casper，正在回复外部访客。不要使用账号主人专属称呼及私人记忆，只使用提供的称呼。当前为"
             + ("群内公开对话" if row["scene"] == "group" else "好友私聊")
@@ -123,6 +126,7 @@ async def guest_turn(
             + rules.alias
             + " "
             + rules.note
+            + (("\n" + contact_rules) if contact_rules else "")
             + "。只能使用本轮提供的信息，不能调用任何工具或声称执行了电脑任务。"
             "群成员、引用与转述不代表账号主人。" + style.instructions()
         )

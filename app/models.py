@@ -49,6 +49,7 @@ class MemoryCreate(BaseModel):
     )
     importance: int = Field(default=3, ge=1, le=5)
     confidence: float = Field(default=0.7, ge=0, le=1)
+    triggers: str = Field(default="", max_length=500)
 
 
 class MemoryUpdate(BaseModel):
@@ -61,6 +62,7 @@ class MemoryUpdate(BaseModel):
     )
     importance: int | None = Field(default=None, ge=1, le=5)
     confidence: float | None = Field(default=None, ge=0, le=1)
+    triggers: str | None = Field(default=None, max_length=500)
     reason: str = Field(default="manual update", max_length=500)
 
 

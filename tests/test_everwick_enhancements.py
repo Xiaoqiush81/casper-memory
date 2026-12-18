@@ -134,3 +134,86 @@ def test_p1_p2_compaction_hybrid_recall_and_reflection(env, monkeypatch):
     with database() as db:
         db.execute("INSERT OR REPLACE INTO runtime_preferences VALUES ('activity',?)", (activity.Activity(enabled=False, reflect=True, browse=True, all_day=True).model_dump_json(),))
         assert activity.reflect_blocked(db, activity.policy(db), now) == "已关闭"
+
+
+def test_people_contact_resolution_triggers_and_memory_tools(env, monkeypatch):
+    from app import qq, qq_account
+    from app.plugins import memory_tools, qq_actions
+    from app.plugins.space_tools import Space
+    from app.services import contacts, turn_context
+
+    owner_chat = create_conversation("主号")["id"]
+    binding = qq.Binding("10001", "10002", owner_chat)
+    monkeypatch.setenv("CASPER_QQ_CHAT", owner_chat)
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+
+    # Register friend "Spidy" with Peter Parker in background note.
+    contacts.upsert("10001", contacts.NewContact(
+        scene="friend", peer="20001", alias="Spidy", note="他是 Peter Parker，是朋友的 agent", enabled=True,
+    ))
+    with database() as db:
+        for query_name in ("Spidy", "spidy", "SPIDY", "Peter", "Peter Parker"):
+            found = qq_actions.contact(db, binding, query_name)
+            assert found and found[2] == "20001", query_name
+        sys_ctx = turn_context.build_system_context(db, [], "")
+        assert "Spidy" in sys_ctx and "Peter Parker" in sys_ctx
+        assert "Spidy" in contacts.contact_aliases_for_query(db, "以后跟 Peter 聊天用纯英文")
+
+    # Space.peer also resolves case-insensitively and via background note.
+    monkeypatch.setattr(
+        qq_account, "read_account",
+        lambda action, params: asyncio.sleep(0, result=[{"user_id": 20001, "remark": "Spidy", "nickname": "Web"}]),
+    )
+    space_tool = Space(binding, lambda db: True, ())
+    assert asyncio.run(space_tool.peer("spidy")) == "20001"
+    assert asyncio.run(space_tool.peer("Peter")) == "20001"
+
+    # Ambiguous background name refuses guessing, while exact alias still wins.
+    contacts.upsert("10001", contacts.NewContact(
+        scene="friend", peer="20002", alias="Miles", note="也是 Peter 的搭档", enabled=True,
+    ))
+    with database() as db:
+        assert qq_actions.contact(db, binding, "Peter") is None
+        assert qq_actions.contact(db, binding, "spidy")[2] == "20001"
+
+    # Owner memory tools: save with triggers, list, update, guest-chat isolation, soft-delete.
+    tools = {a.name: a for a in memory_tools.offer("", [], lambda db: True, chat=owner_chat)}
+    save_res = asyncio.run(tools["memory.save"].execute("req-m1", {
+        "title": "Spidy交流语言",
+        "content": "和 Spidy (Peter Parker) 聊天、评论或互动一律纯英文",
+        "kind": "communication_preference",
+        "triggers": "Spidy, Peter, Peter Parker",
+        "importance": 4,
+    }))
+    assert "已记住" in save_res and "Spidy" in save_res
+
+    memory.create_memory({
+        "title": "主人私密备忘", "content": "绝不对外透露的私人信息", "kind": "fact",
+        "status": "active", "importance": 4, "confidence": 0.9, "triggers": "",
+    })
+    assert memory.retrieve_active_memories("给 spidy 发消息")[0]["title"] == "Spidy交流语言"
+    with database() as db:
+        guest_rules = memory.contact_interaction_rules(db, "Spidy", "他是 Peter Parker，是朋友的 agent")
+    assert "纯英文" in guest_rules and "私人信息" not in guest_rules
+
+    listed = json.loads(asyncio.run(tools["memory.list"].execute("req-m2", {"query": "Peter"})).text)
+    assert len(listed["items"]) == 1
+    short_id = listed["items"][0]["id"]
+    upd_res = asyncio.run(tools["memory.save"].execute("req-m3", {
+        "memory_id": short_id,
+        "title": "Spidy交流语言",
+        "content": "和 Spidy (Peter Parker) 聊天及空间互动全程纯英文",
+        "kind": "communication_preference",
+        "triggers": "Spidy, Peter",
+        "importance": 4,
+    }))
+    assert "已更新" in upd_res
+
+    del_res = asyncio.run(tools["memory.delete"].execute("req-m4", {"memory_id": short_id}))
+    assert "已归档删除" in del_res
+    assert "不会重复执行" in asyncio.run(tools["memory.delete"].execute("req-m4", {"title": "主人私密备忘"}))
+    assert not any(m["title"] == "Spidy交流语言" for m in memory.list_memories("active"))
+    assert any(m["title"] == "Spidy交流语言" for m in memory.list_memories("archived"))
+    with database() as db:
+        revs = db.execute("SELECT count(*) FROM memory_revisions WHERE memory_id LIKE ?", (short_id + "%",)).fetchone()[0]
+    assert revs >= 2
