@@ -1888,3 +1888,33 @@ def test_http_client_config_ports_tokens_and_mismatch(binding, monkeypatch):
 
     asyncio.run(check())
     assert any("authorization: bearer tok-123" in r.lower() for r in seen)
+
+
+def test_readiness_blocks_writes_after_disconnect_disable_or_mismatch(binding, monkeypatch):
+    from types import SimpleNamespace
+    from app import qq_account, qq_controls
+    from app.plugins import qq_actions
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "1")
+    monkeypatch.setenv("CASPER_QQ_HTTP_TOKEN", "tok")
+    monkeypatch.setattr(qq.connection, "task", SimpleNamespace(done=lambda: False))
+    monkeypatch.setitem(qq.status, "connected", True)
+    monkeypatch.setitem(qq.status, "matched", True)
+    qq_controls.save(qq_controls.read(binding.account).model_copy(update={"profile": True}))
+    offered = {a.name: a for a in qq_actions.offer("改资料", [], lambda db: True, chat=binding.chat)}
+    assert "profile.update" in offered
+
+    calls = []
+    monkeypatch.setattr(qq_account, "connection", lambda: calls.append("called"))
+
+    # Disconnect, disable, and account mismatch after tool listing must all block before any HTTP call.
+    monkeypatch.setitem(qq.status, "connected", False)
+    assert "尚未连接" in asyncio.run(offered["profile.update"].execute("req-1", {"nickname": "x"}))
+    monkeypatch.setitem(qq.status, "connected", True)
+    monkeypatch.setitem(qq.status, "matched", False)
+    assert "尚未连接" in asyncio.run(offered["profile.update"].execute("req-2", {"nickname": "x"}))
+    monkeypatch.setitem(qq.status, "matched", True)
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "0")
+    assert "尚未连接" in asyncio.run(offered["profile.update"].execute("req-3", {"nickname": "x"}))
+    assert calls == []

@@ -29,13 +29,7 @@ changing = asyncio.Lock()
 
 def connection():
     kwargs = qq_delivery.http_client_kwargs(timeout=30)
-    if (
-        not kwargs
-        or not qq.enabled()
-        or not qq.connection.active
-        or not qq.status["matched"]
-        or not qq.status["connected"]
-    ):
+    if not kwargs or not qq.ready():
         raise HTTPException(409, "QQ 尚未连接")
     return httpx.AsyncClient(**kwargs)
 
@@ -46,7 +40,7 @@ async def read_account(action, params):
         async with connection() as client:
             await qq.verify_account(client, qq.owner().account)
             data = qq.result(await client.post("/" + action, json=params, timeout=12))
-            if not qq.connection.active or not qq.status["connected"] or not qq.status["matched"]:
+            if not qq.ready():
                 raise HTTPException(409, "QQ 连接已变化，请重新连接")
             return data
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

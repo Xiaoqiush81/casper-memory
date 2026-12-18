@@ -144,6 +144,10 @@ def enabled():
     return os.getenv("CASPER_QQ_ENABLED") == "1"
 
 
+def ready() -> bool:
+    return bool(enabled() and connection.active and status["matched"] and status["connected"])
+
+
 def owner():
     return Binding(
         *(os.getenv("CASPER_QQ_" + key, "").strip() for key in ("ACCOUNT", "PEER", "CHAT"))

@@ -168,12 +168,7 @@ def offer(text, images, active, files=(), *, chat=None):
                     and (not target or contact(db, binding, alias) == target)
                 )
 
-            if (
-                not qq.enabled()
-                or not qq.connection.active
-                or not qq.status["matched"]
-                or not qq.status["connected"]
-            ):
+            if not qq.ready():
                 return "小号尚未连接或账号未核对，本次没有执行。"
             with database() as db:
                 db.execute("BEGIN IMMEDIATE")
