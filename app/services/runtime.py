@@ -191,16 +191,12 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     menu = stickers.choices() if exporting else {}
     if exporting:
         capabilities += exports.GUIDE.format(limit=delivery.max_files)
-    # Keep per-turn dynamic action/tool availability out of the cacheable system prefix.
-    dynamic_parts = []
-    if offered:
-        dynamic_parts.append(actions.GUIDE.strip())
-        dynamic_parts.append("本轮工具目录：" + actions.catalog(offered))
-    elif action_active and not explicit:
-        dynamic_parts.append("本轮没有小家操作工具，不推断账号权限或声称已执行。")
+    dynamic = [actions.GUIDE.strip(), "本轮工具目录：" + actions.catalog(offered)] if offered else (
+        ["本轮没有小家操作工具，不推断账号权限或声称已执行。"] if action_active and not explicit else []
+    )
     if sticker_hint := stickers.prompt(menu):
-        dynamic_parts.append(sticker_hint.strip())
-    catalog = ("\n".join(dynamic_parts) + "\n【以下为本轮对话】\n") if dynamic_parts else ""
+        dynamic.append(sticker_hint.strip())
+    catalog = ("\n".join(dynamic) + "\n【以下为本轮对话】\n") if dynamic else ""
     turn_metrics.stamp("context")
     await maybe_compact(conversation_id, settings)
     with _stage("组装上下文"):

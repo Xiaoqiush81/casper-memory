@@ -7,15 +7,7 @@ import time
 from datetime import datetime
 
 from ..db import database
-from ..services.activity import (
-    blocked,
-    browse_blocked,
-    idle_blocked,
-    policy,
-    recover_stale_attempts,
-    reflect_blocked,
-    save_activity_note,
-)
+from ..services.activity import blocked, browse_blocked, idle_blocked, list_activity_notes, policy, recover_stale_attempts, reflect_blocked
 from ..services.reply_style import reply_style
 from ..services.billing import check_budget, record_usage
 from ..services.chat_engine import active_chat_settings
@@ -225,93 +217,45 @@ async def check_in(deliver=None):
 
 
 async def reflect():
-    """Internal-only autonomous reflection: organize thoughts/todos/topics without messaging the user."""
+    """Internal-only idle reflection stored in activity_attempts without messaging user or mutating memories."""
     now = datetime.now()
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         recover_stale_attempts(db)
-        rules = policy(db)
-        if reflect_blocked(db, rules, now):
+        if reflect_blocked(db, policy(db), now):
             return None
-        recent = db.execute(
-            """SELECT m.id, m.conversation_id, m.role, substr(m.content, 1, 240) AS content, c.title
-               FROM visible_messages m JOIN web_conversations c ON c.id = m.conversation_id
-               WHERE m.created_at >= ? AND m.role IN ('user', 'assistant')
-               ORDER BY m.created_at DESC, m.id DESC LIMIT 20""",
-            (now.timestamp() - 48 * 3600,),
-        ).fetchall()
-        if not recent:
-            return None
-        existing_notes = [
-            r[0] for r in db.execute(
-                "SELECT content FROM activity_notes WHERE status='open' ORDER BY created_at DESC LIMIT 8"
-            ).fetchall()
-        ]
+        recent = db.execute("SELECT m.id,m.conversation_id,m.role,substr(m.content,1,240) AS content,c.title FROM visible_messages m JOIN web_conversations c ON c.id=m.conversation_id WHERE m.created_at>=? AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 20", (now.timestamp() - 48 * 3600,)).fetchall()
         settings = active_chat_settings()
-        if settings.provider == "demo":
+        if not recent or settings.provider == "demo":
             return None
         check_budget(settings)
-        attempt = db.execute(
-            "INSERT INTO activity_attempts(day,started,kind,outcome,details) VALUES (?,?,'reflect','pending',?)",
-            (now.date().isoformat(), now.timestamp(), json.dumps({"messages": len(recent)}, ensure_ascii=False)),
-        ).lastrowid
-
-    outcome = "failed"
-    saved_note = None
+        attempt = db.execute("INSERT INTO activity_attempts(day,started,kind,outcome,details) VALUES (?,?,'reflect','pending',?)",
+                             (now.date().isoformat(), now.timestamp(), json.dumps({"messages": len(recent)}))).lastrowid
+    outcome, details = "failed", {}
     try:
-        transcript = "\n".join(
-            f"- [{r['title'][:20]}] {('用户' if r['role'] == 'user' else 'Casper')}: {r['content']}"
-            for r in reversed(recent)
-        )
-        known = "\n".join(f"- {n}" for n in existing_notes) or "（无）"
-        system = (
-            "这是内部空闲整理（不会发消息给用户，也不会写入正式长期记忆）。\n"
-            "浏览近两天的对话，如果有一件值得记下的未完事项、待办或以后可以自然聊起的话题，输出一个 JSON："
-            '{"kind":"thought|todo|topic","content":"一句简洁中文（不超过120字）"}。\n'
-            "如果已有重复记录或没有值得整理的内容，只输出 SKIP。"
-        )
-        prompt = f"已有内部笔记：\n{known}\n\n最近对话片段：\n{transcript}"
-        reply = await generate_reply(settings, [{"role": "user", "content": prompt}], system)
-        record_usage(
-            None, reply.provider, reply.model, reply.input_tokens, reply.output_tokens,
-            reply.cached_input_tokens, settings=settings, activity="整理",
-        )
-        raw = reply.content.strip()
-        if not raw or raw.startswith("SKIP"):
-            outcome = "skipped"
-            return None
-        if raw.startswith("```"):
-            lines = raw.splitlines()
-            if len(lines) >= 3 and lines[-1].strip() == "```":
-                raw = "\n".join(lines[1:-1]).strip()
-        parsed = json.loads(raw)
-        content = str(parsed.get("content", "")).strip()
-        kind = str(parsed.get("kind", "thought")).strip()
-        if not content:
+        known = "\n".join(f"- {n.get('content', '')}" for n in list_activity_notes("open", 8)) or "（无）"
+        transcript = "\n".join(f"- [{r['title'][:20]}] {'用户' if r['role']=='user' else 'Casper'}: {r['content']}" for r in reversed(recent))
+        reply = await generate_reply(settings, [{"role": "user", "content": f"已有笔记：\n{known}\n\n最近对话：\n{transcript}"}],
+                                     '内部空闲整理（不发消息，不写入长期记忆）。如有值得记下的待办/思绪/话题，输出JSON：{"kind":"thought|todo|topic","content":"120字内中文"}；否则只输出 SKIP。')
+        record_usage(None, reply.provider, reply.model, reply.input_tokens, reply.output_tokens, reply.cached_input_tokens, settings=settings, activity="整理")
+        raw = reply.content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        if not raw or raw.startswith("SKIP") or not (text := str((parsed := json.loads(raw)).get("content", "")).strip()):
             outcome = "skipped"
             return None
         with database() as db:
-            db.execute("BEGIN IMMEDIATE")
-            current = policy(db)
-            if not current.enabled or not current.reflect:
+            if not (cur := policy(db)).enabled or not cur.reflect:
                 outcome = "cancelled"
                 return None
-            saved_note = save_activity_note(
-                db, kind, content,
-                conversation_id=recent[0]["conversation_id"],
-                source_ids=[r["id"] for r in recent[:6]],
-            )
-            outcome = "saved"
-            return saved_note
+        kind = k if (k := str(parsed.get("kind", "thought")).strip()) in ("thought", "todo", "topic") else "thought"
+        details = {"kind": kind, "content": text[:400], "status": "open", "conversation_id": recent[0]["conversation_id"], "source_ids": [r["id"] for r in recent[:6]]}
+        outcome = "saved"
+        return {"id": str(attempt), "created_at": now.timestamp(), **details}
     except Exception:
         logging.getLogger(__name__).warning("内部自主整理失败", exc_info=True)
         return None
     finally:
         with database() as db:
-            db.execute(
-                "UPDATE activity_attempts SET outcome=?, details=? WHERE id=?",
-                (outcome, json.dumps({"note_id": saved_note["id"] if saved_note else None}, ensure_ascii=False), attempt),
-            )
+            db.execute("UPDATE activity_attempts SET outcome=?,details=? WHERE id=?", (outcome, json.dumps(details, ensure_ascii=False), attempt))
 
 
 async def run(deliver, maintenance=None, schedule=None):

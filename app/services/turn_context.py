@@ -18,12 +18,7 @@ from .context_budget import (
 )
 from .compaction import active_compaction_summary
 from .continuity import daily_excerpt, exchange, handoff_text, lookup_history
-from .image_memory import (
-    enrich_history_images,
-    format_image_catalog,
-    read_historical_image,
-    search_images,
-)
+from .image_memory import enrich_history_images, make_image_lookup
 from .memory import (
     core_memory_context,
     load_core_memories,
@@ -99,31 +94,21 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     else:
         query, history_query, resume = retrieval_queries(content, history)
     variants = query_variants(content, history) if not greeting else ([query] if query else [])
-    recalled_memories = bounded_memories(
-        retrieve_active_memories(query, limit=5, exclude_ids=core_ids, queries=variants or None)
-    )
+    recalled_memories = bounded_memories(retrieve_active_memories(query, limit=5, exclude_ids=core_ids, queries=variants or None))
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
-    seen_ids: set[str] = {m["id"] for m in history if m.get("id")}
+    seen_ids = {m["id"] for m in history if m.get("id")}
     handoff = [] if greeting else exchange(conversation_id)
     seen_ids.update(item["id"] for item in handoff if item.get("id"))
     cross_excerpts = []
     if history_query and not handoff:
-        raw_hits = search_history(history_query, conversation_id, known=known, automatic=True)
-        # Also try secondary focused variant when primary query yields no cross-window hit.
-        if not raw_hits and len(variants) > 1:
-            for alt in variants[1:]:
-                raw_hits = search_history(alt, conversation_id, known=known, automatic=True)
-                if raw_hits:
-                    break
+        raw_hits = next((h for q in [history_query, *variants[1:]] if (h := search_history(q, conversation_id, known=known, automatic=True))), [])
         raw_hits = [h for h in raw_hits if h["id"] not in seen_ids]
         if raw_hits:
             expanded = {r["id"]: r for r in expand_sources(conversation_id, [h["id"] for h in raw_hits], after=2)}
             cross_excerpts = [{**expanded[h["id"]], **h} for h in raw_hits if h["id"] in expanded] or raw_hits
             seen_ids.update(h["id"] for h in cross_excerpts)
-    opening = []
-    if len(history) == 1 and resume and not handoff:
-        opening = [item for item in opening_history(conversation_id, known) if item["id"] not in seen_ids]
-        seen_ids.update(item["id"] for item in opening)
+    opening = [i for i in opening_history(conversation_id, known) if i["id"] not in seen_ids] if len(history) == 1 and resume and not handoff else []
+    seen_ids.update(item["id"] for item in opening)
     parts = ContextParts(remaining)
     if greeting:
         parts.boundary = "\n\n[自主问候任务，没有新用户消息]\n"
@@ -132,11 +117,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         with database() as db:
             compaction = active_compaction_summary(db, conversation_id)
         if compaction and compaction.get("summary_text"):
-            parts.add(ContextPart(
-                "对话压缩摘要",
-                "[较早对话临时压缩摘要，仅供参考，原文仍保留在档案中；如有冲突以最新发言为准]\n"
-                + compaction["summary_text"],
-            ))
+            parts.add(ContextPart("对话压缩摘要", "[较早对话临时压缩摘要，仅供参考，原文仍保留在档案中；如有冲突以最新发言为准]\n" + compaction["summary_text"]))
     parts.fit("接续", handoff, lambda items: handoff_text(items, conversation_id))
     if not handoff:
         daily = [item for item in daily_excerpt(conversation_id, history[-1]["id"]) if item["id"] not in seen_ids]
@@ -168,12 +149,7 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         "memory_count": len(recalled_memories),
         "memory_chars_sent": sum(len(item['content']) for item in recalled_memories),
         "cross_window_chars_sent": sum(len(item['content']) for item in cross_excerpts),
-        **({"compaction": {
-            "covered_count": compaction["covered_count"],
-            "summary_version": compaction["summary_version"],
-            "mode": compaction["mode"],
-            "token_count": compaction["token_count"],
-        }} if compaction else {}),
+        **({"compaction": {k: compaction[k] for k in ("covered_count", "summary_version", "mode", "token_count")}} if compaction else {}),
     }
 
     history, stats = bounded_history(history, system + menu, parts.render())
@@ -196,25 +172,12 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     stats["estimated_text_tokens"] += cost - stats["reference_tokens"]
     stats["reference_tokens"] = cost
     vision_enabled = settings.provider in {"openai-compatible", "openai-responses", "codex-cli"}
-    attached_images: set[str] = set(images)
-    image_handles: dict[str, tuple[str, str]] = {}
-    checkpoint = None
+    attached_images, image_handles, checkpoint = set(images), {}, None
     if not greeting:
         with database() as db:
-            attached_images, image_handles = enrich_history_images(
-                db, conversation_id, history, vision_enabled=vision_enabled, current_images=images,
-            )
-            checkpoint = evaluate_checkpoint(
-                db, conversation_id, settings.provider, settings.model, system, history, cursor,
-            )
-        context_stats["cache"] = {
-            "cache_key": checkpoint["cache_key"],
-            "system_hash": checkpoint["system_hash"],
-            "prefix_hash": checkpoint["prefix_hash"],
-            "pair_count": checkpoint["pair_count"],
-            "prefix_reused": checkpoint["prefix_reused"],
-            "status": checkpoint["checkpoint_status"],
-        }
+            attached_images, image_handles = enrich_history_images(db, conversation_id, history, vision_enabled=vision_enabled, current_images=images)
+            checkpoint = evaluate_checkpoint(db, conversation_id, settings.provider, settings.model, system, history, cursor)
+        context_stats["cache"] = checkpoint
         context_stats["history_images_attached"] = max(0, len(attached_images) - len(images))
         context_stats["history_image_markers"] = len(image_handles)
     for item in history:
@@ -238,22 +201,6 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
         parts.reports.append(part.metadata())
         return part.text
 
-    def image_lookup(action: str, arg: str) -> tuple[str, list[str]]:
-        check_budget(settings)
-        if action == "search":
-            items, found_handles = search_images(conversation_id, arg, attached_ids=attached_images)
-            image_handles.update(found_handles)
-            text = format_image_catalog(items)
-            parts.reports.append(ContextPart("检索历史图片", text, [i["message_id"] for i in items]).metadata())
-            return text, []
-        part, new_images, text = read_historical_image(
-            conversation_id, arg, handle_map=image_handles,
-            attached_ids=attached_images, vision_enabled=vision_enabled,
-        )
-        if part:
-            parts.reports.append(part.metadata())
-        return text, new_images
-
+    img_lookup = None if greeting else make_image_lookup(conversation_id, image_handles, attached_images, vision_enabled, parts.reports, lambda: check_budget(settings))
     return TurnContext(history, system, [*core_memories, *recalled_memories], context_stats,
-                       None if greeting else lookup, cache_checkpoint=checkpoint,
-                       image_lookup=None if greeting else image_lookup)
+                       None if greeting else lookup, cache_checkpoint=checkpoint, image_lookup=img_lookup)

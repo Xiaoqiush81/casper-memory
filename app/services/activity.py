@@ -2,7 +2,6 @@
 import json
 import os
 import time
-import uuid
 from datetime import datetime
 from typing import Literal
 
@@ -82,116 +81,56 @@ def idle_blocked(db, rules, now, *, browsing=False):
     return ""
 
 
-def browse_count(db, now):
-    return db.execute("SELECT count(*) FROM activity_attempts WHERE day=? AND kind='browse'",
-                      (now.date().isoformat(),)).fetchone()[0]
+def _kind_count(db, now, kind: str) -> int:
+    return db.execute("SELECT count(*) FROM activity_attempts WHERE day=? AND kind=?", (now.date().isoformat(), kind)).fetchone()[0]
 
+browse_count = lambda db, now: _kind_count(db, now, "browse")
+reflect_count = lambda db, now: _kind_count(db, now, "reflect")
 
-def browse_blocked(db, rules, now):
-    if not rules.enabled or not rules.browse:
+def _kind_blocked(db, rules, now, kind: str, on: bool, limit: int, interval: int, label: str):
+    if not rules.enabled or not on:
         return "已关闭"
-    if rules.browse_limit and browse_count(db, now) >= rules.browse_limit:
-        return "今日静默活动已达上限"
-    if db.execute("SELECT 1 FROM activity_attempts WHERE kind='browse' AND started>? LIMIT 1",
-                  (now.timestamp() - rules.browse_interval * 60,)).fetchone():
-        return "静默活动间隔内"
-    return idle_blocked(db, rules, now, browsing=True)
-
-
-def reflect_count(db, now):
-    return db.execute("SELECT count(*) FROM activity_attempts WHERE day=? AND kind='reflect'",
-                      (now.date().isoformat(),)).fetchone()[0]
-
-
-def reflect_blocked(db, rules, now):
-    if not rules.enabled or not rules.reflect:
-        return "已关闭"
-    if db.execute("SELECT 1 FROM activity_attempts WHERE kind='reflect' AND outcome='pending' AND started>? LIMIT 1",
-                  (now.timestamp() - 600,)).fetchone():
+    if kind == "reflect" and db.execute("SELECT 1 FROM activity_attempts WHERE kind='reflect' AND outcome='pending' AND started>? LIMIT 1", (now.timestamp() - 600,)).fetchone():
         return "内部整理进行中"
-    if rules.reflect_limit and reflect_count(db, now) >= rules.reflect_limit:
-        return "今日内部整理已达上限"
-    if db.execute("SELECT 1 FROM activity_attempts WHERE kind='reflect' AND started>? LIMIT 1",
-                  (now.timestamp() - rules.reflect_interval * 60,)).fetchone():
-        return "内部整理间隔内"
+    if limit and _kind_count(db, now, kind) >= limit:
+        return f"今日{label}已达上限"
+    if db.execute("SELECT 1 FROM activity_attempts WHERE kind=? AND started>? LIMIT 1", (kind, now.timestamp() - interval * 60)).fetchone():
+        return f"{label}间隔内"
     return idle_blocked(db, rules, now, browsing=True)
 
+browse_blocked = lambda db, rules, now: _kind_blocked(db, rules, now, "browse", rules.browse, rules.browse_limit, rules.browse_interval, "静默活动")
+reflect_blocked = lambda db, rules, now: _kind_blocked(db, rules, now, "reflect", rules.reflect, rules.reflect_limit, rules.reflect_interval, "内部整理")
 
 def recover_stale_attempts(db, *, max_age_seconds: int = 600) -> int:
-    """Mark crashed/interrupted pending activity runs as expired on restart so they never replay."""
-    cur = db.execute(
-        "UPDATE activity_attempts SET outcome='expired' WHERE outcome='pending' AND started < ?",
-        (time.time() - max_age_seconds,),
-    )
-    return cur.rowcount
+    return db.execute("UPDATE activity_attempts SET outcome='expired' WHERE outcome='pending' AND started<?", (time.time() - max_age_seconds,)).rowcount
 
-
-def save_activity_note(db, kind: str, content: str, *, conversation_id: str | None = None, source_ids: list[str] = ()) -> dict:
-    now = time.time()
-    note = {
-        "id": str(uuid.uuid4()),
-        "kind": kind if kind in ("thought", "todo", "topic") else "thought",
-        "conversation_id": conversation_id,
-        "content": content.strip()[:400],
-        "status": "open",
-        "source_ids_json": json.dumps(list(dict.fromkeys(source_ids)), ensure_ascii=False),
-        "created_at": now,
-        "updated_at": now,
-    }
-    db.execute(
-        """INSERT INTO activity_notes(id, kind, conversation_id, content, status, source_ids_json, created_at, updated_at)
-           VALUES (:id, :kind, :conversation_id, :content, :status, :source_ids_json, :created_at, :updated_at)""",
-        note,
-    )
-    return {**note, "source_ids": json.loads(note["source_ids_json"])}
-
+def _parse_details(raw) -> dict:
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
 
 def list_activity_notes(status: str | None = "open", limit: int = 30) -> list[dict]:
-    query = "SELECT * FROM activity_notes"
-    params: list[object] = []
-    if status:
-        query += " WHERE status = ?"
-        params.append(status)
-    query += " ORDER BY created_at DESC LIMIT ?"
-    params.append(max(1, min(limit, 100)))
     with database() as db:
-        rows = db.execute(query, params).fetchall()
-    return [
-        {**dict(r), "source_ids": json.loads(r["source_ids_json"] or "[]")}
-        for r in rows
-    ]
-
+        rows = db.execute("SELECT id,started,details FROM activity_attempts WHERE kind='reflect' AND outcome='saved' ORDER BY started DESC LIMIT ?", (max(1, min(limit, 100)) * 2,)).fetchall()
+    notes = [{"id": str(r["id"]), "created_at": r["started"], **_parse_details(r["details"])} for r in rows]
+    return [n for n in notes if not status or n.get("status", "open") == status][:max(1, min(limit, 100))]
 
 def update_activity_note(note_id: str, status: str) -> dict:
     if status not in ("open", "done", "dismissed"):
         raise ValueError("无效的状态")
     with database() as db:
-        cur = db.execute(
-            "UPDATE activity_notes SET status=?, updated_at=? WHERE id=?",
-            (status, time.time(), note_id),
-        )
-        if not cur.rowcount:
+        row = db.execute("SELECT id,started,details FROM activity_attempts WHERE id=? AND kind='reflect' AND outcome='saved'", (note_id,)).fetchone()
+        if not row:
             raise KeyError(note_id)
-        row = db.execute("SELECT * FROM activity_notes WHERE id=?", (note_id,)).fetchone()
-    return {**dict(row), "source_ids": json.loads(row["source_ids_json"] or "[]")}
-
+        data = {**_parse_details(row["details"]), "status": status, "updated_at": time.time()}
+        db.execute("UPDATE activity_attempts SET details=? WHERE id=?", (json.dumps(data, ensure_ascii=False), row["id"]))
+    return {"id": str(row["id"]), "created_at": row["started"], **data}
 
 def list_activity_history(limit: int = 40) -> list[dict]:
     with database() as db:
-        rows = db.execute(
-            """SELECT id, day, started, kind, outcome, message_id, details
-               FROM activity_attempts ORDER BY started DESC LIMIT ?""",
-            (max(1, min(limit, 200)),),
-        ).fetchall()
-    result = []
-    for r in rows:
-        item = dict(r)
-        try:
-            item["details"] = json.loads(item["details"]) if item.get("details") else {}
-        except ValueError:
-            item["details"] = {}
-        result.append(item)
-    return result
+        rows = db.execute("SELECT id,day,started,kind,outcome,message_id,details FROM activity_attempts ORDER BY started DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+    return [{**dict(r), "details": _parse_details(r["details"])} for r in rows]
 
 
 def blocked(db, rules, now, chat, *, publishing=False):

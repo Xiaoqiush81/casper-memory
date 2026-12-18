@@ -11,8 +11,6 @@ _lock = Lock()
 _MIN_SCORE = 0.50
 _MIN_MARGIN = 0.025
 _MAX_DOCUMENTS = 512
-_MEMORY_CACHE_SIZE = 1024
-_SNIPPET_CACHE_SIZE = 128
 
 
 class Encoder:
@@ -31,10 +29,8 @@ class Encoder:
             str(directory / "model.onnx"), options, providers=["CPUExecutionProvider"]
         )
 
-        # Keep reviewed long-term memories in a dedicated cache so ephemeral chat snippets
-        # from `related_recent` / `search_history` never evict cached memory vectors.
-        self._memory_doc = lru_cache(maxsize=_MEMORY_CACHE_SIZE)(self._encode_titled)
-        self._snippet_doc = lru_cache(maxsize=_SNIPPET_CACHE_SIZE)(self.encode)
+        self._memory_doc = lru_cache(maxsize=1024)(self._encode_titled)
+        self._snippet_doc = lru_cache(maxsize=128)(self.encode)
 
     def encode(self, text):
         tokens = self.tokenizer.encode(text)
@@ -49,19 +45,12 @@ class Encoder:
         return (self.encode(title) + self.encode(title + "。" + content)) / 2
 
     def document(self, title, content):
-        if not title:
-            return self._snippet_doc(content)
-        return self._memory_doc(title, content)
+        return self._memory_doc(title, content) if title else self._snippet_doc(content)
 
     def rank(self, query, rows, *, limit=10, min_score=0.45):
         vector = self.encode(query[:1000])
-        scored = []
-        for row in rows:
-            score = float(self.document(row.get("title", ""), row["content"]) @ vector)
-            if score >= min_score:
-                scored.append((score, row))
-        scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [dict(row, semantic_score=round(score, 3)) for score, row in scored[:limit]]
+        scored = sorted(((float(self.document(r.get("title", ""), r["content"]) @ vector), r) for r in rows), key=lambda p: p[0], reverse=True)
+        return [dict(r, semantic_score=round(s, 3)) for s, r in scored[:limit] if s >= min_score]
 
     def match(self, query, rows):
         vector = self.encode(query[:1000])
@@ -81,34 +70,23 @@ def _encoder(directory):
     return Encoder(directory)
 
 
-def _load_encoder():
-    if os.getenv("CASPER_SEMANTIC", "1") == "0":
-        return None
+def _run_encoder(fn, rows, default):
+    if not rows or os.getenv("CASPER_SEMANTIC", "1") == "0":
+        return default
     directory = get_settings().data_dir / "models" / "bge-small-zh-v1.5"
     if not (directory / "model.onnx").is_file():
-        return None
-    return _encoder(directory)
+        return default
+    with _lock:
+        try:
+            return fn(_encoder(directory), rows[:_MAX_DOCUMENTS])
+        except Exception:
+            logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
+            return default
 
 
 def semantic_match(query, rows):
-    if not rows:
-        return None
-    with _lock:
-        try:
-            enc = _load_encoder()
-            return enc.match(query, rows[:_MAX_DOCUMENTS]) if enc else None
-        except Exception:
-            logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
-            return None
+    return _run_encoder(lambda enc, pool: enc.match(query, pool), rows, None)
 
 
 def semantic_rank(query, rows, *, limit=10, min_score=0.46):
-    if not rows or limit <= 0:
-        return []
-    with _lock:
-        try:
-            enc = _load_encoder()
-            return enc.rank(query, rows[:_MAX_DOCUMENTS], limit=limit, min_score=min_score) if enc else []
-        except Exception:
-            logging.getLogger(__name__).warning("Local encoder unavailable; using lexical recall", exc_info=True)
-            return []
+    return [] if limit <= 0 else _run_encoder(lambda enc, pool: enc.rank(query, pool, limit=limit, min_score=min_score), rows, [])

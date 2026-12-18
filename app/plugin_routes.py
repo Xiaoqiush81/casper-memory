@@ -15,13 +15,7 @@ from .plugins import (
     set_enabled,
     voice,
 )
-from .services.activity import (
-    Activity,
-    list_activity_history,
-    list_activity_notes,
-    snapshot,
-    update_activity_note,
-)
+from .services.activity import Activity, list_activity_history, list_activity_notes, snapshot, update_activity_note
 from .services.chat_engine import active_engine
 from .services.reply_style import reply_style
 
@@ -80,20 +74,14 @@ def save_preferences(payload: Preferences):
     return settings()
 
 
-class NoteStatus(BaseModel):
-    status: str
-
-
 @router.get("/activity/notes")
 def activity_notes(status: str | None = "open", limit: int = 30):
     return {"items": list_activity_notes(status=status, limit=limit)}
 
-
 @router.patch("/activity/notes/{note_id}")
-def patch_activity_note(note_id: str, payload: NoteStatus):
+def patch_activity_note(note_id: str, payload: dict):
     with api_errors(invalid=400, missing=404):
-        return update_activity_note(note_id, payload.status)
-
+        return update_activity_note(note_id, str(payload.get("status", "")))
 
 @router.get("/activity/history")
 def activity_history(limit: int = 40):

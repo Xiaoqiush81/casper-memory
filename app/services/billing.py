@@ -37,27 +37,8 @@ def estimate_cost(
     ) / 1_000_000
 
 
-def estimate_saved_cost(
-    cached_tokens: int,
-    rates: tuple[float, float, float] | None,
-) -> float | None:
-    if rates is None:
-        return None
-    if cached_tokens <= 0:
-        return 0.0
-    return max(0.0, cached_tokens * (rates[0] - rates[1]) / 1_000_000)
-
-
-def _resolve_rates(model: str, settings: Settings) -> tuple[float, float, float] | None:
-    rates = (settings.input_price, settings.cached_input_price, settings.output_price)
-    if all(rate is None for rate in rates):
-        return MODEL_PRICES.get(model) if (
-            urlsplit(settings.api_base).hostname == "api.openai.com"
-            and settings.currency == "USD"
-        ) else None
-    if any(rate is None for rate in rates):
-        return None
-    return rates
+def estimate_saved_cost(cached_tokens: int, rates: tuple[float, float, float] | None) -> float | None:
+    return None if rates is None else max(0.0, max(0, cached_tokens) * (rates[0] - rates[1]) / 1_000_000)
 
 
 def record_usage(
@@ -82,9 +63,12 @@ def record_usage(
     if provider == "codex-cli" or (input_tokens <= 0 and output_tokens <= 0):
         return None, None
     with database() as connection:
-        rates = _resolve_rates(model, settings)
-        cost = estimate_cost(input_tokens, output_tokens, cached_tokens, rates)
-        saved = estimate_saved_cost(cached_tokens, rates)
+        rates = (settings.input_price, settings.cached_input_price, settings.output_price)
+        if all(r is None for r in rates):
+            rates = MODEL_PRICES.get(model) if urlsplit(settings.api_base).hostname == "api.openai.com" and settings.currency == "USD" else None
+        elif any(r is None for r in rates):
+            rates = None
+        cost, saved = estimate_cost(input_tokens, output_tokens, cached_tokens, rates), estimate_saved_cost(cached_tokens, rates)
         currency = settings.currency
         connection.execute(
             """INSERT INTO api_usage(

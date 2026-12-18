@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ..db import database
 from .attachments import get_attachments
-from .image_memory import index_message_images
 from .memory_extraction import store_candidate
 
 
@@ -197,8 +196,6 @@ def append_user_message(conversation_id: str, content: str, attachments: list[di
         if not db.execute("SELECT 1 FROM active_conversations WHERE id=?", (conversation_id,)).fetchone():
             raise KeyError(conversation_id)
         message = _insert_message(db, conversation_id, "user", content.strip(), {"attachments": attachments or []})
-        if attachments:
-            index_message_images(db, message["id"], conversation_id, content.strip(), attachments, message["created_at"])
         if pending:
             db.execute("INSERT INTO message_state VALUES (?, 'pending')", (message["id"],))
         return message
@@ -212,8 +209,6 @@ def save_reply(chat: str, content: str, metadata: dict, drafts: list[dict], cand
         if candidate and store_candidate(db, *candidate):
             metadata["context_stats"]["proposed_memory"] = candidate[0].title
         reply = _insert_message(db, chat, "assistant", content, metadata)
-        if metadata.get("attachments"):
-            index_message_images(db, reply["id"], chat, content, metadata["attachments"], reply["created_at"])
         anchor = metadata.get("context_stats", {}).get("handoff_anchor")
         if anchor and not metadata.get("proactive"):
             db.execute("DELETE FROM runtime_preferences WHERE key=? AND value=?", ("handoff." + chat, anchor))
@@ -251,11 +246,8 @@ def change_message(chat: str, message_id: str, text: str | None) -> None:
             metadata["edited"] = True
             db.execute("UPDATE messages SET content=?, metadata_json=? WHERE id=?",
                        (text.strip(), json.dumps(metadata, ensure_ascii=False), message_id))
-            if metadata.get("attachments"):
-                index_message_images(db, message_id, chat, text.strip(), metadata["attachments"], row["created_at"])
         db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), chat))
-        db.execute("DELETE FROM cache_checkpoints WHERE conversation_id=?", (chat,))
-        db.execute("DELETE FROM conversation_compactions WHERE conversation_id=?", (chat,))
+        db.execute("DELETE FROM runtime_preferences WHERE key IN (?,?)", ("cache." + chat, "compact." + chat))
 
 
 def pending_messages(chat: str, *, connection=None) -> list[dict]:

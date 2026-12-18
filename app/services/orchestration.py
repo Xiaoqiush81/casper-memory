@@ -100,34 +100,25 @@ async def generate_supervised_reply(
         history = [*history[:-1], {**history[-1], "content": menu + history[-1]["content"]}]
     extra = []
     decision_reply = await generate(history, system_context)
-    seen_commands: set[str] = set()
+    seen: set[str] = set()
     for step in range(2):
         request = decision_reply.content.strip()
-        if "\n" in request or request in seen_commands:
+        if "\n" in request or request in seen:
             break
-        evidence = ""
         attached_images: list[str] = []
         if lookup and request.startswith("SEARCH_HISTORY:"):
-            seen_commands.add(request)
-            query = request.removeprefix("SEARCH_HISTORY:").strip()[:100]
-            evidence = await asyncio.to_thread(lookup, query)
-            can_view = step == 0 and image_lookup is not None and "VIEW_IMAGE:" in evidence
-            tail = "如果结果里有需要查看的历史图片，可输出一行 VIEW_IMAGE: handle；否则直接回答原问题。" if can_view else "已完成历史查询，不再查询，请回答原问题。"
-            result = f"{tail}\n{evidence}"
+            evidence = await asyncio.to_thread(lookup, request.removeprefix("SEARCH_HISTORY:").strip()[:100])
+            tail = "如果结果里有需要查看的历史图片，可输出一行 VIEW_IMAGE: handle；否则直接回答原问题。" if step == 0 and image_lookup and "VIEW_IMAGE:" in evidence else "已完成历史查询，不再查询，请回答原问题。"
         elif image_lookup and request.startswith("SEARCH_IMAGES:"):
-            seen_commands.add(request)
-            query = request.removeprefix("SEARCH_IMAGES:").strip()[:100]
-            evidence, attached_images = await asyncio.to_thread(image_lookup, "search", query)
+            evidence, attached_images = await asyncio.to_thread(image_lookup, "search", request.removeprefix("SEARCH_IMAGES:").strip()[:100])
             tail = "如找到对应图片，请只输出一行 VIEW_IMAGE: handle 回读原图；若没找到请直接如实回答。" if step == 0 and "handle=" in evidence else "已完成图片检索，请直接回答原问题。"
-            result = f"{tail}\n{evidence}"
         elif image_lookup and request.startswith("VIEW_IMAGE:"):
-            seen_commands.add(request)
-            handle = request.removeprefix("VIEW_IMAGE:").strip()[:64]
-            evidence, attached_images = await asyncio.to_thread(image_lookup, "view", handle)
-            result = f"已完成历史图片回读，请结合图片与上下文直接回答原问题，不再调用查询命令。\n{evidence}"
+            evidence, attached_images = await asyncio.to_thread(image_lookup, "view", request.removeprefix("VIEW_IMAGE:").strip()[:64])
+            tail = "已完成历史图片回读，请结合图片与上下文直接回答原问题，不再调用查询命令。"
         else:
             break
-        followup = followup_history(history, system_context, result, request=request, previous=extra)
+        seen.add(request)
+        followup = followup_history(history, system_context, f"{tail}\n{evidence}", request=request, previous=extra)
         if attached_images:
             followup[-1] = {**followup[-1], "images": attached_images}
         extra = [*extra, *followup[-2:]]

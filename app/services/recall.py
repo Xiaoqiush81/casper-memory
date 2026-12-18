@@ -12,13 +12,8 @@ from .memory import fts_expression, fts_terms
 from .semantic import semantic_match
 
 SHORT_QUERY = 16
-CONTINUE = {
-    "继续", "继续吧", "接着聊", "接着说", "然后呢",
-    "刚才那个", "上次那个", "上次说的", "之前那个", "后来呢", "怎么样了",
-}
-_VAGUE_OPEN = re.compile(
-    r"^(?:爸爸|粑粑|Casper)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|帮我翻翻|翻一下|查一下|看看|说说|聊聊|我的|当时|之前|上次|刚才)"
-)
+CONTINUE = {"继续", "继续吧", "接着聊", "接着说", "然后呢", "刚才那个", "上次那个", "上次说的", "之前那个", "后来呢", "怎么样了"}
+_VAGUE_OPEN = re.compile(r"^(?:爸爸|粑粑|Casper)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|帮我翻翻|翻一下|查一下|看看|说说|聊聊|我的|当时|之前|上次|刚才)")
 
 
 def topic_query(text: str, history=()) -> str:
@@ -26,17 +21,12 @@ def topic_query(text: str, history=()) -> str:
     text = text.strip().rstrip("。？！!?").strip()
     if re.fullmatch(r"(?:咪+|早安|晚安|你好|爸爸|粑粑|嘿嘿+)", text):
         return ""
-    # Sample the introduction and final request for retrieval only.
     if len(text) > 512:
         return text[:256] + " " + text[-255:]
-    short = len(text) <= SHORT_QUERY and re.match(
-        r"继续|接着[聊说]|那[个条张件事她他它]|[她他它]呢|然后|后来|刚才那|上次那|之前那|买了吗|怎么样了",
-        text,
-    )
+    short = len(text) <= SHORT_QUERY and re.match(r"继续|接着[聊说]|那[个条张件事她他它]|[她他它]呢|然后|后来|刚才那|上次那|之前那|买了吗|怎么样了", text)
     refers_back = re.match(r"(?:那|所以|还有|最后|后来).*(?:它|那个|那条|那张|这件事|刚才|上面|上次|之前)", text)
     if history and (short or refers_back):
-        previous = [topic_query(m["content"][:120]) for m in history[-6:-1] if m["role"] == "user"]
-        previous = [q for q in previous if q]
+        previous = [q for m in history[-6:-1] if m["role"] == "user" and (q := topic_query(m["content"][:120]))]
         if previous:
             subject = previous[-1]
             if (len(subject) == 2 and len(text) <= 4) or text in CONTINUE or text in {"她呢", "他呢", "它呢", "买了吗", "怎么样了"}:
@@ -44,42 +34,23 @@ def topic_query(text: str, history=()) -> str:
             return f"{subject} {text}"
     if text in CONTINUE:
         return ""
-    cleaned = _VAGUE_OPEN.sub("", text)
     cleaned = re.sub(
         r"^(?:我)?(?:当时|以前|之前|上次|那天|三个月前|几个月前)?(?:给你看的|发给你的|跟你说的|说过的|提到的|聊过的)?(?:那个|那条|那张|那件|那次)?",
-        "",
-        cleaned,
+        "", _VAGUE_OPEN.sub("", text),
     )
-    cleaned = re.sub(r"(?:是哪天|是什么|怎么样|买没买|买了吗|还在吗|吗|呢|啊)$", "", cleaned).strip()
-    return cleaned or text
+    return re.sub(r"(?:是哪天|是什么|怎么样|买没买|买了吗|还在吗|吗|呢|啊)$", "", cleaned).strip() or text
 
 
 def query_variants(text: str, history=()) -> list[str]:
-    """Generate up to 3 complementary query angles for multi-keyword / colloquial prompts."""
-    primary = topic_query(text, history)
-    if not primary:
+    if not (primary := topic_query(text, history)):
         return []
     variants = [primary]
-    # For multi-sentence prompts ("还记得那条裙子吗？能帮我看看颜色吗？"), extract the opening sentence's subject.
-    sentences = [s.strip() for s in re.split(r"[。？！!?\n]+", (text or "").strip()) if s.strip()]
-    if len(sentences) >= 2:
-        first_topic = topic_query(sentences[0], history)
-        if len(first_topic) >= 2 and first_topic not in variants:
-            variants.append(first_topic)
-    focused = re.sub(
-        r"(?:我|你|他|她|它|当时|之前|上次|后来|纠结|为什么|到底|最后|那个|那条|那张|这件|那件|吗|呢)"
-        + (r"|的|了" if len(primary) > 6 else ""),
-        " ",
-        primary,
-    )
-    focused = re.sub(r"\s+", " ", focused).strip()
-    if len(focused) >= 2 and focused not in variants:
-        variants.append(focused)
+    sents = [s.strip() for s in re.split(r"[。？！!?\n]+", (text or "").strip()) if s.strip()]
+    focused = re.sub(r"\s+", " ", re.sub(r"(?:我|你|他|她|它|当时|之前|上次|后来|纠结|为什么|到底|最后|那个|那条|那张|这件|那件|吗|呢)" + (r"|的|了" if len(primary) > 6 else ""), " ", primary)).strip()
     clauses = [c.strip() for c in re.split(r"[，,、；;\s]+", primary) if len(c.strip()) >= 2]
-    if len(clauses) >= 2:
-        for candidate in (clauses[0], clauses[-1]):
-            if candidate not in variants:
-                variants.append(candidate)
+    for cand in ([topic_query(sents[0], history)] if len(sents) >= 2 else []) + [focused] + ([clauses[0], clauses[-1]] if len(clauses) >= 2 else []):
+        if len(cand) >= 2 and cand not in variants:
+            variants.append(cand)
     return variants[:3]
 
 
@@ -343,53 +314,34 @@ def search_history(query: str, chat: str, *, before: str | None = None,
 
 
 def expand_sources(chat, ids, *, before: int = 1, after: int = 1):
-    """Re-read visible evidence with surrounding turns on either side under today's scope."""
+    """Re-read visible evidence with surrounding turns under today's scope."""
     if not ids:
         return []
-    before_n = max(0, min(3, int(before)))
-    after_n = max(0, min(4, int(after)))
+    b_n, a_n = max(0, min(3, int(before))), max(0, min(4, int(after)))
     with database() as db:
         scope, params = history_scope(db, chat, channels=True)
         result = []
         for mid in dict.fromkeys(ids):
-            row = db.execute(f"""SELECT m.id,m.role,m.content,m.conversation_id,m.created_at,
-                    c.title AS conversation_title
+            row = db.execute(f"""SELECT m.id,m.role,m.content,m.conversation_id,m.created_at,c.title AS conversation_title
                 FROM visible_messages m JOIN active_conversations c ON c.id=m.conversation_id
-                WHERE m.id=:mid AND (m.conversation_id=:chat OR ({scope}))""",
-                dict(params, chat=chat, mid=mid)).fetchone()
+                WHERE m.id=:mid AND (m.conversation_id=:chat OR ({scope}))""", dict(params, chat=chat, mid=mid)).fetchone()
             if not row:
                 continue
-            entry = dict(row)
-            related_ids = [mid]
-            if before_n:
-                prev_rows = [dict(r) for r in db.execute(f"""SELECT id,role,content,{RECEIPT} FROM visible_messages m
-                    WHERE conversation_id=? AND (created_at,id) < (?,?)
-                    AND role IN ('user','assistant') ORDER BY created_at DESC, id DESC LIMIT ?""",
-                    (row["conversation_id"], row["created_at"], mid, before_n)).fetchall()]
-                if prev_rows:
-                    entry["previous"] = prev_rows[0]
-                    related_ids.extend(r["id"] for r in prev_rows if r.get("id"))
-            if after_n:
-                next_rows = [dict(r) for r in db.execute(f"""SELECT id,role,content,{RECEIPT} FROM visible_messages m
-                    WHERE conversation_id=? AND (created_at,id) > (?,?)
-                    AND role IN ('user','assistant') ORDER BY created_at ASC, id ASC LIMIT ?""",
-                    (row["conversation_id"], row["created_at"], mid, after_n)).fetchall()]
-                if next_rows:
-                    entry["next"] = next_rows[0]
-                    if len(next_rows) > 1:
-                        entry["next_more"] = next_rows[1:]
-                    related_ids.extend(r["id"] for r in next_rows if r.get("id"))
-            img_rows = db.execute(
-                """SELECT mi.message_id, mi.attachment_id, a.name FROM message_images mi
-                   JOIN attachments a ON a.id = mi.attachment_id
-                   WHERE mi.message_id IN (SELECT value FROM json_each(?))""",
-                (json.dumps(list(dict.fromkeys(related_ids))),),
-            ).fetchall()
-            if img_rows:
-                entry["images"] = [
-                    {"handle": r["attachment_id"][:10], "name": r["name"], "message_id": r["message_id"]}
-                    for r in img_rows
-                ]
+            entry, related = dict(row), [mid]
+            for key, op, order, lim in (("previous", "<", "DESC", b_n), ("next", ">", "ASC", a_n)):
+                if not lim:
+                    continue
+                nb = [dict(r) for r in db.execute(f"""SELECT id,role,content,{RECEIPT} FROM visible_messages m
+                    WHERE conversation_id=? AND (created_at,id) {op} (?,?) AND role IN ('user','assistant')
+                    ORDER BY created_at {order}, id {order} LIMIT ?""", (row["conversation_id"], row["created_at"], mid, lim))]
+                if nb:
+                    entry[key] = nb[0]
+                    if key == "next" and len(nb) > 1:
+                        entry["next_more"] = nb[1:]
+                    related.extend(r["id"] for r in nb if r.get("id"))
+            imgs = db.execute("SELECT m.id AS message_id,a.id AS attachment_id,a.name FROM visible_messages m, json_each(CASE WHEN json_valid(m.metadata_json) THEN m.metadata_json ELSE '{}' END,'$.attachments') je JOIN attachments a ON a.id=json_extract(je.value,'$.id') WHERE m.id IN (SELECT value FROM json_each(?)) AND a.media_type LIKE 'image/%'", (json.dumps(list(dict.fromkeys(related))),)).fetchall()
+            if imgs:
+                entry["images"] = [{"handle": r["attachment_id"][:10], "name": r["name"], "message_id": r["message_id"]} for r in imgs]
             result.append(entry)
     return result
 
