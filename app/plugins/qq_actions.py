@@ -11,7 +11,7 @@ from .. import qq, qq_account, qq_controls
 from ..db import database
 from ..qq_delivery import send_text
 from ..services.attachments import attachment_path
-from .actions import Action, Arguments, Result
+from .actions import Action, Arguments, Result, claim_action
 from .space_tools import Space
 from . import group_glance
 from ..services.channel_log import observation
@@ -174,12 +174,7 @@ def offer(text, images, active, files=(), *, chat=None):
                 db.execute("BEGIN IMMEDIATE")
                 if not authorized(db):
                     return "权限已变化，未执行。"
-                if (
-                    not db.execute(
-                        "INSERT OR IGNORE INTO action_receipts(request_id,action) VALUES (?,?)",
-                        (request_id, name),
-                    ).rowcount
-                ):
+                if not claim_action(db, request_id, name):
                     return "这项操作已处理过，请在 QQ 核对，不会重复提交。"
             try:
                 response = await handler(args, authorized, target, request_id)

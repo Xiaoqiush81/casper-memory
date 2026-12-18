@@ -15,6 +15,16 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from . import ACTION_PLUGINS, enabled_plugins
 
 
+def claim_action(db, request_id: str, action: str) -> bool:
+    """Claim a one-shot action receipt inside the caller's existing transaction."""
+    return bool(
+        db.execute(
+            "INSERT OR IGNORE INTO action_receipts(request_id, action) VALUES (?, ?)",
+            (request_id, action),
+        ).rowcount
+    )
+
+
 @dataclass(frozen=True)
 class Attachment:
     """Only a trusted plugin can supply a local asset and its intended use."""

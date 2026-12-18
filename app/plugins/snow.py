@@ -9,7 +9,7 @@ from pydantic import Field
 from .. import qq, qq_account, qq_delivery
 from ..db import database
 from ..services.channel_log import observation
-from .actions import Action, Arguments, Result
+from .actions import Action, Arguments, Result, claim_action
 
 # Method and allowed fields. Dedicated chat, space and profile tools own their writes.
 GROUPS = {
@@ -276,9 +276,7 @@ def offer(text, images, active, files=(), *, chat=None):
                 with database() as db:
                     if not allowed(db):
                         raise HTTPException(409, "QQ 账号或授权已变化。")
-                    if write and not db.execute(
-                        "INSERT OR IGNORE INTO action_receipts(request_id,action) VALUES (?,?)", (rid, "snow.act")
-                    ).rowcount:
+                    if write and not claim_action(db, rid, "snow.act"):
                         raise HTTPException(409, "这轮已提交过 QQ 操作，请核对，不要重发。")
                 trace["action"] = name
                 try:

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import qq, qq_delivery
 from .db import database
+from .plugins.actions import claim_action
 from .qq_delivery import message_id, result, verify_account
 from .qq_media import encoded_image
 from .services.attachments import (
@@ -339,13 +340,7 @@ async def rotate(client):
                 (account, last["look"] if last else -1),
             )
         }
-        if (
-            not menu
-            or not db.execute(
-                "INSERT OR IGNORE INTO action_receipts VALUES (?,?,unixepoch())",
-                (str(date.today()), "look:" + account),
-            ).rowcount
-        ):
+        if not menu or not claim_action(db, str(date.today()), "look:" + account):
             return
     settings = active_chat_settings()
     if settings.provider == "demo":
