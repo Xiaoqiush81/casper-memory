@@ -187,16 +187,17 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     mode = worker_mode or configured_worker_mode(channel)
     roots = owner_write_dirs(channel, mode, worker_dirs if explicit else ()) if action_active else ()
     capabilities = capability_prompt(settings.provider, mode, explicit, roots=roots, requires_ack=delivery.requires_ack)
+    if offered:
+        capabilities += actions.GUIDE
+    elif action_active and not explicit:
+        capabilities += "\n本轮没有小家操作工具，不推断账号权限或声称已执行。"
     exporting = allow_media and delivery.exports and not explicit
     menu = stickers.choices() if exporting else {}
     if exporting:
         capabilities += exports.GUIDE.format(limit=delivery.max_files)
-    dynamic = [actions.GUIDE.strip(), "本轮工具目录：" + actions.catalog(offered)] if offered else (
-        ["本轮没有小家操作工具，不推断账号权限或声称已执行。"] if action_active and not explicit else []
-    )
-    if sticker_hint := stickers.prompt(menu):
-        dynamic.append(sticker_hint.strip())
-    catalog = ("\n".join(dynamic) + "\n【以下为本轮对话】\n") if dynamic else ""
+    catalog = ("本轮工具目录：" + actions.catalog(offered) if offered else "") + stickers.prompt(menu)
+    if catalog:
+        catalog += "\n【以下为本轮对话】\n"
     turn_metrics.stamp("context")
     await maybe_compact(conversation_id, settings)
     with _stage("组装上下文"):
