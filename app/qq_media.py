@@ -7,7 +7,7 @@ import ipaddress
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 
@@ -75,6 +75,9 @@ def validate_private_transfer(url, size):
 
 
 async def download(url):
+    parsed = urlsplit(url)
+    if parsed.scheme == "http" and parsed.port in (None, 80) and parsed.username is None and parsed.hostname:
+        url = urlunsplit(("https", parsed.hostname, parsed.path, parsed.query, parsed.fragment))
     validate_source(url)
     return await read_bytes(url)
 

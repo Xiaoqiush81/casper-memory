@@ -470,7 +470,8 @@ def test_reminders_respect_local_hours_and_wait(binding):
     assert contacts.Policy(alias="A", start=22, end=7).quiet(datetime(2026, 1, 1, 12))
 
 
-def test_qq_media_sources():
+def test_qq_media_sources(monkeypatch):
+    from app import qq_media
     from app.qq_media import validate_source
 
     validate_source("https://multimedia.nt.qq.com.cn/download")
@@ -483,6 +484,18 @@ def test_qq_media_sources():
     ):
         with pytest.raises(ValueError):
             validate_source(url)
+
+    fetched = []
+    async def fake_read(url, expected=None):
+        fetched.append(url)
+        return b"ok"
+
+    monkeypatch.setattr(qq_media, "read_bytes", fake_read)
+    assert asyncio.run(qq_media.download("http://photogzmaz.photo.store.qq.com/psc?/demo")) == b"ok"
+    assert fetched == ["https://photogzmaz.photo.store.qq.com/psc?/demo"]
+    for bad in ("http://192.0.2.1/file", "http://photogzmaz.photo.store.qq.com:8080/psc"):
+        with pytest.raises(ValueError):
+            asyncio.run(qq_media.download(bad))
 
 
 def test_mixed_images_and_files(binding, monkeypatch):
