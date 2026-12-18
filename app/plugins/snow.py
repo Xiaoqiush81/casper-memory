@@ -6,7 +6,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import Field
 
-from .. import qq, qq_account
+from .. import qq, qq_account, qq_delivery
 from ..db import database
 from ..services.channel_log import observation
 from .actions import Action, Arguments, Result
@@ -272,7 +272,7 @@ def offer(text, images, active, files=(), *, chat=None):
             raise HTTPException(400, "请核对参数，尚未调用 QQ。") from None
         with observation(binding.account, "qq_tool", category + " · " + name) as trace:
             async with qq_account.connection() as client:
-                await qq.verify_account(client, binding.account)
+                await qq_delivery.verify_account(client, binding.account)
                 with database() as db:
                     if not allowed(db):
                         raise HTTPException(409, "QQ 账号或授权已变化。")
@@ -282,7 +282,7 @@ def offer(text, images, active, files=(), *, chat=None):
                         raise HTTPException(409, "这轮已提交过 QQ 操作，请核对，不要重发。")
                 trace["action"] = name
                 try:
-                    data = qq.result(await client.post("/" + name, json=params, timeout=25))
+                    data = qq_delivery.result(await client.post("/" + name, json=params, timeout=25))
                 except (httpx.HTTPError, ValueError, KeyError, TypeError):
                     trace["result"] = "unknown" if write else "failed"
                     raise HTTPException(409, name + (" 结果待核对，别重复提交。" if write else " 未取到结果。")) from None

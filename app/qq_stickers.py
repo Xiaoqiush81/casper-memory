@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from . import qq, qq_account, qq_controls, qq_media
+from . import qq, qq_account, qq_controls, qq_delivery, qq_media
 from .db import database
 from .services.animation import vision_asset
 from .services.attachments import (
@@ -168,7 +168,7 @@ async def describe(sid: int):
 async def send(client, binding, item, *, authorize=None):
     if binding != qq.owner() or choices(binding.account).get(item["id"]) != item:
         raise ValueError("表情已停用")
-    await qq.verify_account(client, binding.account)
+    await qq_delivery.verify_account(client, binding.account)
     params = {"user_id": int(binding.peer)}
     with database() as db:
         row = db.execute(
@@ -188,7 +188,7 @@ async def send(client, binding, item, *, authorize=None):
         with database() as db:
             if not authorize(db):
                 return None
-    result = qq.result(await client.post(path, json=params))
+    result = qq_delivery.result(await client.post(path, json=params))
     if result.get("message_id") is None:
         raise ValueError("表情发送结果待核对")
     return result["message_id"]

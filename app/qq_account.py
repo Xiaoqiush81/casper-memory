@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import qq, qq_delivery
 from .db import database
-from .qq_delivery import message_id
+from .qq_delivery import message_id, result, verify_account
 from .qq_media import encoded_image
 from .services.attachments import (
     MAX_UPLOAD_BYTES,
@@ -38,8 +38,8 @@ async def read_account(action, params):
     """Fixed read actions chosen by the server, never passed through from the browser."""
     try:
         async with connection() as client:
-            await qq.verify_account(client, qq.owner().account)
-            data = qq.result(await client.post("/" + action, json=params, timeout=12))
+            await verify_account(client, qq.owner().account)
+            data = result(await client.post("/" + action, json=params, timeout=12))
             if not qq.ready():
                 raise HTTPException(409, "QQ 连接已变化，请重新连接")
             return data
@@ -145,14 +145,14 @@ async def upload_to(sid, file, *, authorize=None, task=False):
                     path = Path(folder) / ("file" + suffix)
                     await asyncio.to_thread(path.write_bytes, body)
                     target.update(file=path.as_uri(), name=name)
-                await qq.verify_account(client, owner.account)
+                await verify_account(client, owner.account)
                 if authorize:
                     with database() as db:
                         if not authorize(db):
                             raise HTTPException(409, "发送权限已变化")
                 if upload_target(owner, sid, image, task) != recipient:
                     raise HTTPException(409, "联系人已变化，请重新选择")
-                receipt = qq.result(await client.post(endpoint, json=target))
+                receipt = result(await client.post(endpoint, json=target))
                 if image:
                     return {"ok": True, "message_id": message_id(receipt)}
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
@@ -184,7 +184,7 @@ async def change_card(client, account, sid, name, automatic=False, *, authorize=
     target = {"user_id": int(account), "group_id": int(row["peer"])}
 
     async def read():
-        info = qq.result(
+        info = result(
             await client.post("/get_group_member_info", json={**target, "no_cache": True})
         )
         if (
@@ -195,11 +195,11 @@ async def change_card(client, account, sid, name, automatic=False, *, authorize=
             raise ValueError("无法核对群成员")
         return info["card"]
 
-    await qq.verify_account(client, account)
+    await verify_account(client, account)
     previous = await read()
     if previous == name:
         return True
-    await qq.verify_account(client, account)
+    await verify_account(client, account)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         if authorize and not authorize(db):
@@ -217,7 +217,7 @@ async def change_card(client, account, sid, name, automatic=False, *, authorize=
             "INSERT OR REPLACE INTO qq_card_changes(session,previous,happened) VALUES (?,?,?)",
             (sid, previous, time.time()),
         )
-    qq.result(await client.post("/set_group_card", json={**target, "card": name}))
+    result(await client.post("/set_group_card", json={**target, "card": name}))
     if await read() != name:
         raise ValueError("群名片待核对")
     with database() as db:
@@ -297,7 +297,7 @@ class ProfilePending(ValueError):
 
 
 async def current_profile(client, account, row):
-    info = qq.result(
+    info = result(
         await client.post("/get_stranger_info", json={"user_id": int(account), "no_cache": True})
     )
     if (
@@ -406,7 +406,7 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
                 60 if lid is not None and not automatic else 86400
             ):
                 return False
-        login = await qq.verify_account(client, account)
+        login = await verify_account(client, account)
         # Login info can keep the nickname from the start of the QQ session.
         verify_profile = bool(row["nickname"] or row["signature"])
         before = await current_profile(client, account, row) if verify_profile else login
@@ -449,14 +449,14 @@ async def apply(client, lid=None, *, patch=None, authorize=None, automatic=False
                 )
             )
         for path, params in actions:
-            await qq.verify_account(client, account)
+            await verify_account(client, account)
             if authorize:
                 with database() as db:
                     if not authorize(db):
                         raise ValueError("换装授权变化")
-            qq.result(await client.post(path, json=params))
+            result(await client.post(path, json=params))
         try:
-            await qq.verify_account(client, account)
+            await verify_account(client, account)
             if verify_profile:
                 check = await current_profile(client, account, row)
                 if row["nickname"] and check["nickname"] != row["nickname"]:

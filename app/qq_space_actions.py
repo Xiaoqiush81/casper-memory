@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import qq, qq_account
 from .db import database
-from .qq_delivery import message_id
+from .qq_delivery import message_id, result, verify_account
 from .qq_media import encoded_image
 from .qq_space import PAGE, comment_key, key, post_info, read, resolve, rows, target
 from .services import contacts
@@ -34,7 +34,7 @@ class Interaction(BaseModel):
 async def verified_link(client, account, params, mid):
     """A missing local echo never undoes the write or causes a retry."""
     try:
-        message = qq.result(await client.post("/get_msg", json={"message_id": int(mid)}, timeout=2))
+        message = result(await client.post("/get_msg", json={"message_id": int(mid)}, timeout=2))
         return (isinstance(message, dict) and message.get("message_type") == "private"
                 and str(message.get("user_id")) == account
                 and str(message.get("target_id")) == str(params["user_id"])
@@ -51,7 +51,7 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None, trace
     receipt = (account, str(request_id))
     async with qq_account.changing, qq_account.connection() as client:
         try:
-            await qq.verify_account(client, account)
+            await verify_account(client, account)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(409, "无法确认小号，未发送") from exc
         if target(sid, write=True) != peer:
@@ -68,7 +68,7 @@ async def submit(request_id, sid, peer, action, params, *, authorize=None, trace
             ).rowcount:
                 raise HTTPException(409, "这次操作已经提交，请在 QQ 核对，勿重复发送")
         try:
-            data = qq.result(await client.post("/" + action, json=params))
+            data = result(await client.post("/" + action, json=params))
             if action == "send_private_msg":
                 trace["recipient"] = "QQ 主号私聊"
                 trace["peer"] = str(params["user_id"])
