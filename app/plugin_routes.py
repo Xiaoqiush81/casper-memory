@@ -15,7 +15,13 @@ from .plugins import (
     set_enabled,
     voice,
 )
-from .services.activity import Activity, snapshot
+from .services.activity import (
+    Activity,
+    list_activity_history,
+    list_activity_notes,
+    snapshot,
+    update_activity_note,
+)
 from .services.chat_engine import active_engine
 from .services.reply_style import reply_style
 
@@ -69,9 +75,29 @@ def save_preferences(payload: Preferences):
                 ("bubbles", str(payload.bubbles)),
             ],
         )
-    if not payload.activity.browse:
+    if not payload.activity.enabled or not payload.activity.browse:
         group_glance.discard()
     return settings()
+
+
+class NoteStatus(BaseModel):
+    status: str
+
+
+@router.get("/activity/notes")
+def activity_notes(status: str | None = "open", limit: int = 30):
+    return {"items": list_activity_notes(status=status, limit=limit)}
+
+
+@router.patch("/activity/notes/{note_id}")
+def patch_activity_note(note_id: str, payload: NoteStatus):
+    with api_errors(invalid=400, missing=404):
+        return update_activity_note(note_id, payload.status)
+
+
+@router.get("/activity/history")
+def activity_history(limit: int = 40):
+    return {"items": list_activity_history(limit=limit)}
 
 
 @router.put("/voice/settings")

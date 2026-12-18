@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -16,6 +17,7 @@ from .attachments import image_data_url
 from .billing import check_budget, record_usage
 from .codex_runner import CodexRunner
 from .codex_server import stream_codex
+from .prompt_cache import active_cache_key
 from .streaming import preview_sink, read_completion
 
 
@@ -218,9 +220,13 @@ class RemoteProvider:
         responses = settings.provider == "openai-responses"
         messages = api_history(history, responses=responses)
         effort = settings.reasoning_effort
+        cache_key = active_cache_key.get()
+        openai_host = urlsplit(settings.api_base).hostname == "api.openai.com"
         if responses:
             payload = {"model": settings.model, "store": False,
                        "input": [{"role": "developer", "content": system_context}, *messages]}
+            if cache_key:
+                payload["prompt_cache_key"] = cache_key
             if effort:
                 payload["reasoning"] = {"effort": effort}
             data = await _post_json(settings, "/responses", payload)
@@ -229,6 +235,8 @@ class RemoteProvider:
         else:
             payload = {"model": settings.model, "stream": False,
                        "messages": [{"role": "system", "content": system_context}, *messages]}
+            if cache_key and openai_host:
+                payload["prompt_cache_key"] = cache_key
             if effort:
                 payload["reasoning_effort"] = effort
 

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -59,7 +60,8 @@ class _Connection:
 
 @contextmanager
 def app_server(timeout, *, search=False, cwd=None, executable="codex", tools=False):
-    command = [executable, "app-server", "--listen", "stdio://"]
+    resolved = shutil.which(executable) or executable
+    command = [resolved, "app-server", "--listen", "stdio://"]
     if search:
         command += ["-c", 'web_search="live"']
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

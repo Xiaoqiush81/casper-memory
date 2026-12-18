@@ -15,6 +15,7 @@ from .channel_tasks import delegated
 from .channels import DELIVERY
 from .chat_engine import active_chat_settings
 from .codex_worker import configured_worker_mode, owner_worker, owner_write_dirs
+from .compaction import maybe_compact
 from .context_budget import followup_history
 from .conversation_history import (
     begin_turn,
@@ -23,6 +24,7 @@ from .conversation_history import (
 )
 from .memory_extraction import split_candidate
 from .orchestration import capability_prompt, generate_supervised_reply
+from .prompt_cache import active_cache_key, save_checkpoint
 from .providers import generate_reply
 from .turn_context import action_history, prepare_context
 
@@ -185,18 +187,22 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     mode = worker_mode or configured_worker_mode(channel)
     roots = owner_write_dirs(channel, mode, worker_dirs if explicit else ()) if action_active else ()
     capabilities = capability_prompt(settings.provider, mode, explicit, roots=roots, requires_ack=delivery.requires_ack)
-    if offered:
-        capabilities += actions.GUIDE
-    elif action_active and not explicit:
-        capabilities += "\n本轮没有小家操作工具，不推断账号权限或声称已执行。"
     exporting = allow_media and delivery.exports and not explicit
     menu = stickers.choices() if exporting else {}
     if exporting:
         capabilities += exports.GUIDE.format(limit=delivery.max_files)
-    catalog = ("本轮工具目录：" + actions.catalog(offered) if offered else "") + stickers.prompt(menu)
-    if catalog:
-        catalog += "\n【以下为本轮对话】\n"
+    # Keep per-turn dynamic action/tool availability out of the cacheable system prefix.
+    dynamic_parts = []
+    if offered:
+        dynamic_parts.append(actions.GUIDE.strip())
+        dynamic_parts.append("本轮工具目录：" + actions.catalog(offered))
+    elif action_active and not explicit:
+        dynamic_parts.append("本轮没有小家操作工具，不推断账号权限或声称已执行。")
+    if sticker_hint := stickers.prompt(menu):
+        dynamic_parts.append(sticker_hint.strip())
+    catalog = ("\n".join(dynamic_parts) + "\n【以下为本轮对话】\n") if dynamic_parts else ""
     turn_metrics.stamp("context")
+    await maybe_compact(conversation_id, settings)
     with _stage("组装上下文"):
         context = await asyncio.to_thread(
             prepare_context, conversation_id, content, history, attachments, images, settings,
@@ -209,12 +215,18 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
     usage = TurnUsage(conversation_id, settings, trace)
     async with owner_worker(mode, roots, action_active) as worker:
         turn_metrics.stamp("model")
-        with _stage("模型回复"):
-            supervised = await generate_supervised_reply(
-                settings, context.history, context.system, worker_mode=mode,
-                write_dirs=roots, worker=worker, explicit=explicit,
-                on_reply=usage.track, lookup=context.lookup, menu=catalog,
-            )
+        cache_info = context.stats.get("cache") or {}
+        cache_token = active_cache_key.set(cache_info.get("cache_key", ""))
+        try:
+            with _stage("模型回复"):
+                supervised = await generate_supervised_reply(
+                    settings, context.history, context.system, worker_mode=mode,
+                    write_dirs=roots, worker=worker, explicit=explicit,
+                    on_reply=usage.track, lookup=context.lookup,
+                    image_lookup=context.image_lookup, menu=catalog,
+                )
+        finally:
+            active_cache_key.reset(cache_token)
     reply = supervised.reply
     selected = None if supervised.worker_used else actions.select(offered, reply.content)
     operation_result = candidate = sticker = None
@@ -265,6 +277,8 @@ async def _generate(conversation_id, content, channel, attachment_ids, action_ac
         metadata["operation_result"] = operation_result
     with _stage("保存回复"):
         message = save_reply(conversation_id, answer, metadata, drafts, candidate, pending_delivery=delivery.requires_ack)
+        if getattr(context, "cache_checkpoint", None):
+            save_checkpoint(conversation_id, settings.provider, reply.model or settings.model, context.cache_checkpoint)
     if trace:
         trace.data["reply_id"] = message["id"]
         trace.stamp("saved")

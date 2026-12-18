@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from ..db import database
-from .semantic import semantic_match
+from .semantic import semantic_match, semantic_rank
 
 
 def list_memories(status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -171,53 +171,106 @@ def retrieve_active_memories(
     limit: int = 6,
     *,
     exclude_ids: set[str] | None = None,
+    queries: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    terms = short_terms(query)
-    if not terms or limit <= 0:
+    query_list = [q.strip() for q in (queries or [query]) if q and q.strip()]
+    if not query_list or limit <= 0:
+        return []
+    primary_query = query_list[0]
+    terms = list(dict.fromkeys(t for q in query_list for t in short_terms(q)))[:40]
+    if not terms:
         return []
     excluded = exclude_ids or set()
-    expression = fts_query(query)
+    expressions = [expr for q in query_list if (expr := fts_query(q))]
     with database() as connection:
-        # Index hits also cover older records outside the bounded semantic pool.
-        indexed = connection.execute("""
-            SELECT m.* FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid
-            WHERE memories_fts MATCH ? AND m.status='active' ORDER BY rank LIMIT 32
-        """, (expression,)).fetchall() if expression else []
+        indexed_rows: list[dict[str, Any]] = []
+        fts_rank: dict[str, int] = {}
+        for expr in expressions[:3]:
+            hits = connection.execute("""
+                SELECT m.* FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid
+                WHERE memories_fts MATCH ? AND m.status='active' ORDER BY rank LIMIT 32
+            """, (expr,)).fetchall()
+            for rank_pos, row in enumerate(hits, start=1):
+                rid = row["id"]
+                if rid in excluded:
+                    continue
+                if rid not in fts_rank or rank_pos < fts_rank[rid]:
+                    fts_rank[rid] = rank_pos
+                indexed_rows.append(dict(row))
         pool = connection.execute("""
             SELECT * FROM memories WHERE status='active'
-            ORDER BY importance DESC, updated_at DESC LIMIT 500
+            ORDER BY importance DESC, updated_at DESC LIMIT 512
         """).fetchall()
-    rows = {r["id"]: dict(r) for r in [*indexed, *pool] if r["id"] not in excluded}
-    scored = {}
+    rows = {r["id"]: dict(r) for r in [*indexed_rows, *pool] if r["id"] not in excluded}
+    if not rows:
+        return []
+
+    # Lane 1: Lexical scoring (FTS5 + multi-angle bigram/substring overlap).
+    lexical_scores: dict[str, float] = {}
+    q_lowers = [q.lower() for q in query_list]
     for key, row in rows.items():
         text = (row["title"] + " " + row["content"]).lower()
         hits = sum(t in text for t in terms)
-        if hits >= min(2, len(terms)) or query.lower() in text:
-            scored[key] = hits / len(terms) + (query.lower() in text)
-    # Exact short names are unambiguous. Otherwise a semantic hit can outrank weak word overlap.
-    if rows and not (len(terms) == 1 and scored):
-        match = semantic_match(query, list(rows.values()))
-        if match:
-            key = match["id"]
-            rows[key] = match
-            scored[key] = scored.get(key, 0) + match["semantic_score"]
-    if not scored:
+        exact = any(ql in text for ql in q_lowers if len(ql) >= 2)
+        if hits >= min(2, len(terms)) or exact or key in fts_rank:
+            base = hits / len(terms) + (1.0 if exact else 0.0)
+            if key in fts_rank:
+                base += 1.0 / (10 + fts_rank[key])
+            lexical_scores[key] = base
+    lexical_order = sorted(lexical_scores, key=lexical_scores.__getitem__, reverse=True)
+    lexical_rank = {key: idx for idx, key in enumerate(lexical_order, start=1)}
+
+    # Lane 2: Semantic top-K ranking (skip only for unambiguous single short exact hit).
+    sem_rank: dict[str, int] = {}
+    if not (len(terms) == 1 and lexical_scores):
+        sem_hits = semantic_rank(primary_query, list(rows.values()), limit=12, min_score=0.46)
+        if not sem_hits:
+            single = semantic_match(primary_query, list(rows.values()))
+            if single:
+                sem_hits = [single]
+        for rank_pos, item in enumerate(sem_hits, start=1):
+            key = item["id"]
+            rows[key] = item
+            sem_rank[key] = rank_pos
+
+    candidates = set(lexical_rank) | set(sem_rank)
+    if not candidates:
         return []
+
     with database() as connection:
         support = dict(connection.execute("""
             SELECT memory_id,count(DISTINCT m.conversation_id)
             FROM memory_sources s JOIN visible_messages m ON m.id=s.message_id
             WHERE memory_id IN (SELECT value FROM json_each(?)) GROUP BY memory_id
-        """, (json.dumps(list(scored)),)))
+        """, (json.dumps(list(candidates)),)))
     now = time.time()
 
-    def priority(key):
+    def rrf_priority(key: str) -> float:
         row = rows[key]
-        age_days = max(0, now - row["updated_at"]) / 86400
+        score = 0.0
+        if key in lexical_rank:
+            score += 1.0 / (60 + lexical_rank[key]) + 0.008 * lexical_scores[key]
+        if key in sem_rank:
+            score += 1.0 / (60 + sem_rank[key]) + 0.005 * float(row.get("semantic_score", 0))
+        age_days = max(0.0, now - row["updated_at"]) / 86400
         corroboration = min(2, max(0, support.get(key, 0) - 1))
-        return scored[key] + 0.04 * (row["importance"] + corroboration) + 0.08 / (1 + age_days / 30)
+        # Small bounded boosts: importance, corroboration, recency (newer corrections win ties).
+        score += 0.0012 * (row["importance"] + corroboration) + 0.0025 / (1 + age_days / 30)
+        return score
 
-    return [rows[k] for k in sorted(scored, key=priority, reverse=True)[:limit]]
+    ranked = [rows[k] for k in sorted(candidates, key=rrf_priority, reverse=True)]
+    # Deduplicate near-identical content and keep the newest revision first.
+    deduped: list[dict[str, Any]] = []
+    seen_bodies: set[str] = set()
+    for item in ranked:
+        norm = re.sub(r"\s+", "", item["content"]).lower()
+        if norm in seen_bodies:
+            continue
+        seen_bodies.add(norm)
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped
 
 
 def core_memory_context(memories: list[dict[str, Any]]) -> str:

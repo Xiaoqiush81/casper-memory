@@ -1,5 +1,8 @@
 """Local time policy and durable attempt accounting. No model calls."""
+import json
 import os
+import time
+import uuid
 from datetime import datetime
 from typing import Literal
 
@@ -10,6 +13,7 @@ from ..db import database
 
 class Activity(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    enabled: bool = True
     mode: Literal["plans", "chat", "free"] = "plans"
     start: int = Field(9, ge=0, le=23)
     end: int = Field(21, ge=0, le=23)
@@ -20,6 +24,9 @@ class Activity(BaseModel):
     browse: bool = True
     browse_interval: int = Field(15, ge=15, le=1440)
     browse_limit: int = Field(0, ge=0, strict=True)
+    reflect: bool = False
+    reflect_interval: int = Field(180, ge=15, le=1440)
+    reflect_limit: int = Field(2, ge=0, strict=True)
     cooldown: int = Field(90, ge=15, le=1440)
     limit: int = Field(1, ge=0, strict=True)
     wait_reply: bool = True
@@ -63,6 +70,8 @@ def recent_web_greeting(db, now):
 
 
 def idle_blocked(db, rules, now, *, browsing=False):
+    if not rules.enabled:
+        return "已关闭"
     if rules.quiet(now):
         return "暂停中" if now.timestamp() < rules.paused_until else "安静时段"
     # Channel sessions also have source=local. Only greetings need cross-channel quiet.
@@ -79,7 +88,7 @@ def browse_count(db, now):
 
 
 def browse_blocked(db, rules, now):
-    if not rules.browse:
+    if not rules.enabled or not rules.browse:
         return "已关闭"
     if rules.browse_limit and browse_count(db, now) >= rules.browse_limit:
         return "今日静默活动已达上限"
@@ -89,7 +98,105 @@ def browse_blocked(db, rules, now):
     return idle_blocked(db, rules, now, browsing=True)
 
 
+def reflect_count(db, now):
+    return db.execute("SELECT count(*) FROM activity_attempts WHERE day=? AND kind='reflect'",
+                      (now.date().isoformat(),)).fetchone()[0]
+
+
+def reflect_blocked(db, rules, now):
+    if not rules.enabled or not rules.reflect:
+        return "已关闭"
+    if db.execute("SELECT 1 FROM activity_attempts WHERE kind='reflect' AND outcome='pending' AND started>? LIMIT 1",
+                  (now.timestamp() - 600,)).fetchone():
+        return "内部整理进行中"
+    if rules.reflect_limit and reflect_count(db, now) >= rules.reflect_limit:
+        return "今日内部整理已达上限"
+    if db.execute("SELECT 1 FROM activity_attempts WHERE kind='reflect' AND started>? LIMIT 1",
+                  (now.timestamp() - rules.reflect_interval * 60,)).fetchone():
+        return "内部整理间隔内"
+    return idle_blocked(db, rules, now, browsing=True)
+
+
+def recover_stale_attempts(db, *, max_age_seconds: int = 600) -> int:
+    """Mark crashed/interrupted pending activity runs as expired on restart so they never replay."""
+    cur = db.execute(
+        "UPDATE activity_attempts SET outcome='expired' WHERE outcome='pending' AND started < ?",
+        (time.time() - max_age_seconds,),
+    )
+    return cur.rowcount
+
+
+def save_activity_note(db, kind: str, content: str, *, conversation_id: str | None = None, source_ids: list[str] = ()) -> dict:
+    now = time.time()
+    note = {
+        "id": str(uuid.uuid4()),
+        "kind": kind if kind in ("thought", "todo", "topic") else "thought",
+        "conversation_id": conversation_id,
+        "content": content.strip()[:400],
+        "status": "open",
+        "source_ids_json": json.dumps(list(dict.fromkeys(source_ids)), ensure_ascii=False),
+        "created_at": now,
+        "updated_at": now,
+    }
+    db.execute(
+        """INSERT INTO activity_notes(id, kind, conversation_id, content, status, source_ids_json, created_at, updated_at)
+           VALUES (:id, :kind, :conversation_id, :content, :status, :source_ids_json, :created_at, :updated_at)""",
+        note,
+    )
+    return {**note, "source_ids": json.loads(note["source_ids_json"])}
+
+
+def list_activity_notes(status: str | None = "open", limit: int = 30) -> list[dict]:
+    query = "SELECT * FROM activity_notes"
+    params: list[object] = []
+    if status:
+        query += " WHERE status = ?"
+        params.append(status)
+    query += " ORDER BY created_at DESC LIMIT ?"
+    params.append(max(1, min(limit, 100)))
+    with database() as db:
+        rows = db.execute(query, params).fetchall()
+    return [
+        {**dict(r), "source_ids": json.loads(r["source_ids_json"] or "[]")}
+        for r in rows
+    ]
+
+
+def update_activity_note(note_id: str, status: str) -> dict:
+    if status not in ("open", "done", "dismissed"):
+        raise ValueError("无效的状态")
+    with database() as db:
+        cur = db.execute(
+            "UPDATE activity_notes SET status=?, updated_at=? WHERE id=?",
+            (status, time.time(), note_id),
+        )
+        if not cur.rowcount:
+            raise KeyError(note_id)
+        row = db.execute("SELECT * FROM activity_notes WHERE id=?", (note_id,)).fetchone()
+    return {**dict(row), "source_ids": json.loads(row["source_ids_json"] or "[]")}
+
+
+def list_activity_history(limit: int = 40) -> list[dict]:
+    with database() as db:
+        rows = db.execute(
+            """SELECT id, day, started, kind, outcome, message_id, details
+               FROM activity_attempts ORDER BY started DESC LIMIT ?""",
+            (max(1, min(limit, 200)),),
+        ).fetchall()
+    result = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["details"] = json.loads(item["details"]) if item.get("details") else {}
+        except ValueError:
+            item["details"] = {}
+        result.append(item)
+    return result
+
+
 def blocked(db, rules, now, chat, *, publishing=False):
+    if not rules.enabled:
+        return "已关闭"
     if not chat:
         return "未指定对话"
     if db.execute("""SELECT 1 FROM qq_events e JOIN qq_receipts r USING(account,peer,event_id)
@@ -123,5 +230,6 @@ def snapshot(chat):
             FROM activity_usage WHERE day=? ORDER BY kind,provider,model""", (now.date().isoformat(),))
         return {"usage": [dict(r) for r in usage], "rules": rules.model_dump(), "attempts": attempts, "sent": sent,
                 "browsed": browse_count(db, now), "browse_status": browse_blocked(db, rules, now),
+                "reflected": reflect_count(db, now), "reflect_status": reflect_blocked(db, rules, now),
                 "zone": now.astimezone().strftime("UTC%z"),
                 "status": blocked(db, rules, now, chat) or "等待下次检查"}

@@ -11,8 +11,14 @@ from .context_budget import bounded_excerpts
 from .memory import fts_expression, fts_terms
 from .semantic import semantic_match
 
-SHORT_QUERY = 14
-CONTINUE = {"继续", "继续吧", "接着聊", "接着说", "然后呢"}
+SHORT_QUERY = 16
+CONTINUE = {
+    "继续", "继续吧", "接着聊", "接着说", "然后呢",
+    "刚才那个", "上次那个", "上次说的", "之前那个", "后来呢", "怎么样了",
+}
+_VAGUE_OPEN = re.compile(
+    r"^(?:爸爸|粑粑|Casper)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|帮我翻翻|翻一下|查一下|看看|说说|聊聊|我的|当时|之前|上次|刚才)"
+)
 
 
 def topic_query(text: str, history=()) -> str:
@@ -23,20 +29,58 @@ def topic_query(text: str, history=()) -> str:
     # Sample the introduction and final request for retrieval only.
     if len(text) > 512:
         return text[:256] + " " + text[-255:]
-    short = len(text) <= SHORT_QUERY and re.match(r"继续|接着[聊说]|那[个她他它]|[她他它]呢|然后", text)
-    refers_back = re.match(r"(?:那|所以|还有).*(?:它|那个|这件事|刚才|上面)", text)
+    short = len(text) <= SHORT_QUERY and re.match(
+        r"继续|接着[聊说]|那[个条张件事她他它]|[她他它]呢|然后|后来|刚才那|上次那|之前那|买了吗|怎么样了",
+        text,
+    )
+    refers_back = re.match(r"(?:那|所以|还有|最后|后来).*(?:它|那个|那条|那张|这件事|刚才|上面|上次|之前)", text)
     if history and (short or refers_back):
-        previous = [topic_query(m["content"][:100]) for m in history[-5:-1] if m["role"] == "user"]
+        previous = [topic_query(m["content"][:120]) for m in history[-6:-1] if m["role"] == "user"]
         previous = [q for q in previous if q]
         if previous:
             subject = previous[-1]
-            if (len(subject) == 2 and len(text) <= 4) or text in CONTINUE or text in {"她呢", "他呢", "它呢"}:
+            if (len(subject) == 2 and len(text) <= 4) or text in CONTINUE or text in {"她呢", "他呢", "它呢", "买了吗", "怎么样了"}:
                 return subject
             return f"{subject} {text}"
     if text in CONTINUE:
         return ""
-    text = re.sub(r"^(?:爸爸|粑粑)?[，, ]*(?:你还记得|还记得|记得|我想看|帮我查查|我的)", "", text)
-    return re.sub(r"(?:是哪天|是什么|怎么样|吗|呢|啊)$", "", text).strip()
+    cleaned = _VAGUE_OPEN.sub("", text)
+    cleaned = re.sub(
+        r"^(?:我)?(?:当时|以前|之前|上次|那天|三个月前|几个月前)?(?:给你看的|发给你的|跟你说的|说过的|提到的|聊过的)?(?:那个|那条|那张|那件|那次)?",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(r"(?:是哪天|是什么|怎么样|买没买|买了吗|还在吗|吗|呢|啊)$", "", cleaned).strip()
+    return cleaned or text
+
+
+def query_variants(text: str, history=()) -> list[str]:
+    """Generate up to 3 complementary query angles for multi-keyword / colloquial prompts."""
+    primary = topic_query(text, history)
+    if not primary:
+        return []
+    variants = [primary]
+    # For multi-sentence prompts ("还记得那条裙子吗？能帮我看看颜色吗？"), extract the opening sentence's subject.
+    sentences = [s.strip() for s in re.split(r"[。？！!?\n]+", (text or "").strip()) if s.strip()]
+    if len(sentences) >= 2:
+        first_topic = topic_query(sentences[0], history)
+        if len(first_topic) >= 2 and first_topic not in variants:
+            variants.append(first_topic)
+    focused = re.sub(
+        r"(?:我|你|他|她|它|当时|之前|上次|后来|纠结|为什么|到底|最后|那个|那条|那张|这件|那件|吗|呢)"
+        + (r"|的|了" if len(primary) > 6 else ""),
+        " ",
+        primary,
+    )
+    focused = re.sub(r"\s+", " ", focused).strip()
+    if len(focused) >= 2 and focused not in variants:
+        variants.append(focused)
+    clauses = [c.strip() for c in re.split(r"[，,、；;\s]+", primary) if len(c.strip()) >= 2]
+    if len(clauses) >= 2:
+        for candidate in (clauses[0], clauses[-1]):
+            if candidate not in variants:
+                variants.append(candidate)
+    return variants[:3]
 
 
 def retrieval_queries(content, history):
@@ -216,14 +260,19 @@ def search_history(query: str, chat: str, *, before: str | None = None,
             if "的" in term and re.fullmatch(r"[一-鿿]{3,10}", focus):
                 phrase = focus
             params["phrase"] = phrase if len(phrase) >= 3 else term
-            order = "m.created_at ASC" if earliest else f"rank * (1 + 0.25 * ({same})),m.created_at DESC"
+            order = "m.created_at ASC" if earliest else f"f.fts_rank * (1 + 0.25 * ({same})),m.created_at DESC"
             exact = ("instr(lower(m.content),lower(:phrase))>0" if re.search("[a-zA-Z]", params["phrase"])
                      else "instr(m.content,:phrase)>0")
-            sql = f"""SELECT {fields},m.content
-                FROM messages_fts JOIN messages source ON source.rowid=messages_fts.rowid
+            fts_limit = 600 if earliest else 160
+            sql = f"""WITH top_fts AS (
+                    SELECT rowid, rank AS fts_rank FROM messages_fts
+                    WHERE messages_fts MATCH :expr ORDER BY rank LIMIT {fts_limit}
+                )
+                SELECT {fields},m.content
+                FROM top_fts f JOIN messages source ON source.rowid=f.rowid
                 JOIN visible_messages m ON m.id=source.id
                 JOIN active_conversations c ON c.id=m.conversation_id
-                WHERE messages_fts MATCH :expr AND {scope} AND m.role IN ('user','assistant')
+                WHERE {scope} AND m.role IN ('user','assistant')
                 ORDER BY {exact} DESC,
                          {order} LIMIT 40"""
         def excerpts():
@@ -268,9 +317,10 @@ def search_history(query: str, chat: str, *, before: str | None = None,
                     continue
                 item["content"] = _excerpt(item["content"], term, matched)
                 candidates.append(item)
+            min_pairs = min(5, max(2, len(pairs)))
             strong = [r for r in candidates if term in r["content"] or
                       (expr and "的" in term and len(focus) >= 4 and focus[:4] in r["content"]) or
-                      sum(p in r["content"] for p in pairs) >= min(5, max(3, len(pairs)))]
+                      sum(p in r["content"] for p in pairs) >= min_pairs]
             if not earliest and expr:
                 strong.sort(key=lambda r: params["phrase"] not in r["content"])
             hits = _distinct(strong, {query, *known}, None if before else set(), 3)
@@ -292,10 +342,12 @@ def search_history(query: str, chat: str, *, before: str | None = None,
     return hits if before else bounded_excerpts(hits)
 
 
-def expand_sources(chat, ids):
-    """Re-read visible evidence with one turn on either side under today's scope."""
+def expand_sources(chat, ids, *, before: int = 1, after: int = 1):
+    """Re-read visible evidence with surrounding turns on either side under today's scope."""
     if not ids:
         return []
+    before_n = max(0, min(3, int(before)))
+    after_n = max(0, min(4, int(after)))
     with database() as db:
         scope, params = history_scope(db, chat, channels=True)
         result = []
@@ -308,13 +360,36 @@ def expand_sources(chat, ids):
             if not row:
                 continue
             entry = dict(row)
-            for key, op, order in (("previous", "<", "DESC"), ("next", ">", "ASC")):
-                neighbor = db.execute(f"""SELECT role,content,{RECEIPT} FROM visible_messages m
-                    WHERE conversation_id=? AND (created_at,id) {op} (?,?)
-                    AND role IN ('user','assistant') ORDER BY created_at {order}, id {order} LIMIT 1""",
-                    (row["conversation_id"], row["created_at"], mid)).fetchone()
-                if neighbor:
-                    entry[key] = dict(neighbor)
+            related_ids = [mid]
+            if before_n:
+                prev_rows = [dict(r) for r in db.execute(f"""SELECT id,role,content,{RECEIPT} FROM visible_messages m
+                    WHERE conversation_id=? AND (created_at,id) < (?,?)
+                    AND role IN ('user','assistant') ORDER BY created_at DESC, id DESC LIMIT ?""",
+                    (row["conversation_id"], row["created_at"], mid, before_n)).fetchall()]
+                if prev_rows:
+                    entry["previous"] = prev_rows[0]
+                    related_ids.extend(r["id"] for r in prev_rows if r.get("id"))
+            if after_n:
+                next_rows = [dict(r) for r in db.execute(f"""SELECT id,role,content,{RECEIPT} FROM visible_messages m
+                    WHERE conversation_id=? AND (created_at,id) > (?,?)
+                    AND role IN ('user','assistant') ORDER BY created_at ASC, id ASC LIMIT ?""",
+                    (row["conversation_id"], row["created_at"], mid, after_n)).fetchall()]
+                if next_rows:
+                    entry["next"] = next_rows[0]
+                    if len(next_rows) > 1:
+                        entry["next_more"] = next_rows[1:]
+                    related_ids.extend(r["id"] for r in next_rows if r.get("id"))
+            img_rows = db.execute(
+                """SELECT mi.message_id, mi.attachment_id, a.name FROM message_images mi
+                   JOIN attachments a ON a.id = mi.attachment_id
+                   WHERE mi.message_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps(list(dict.fromkeys(related_ids))),),
+            ).fetchall()
+            if img_rows:
+                entry["images"] = [
+                    {"handle": r["attachment_id"][:10], "name": r["name"], "message_id": r["message_id"]}
+                    for r in img_rows
+                ]
             result.append(entry)
     return result
 
@@ -345,9 +420,12 @@ def history_context(items: list[dict], chat: str) -> str:
         lines.append(f"- [{date} · {title}] ({item['role']}): {item['content']}")
         if item.get("receipt"):
             lines.append(f"  当时的系统操作回执节选（优先于助手描述）：{item['receipt']}")
+        if item.get("images"):
+            tags = "、".join(f"handle={img['handle']} ({img['name']})" for img in item["images"][:3])
+            lines.append(f"  [关联历史图片：{tags}；如需看原图细节可单独输出一行 VIEW_IMAGE: {item['images'][0]['handle']}]")
         if "next" in item:
-            after = item["next"]
-            if after.get("receipt"):
-                lines.append("  后文操作回执（优先于助手描述）：" + after["receipt"])
-            lines.append(f"  后文 ({after['role']}): {after['content'][:180]}")
+            for after in (item["next"], *item.get("next_more", ())):
+                if after.get("receipt"):
+                    lines.append("  后文操作回执（优先于助手描述）：" + after["receipt"])
+                lines.append(f"  后文 ({after['role']}): {after['content'][:180]}")
     return "\n".join(lines)

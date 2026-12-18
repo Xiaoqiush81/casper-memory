@@ -37,6 +37,29 @@ def estimate_cost(
     ) / 1_000_000
 
 
+def estimate_saved_cost(
+    cached_tokens: int,
+    rates: tuple[float, float, float] | None,
+) -> float | None:
+    if rates is None:
+        return None
+    if cached_tokens <= 0:
+        return 0.0
+    return max(0.0, cached_tokens * (rates[0] - rates[1]) / 1_000_000)
+
+
+def _resolve_rates(model: str, settings: Settings) -> tuple[float, float, float] | None:
+    rates = (settings.input_price, settings.cached_input_price, settings.output_price)
+    if all(rate is None for rate in rates):
+        return MODEL_PRICES.get(model) if (
+            urlsplit(settings.api_base).hostname == "api.openai.com"
+            and settings.currency == "USD"
+        ) else None
+    if any(rate is None for rate in rates):
+        return None
+    return rates
+
+
 def record_usage(
     conversation_id: str | None,
     provider: str,
@@ -47,7 +70,7 @@ def record_usage(
     *,
     settings: Settings,
     activity: str = "",
-) -> float | None:
+) -> tuple[float | None, float | None]:
     if activity:
         with database() as db:
             db.execute("""INSERT INTO activity_usage VALUES(date('now','localtime'),?,?,?,1,?,?,?)
@@ -57,23 +80,17 @@ def record_usage(
                   output_tokens=output_tokens+excluded.output_tokens""",
                 (activity, provider, model, input_tokens, cached_tokens, output_tokens))
     if provider == "codex-cli" or (input_tokens <= 0 and output_tokens <= 0):
-        return
+        return None, None
     with database() as connection:
-        rates = (settings.input_price, settings.cached_input_price, settings.output_price)
-        if all(rate is None for rate in rates):
-            rates = MODEL_PRICES.get(model) if (
-                urlsplit(settings.api_base).hostname == "api.openai.com"
-                and settings.currency == "USD"
-            ) else None
-        elif any(rate is None for rate in rates):
-            rates = None
+        rates = _resolve_rates(model, settings)
         cost = estimate_cost(input_tokens, output_tokens, cached_tokens, rates)
+        saved = estimate_saved_cost(cached_tokens, rates)
         currency = settings.currency
         connection.execute(
             """INSERT INTO api_usage(
                 id, conversation_id, provider, model, input_tokens, output_tokens,
-                cached_input_tokens, estimated_cost_usd, currency, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                cached_input_tokens, estimated_cost_usd, saved_cost_usd, currency, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 str(uuid.uuid4()),
                 conversation_id,
@@ -83,11 +100,12 @@ def record_usage(
                 output_tokens,
                 cached_tokens,
                 cost,
+                saved,
                 currency,
                 time.time(),
             ),
         )
-    return cost
+    return cost, saved
 
 
 class TurnUsage:
@@ -104,7 +122,7 @@ class TurnUsage:
             self.trace.usage("chat", vars(reply))
         if not (reply.input_tokens or reply.output_tokens):
             return
-        cost = record_usage(
+        cost, saved = record_usage(
             self.chat, reply.provider, reply.model, reply.input_tokens,
             reply.output_tokens, reply.cached_input_tokens, settings=self.settings,
         )
@@ -122,6 +140,12 @@ class TurnUsage:
         totals["cached_input_tokens"] += reply.cached_input_tokens
         previous = totals["estimated_cost"]
         totals["estimated_cost"] = None if cost is None or previous is None else previous + cost
+        if saved is not None and totals["estimated_cost"] is not None:
+            totals["saved_cost"] = (totals.get("saved_cost") or 0.0) + saved
+            totals["cache_hit_rate"] = (
+                round(totals["cached_input_tokens"] / totals["input_tokens"], 4)
+                if totals["input_tokens"] else 0.0
+            )
 
 
 def _budget_period(connection):
@@ -140,6 +164,8 @@ def billing_summary(group: str | None = None) -> dict[str, Any]:
                       COALESCE(SUM(cached_input_tokens), 0) cached_input_tokens,
                       COALESCE(SUM(CASE WHEN currency = 'USD' THEN estimated_cost_usd ELSE 0 END), 0) estimated_cost_usd,
                       COALESCE(SUM(CASE WHEN currency = 'CNY' THEN estimated_cost_usd ELSE 0 END), 0) estimated_cost_cny,
+                      COALESCE(SUM(CASE WHEN currency = 'USD' THEN saved_cost_usd ELSE 0 END), 0) saved_cost_usd,
+                      COALESCE(SUM(CASE WHEN currency = 'CNY' THEN saved_cost_usd ELSE 0 END), 0) saved_cost_cny,
                       COUNT(*) - COUNT(estimated_cost_usd) unpriced_requests"""
         row = connection.execute(
             f"SELECT {totals} FROM api_usage WHERE created_at >= ?", (start,)
@@ -154,10 +180,17 @@ def billing_summary(group: str | None = None) -> dict[str, Any]:
             label = key if group != "conversation" else (
                 "COALESCE((SELECT title FROM conversations WHERE id=api_usage.conversation_id), '测试或已删除会话')"
             )
-            groups = [dict(item) for item in connection.execute(
+            groups = []
+            for item in connection.execute(
                 f"""SELECT {label} AS label, {totals} FROM api_usage
                     WHERE created_at >= ? GROUP BY {key} ORDER BY MAX(created_at) DESC""", (start,)
-            )]
+            ):
+                entry = dict(item)
+                entry["cache_hit_rate"] = (
+                    entry["cached_input_tokens"] / entry["input_tokens"]
+                    if entry["input_tokens"] else 0.0
+                )
+                groups.append(entry)
     result = dict(row, groups=groups)
     result.update(monthly=monthly, stop_at_budget=stop)
     result["model_prices"] = MODEL_PRICES

@@ -10,6 +10,7 @@ from .recall import (
     expand_sources,
     history_context,
     history_scope,
+    query_variants,
     recent_user_rows,
     related_recent,
     search_history,
@@ -137,12 +138,19 @@ def lookup_history(chat, query, cursor, visible, question, *, handoff=False):
     local = search_history(query, chat, before=cursor, known=visible, question=question)
     peers = search_history(query, chat, known=visible) if not handoff and len(local) < 3 else []
     hits = (local + peers)[:3]
+    if not hits and any(ch in query for ch in (" ", "，", ",", "？", "?", "。", "！", "!")):
+        for alt in query_variants(query)[1:]:
+            local = search_history(alt, chat, before=cursor, known=visible, question=question)
+            peers = search_history(alt, chat, known=visible) if not handoff and len(local) < 3 else []
+            hits = (local + peers)[:3]
+            if hits:
+                break
     if not hits:
         rows = recent_user_rows(chat, include_current=True, local_only=handoff)
         match = related_recent(query, rows, known=visible | {question.strip()})
         if match:
             hits = [match]
-    evidence = {r["id"]: r for r in expand_sources(chat, [m["id"] for m in hits])}
+    evidence = {r["id"]: r for r in expand_sources(chat, [m["id"] for m in hits], after=2)}
     hits = [{**evidence[m["id"]], **m} for m in hits if m["id"] in evidence]
     if hits:
         return ContextPart("主动补查", history_context(hits, chat), [m["id"] for m in hits])
