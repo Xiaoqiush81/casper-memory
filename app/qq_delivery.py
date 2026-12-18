@@ -59,6 +59,14 @@ async def send_text(client, account, scene, peer, text, *, authorize):
 
 
 # QQ displays literal text. Keep code, URLs and emoticons intact.
+_SOURCE_REQUEST = re.compile(r"来源|出处|链接|网址|原文|参考|引用|url|link|source", re.I)
+_INLINE_CITATION = re.compile(
+    r"[ \t]*[（(【]\[(?P<title>[^\]\n]{1,80})\]\((?P<url>https?://[^\s)]+)\)"
+    r"(?:[ \t]*[,，、;；][ \t]*\[[^\]\n]{1,80}\]\(https?://[^\s)]+\))*[）)】]"
+    r"|[ \t]*\[(?P<utitle>[^\]\n]{1,80})\]\((?P<uurl>https?://[^\s)]*utm_source=[^\s)]+)\)"
+    r"|[ \t]*【\d+†[^】\n]+】"
+)
+_CITATION_PAIR = re.compile(r"\[([^\]\n]{1,80})\]\((https?://[^\s)]+)\)")
 _QQ_MARKUP = re.compile(
     r"^(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>[\s\S]*?)^(?P=fence)[ \t]*$"
     r"|`(?P<inline>[^`\n]+)`"
@@ -71,7 +79,26 @@ _QQ_MARKUP = re.compile(
 )
 
 
-def qq_text(text):
+def wants_sources(user_text: str | None) -> bool:
+    return bool(user_text and _SOURCE_REQUEST.search(user_text))
+
+
+def qq_text(text, *, keep_sources: bool = False):
+    sources = []
+    seen = set()
+
+    def collect_citation(m):
+        if keep_sources:
+            for title, url in _CITATION_PAIR.findall(m.group(0)):
+                clean_url = re.sub(r"[?&]utm_source=[^&]+", "", url).rstrip("?&")
+                if clean_url not in seen:
+                    seen.add(clean_url)
+                    sources.append(f"- {title.strip()} {clean_url}")
+        return ""
+
+    cleaned = _INLINE_CITATION.sub(collect_citation, text)
+    cleaned = re.sub(r"[ \t]+([，。！？；：、,.!?;:])", r"\1", cleaned)
+
     def plain(m):
         if m["fence"]:
             return m["body"].removesuffix("\n")
@@ -83,10 +110,13 @@ def qq_text(text):
             return m[0]
         return m["inline"] or m["strong"] or m["emphasis"] or m[0]
 
-    return _QQ_MARKUP.sub(plain, text) or text
+    result = (_QQ_MARKUP.sub(plain, cleaned) or cleaned).strip()
+    if keep_sources and sources:
+        result = f"{result}\n\n参考来源：\n" + "\n".join(sources)
+    return result or text
 
 
-async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_file):
+async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_file, keep_sources: bool = False):
     mid = key[2]
     row = binding.contact() if binding.guest else None
     sticker = getattr(turn, "sticker", None)
@@ -95,7 +125,7 @@ async def deliver(client, binding, turn, key, trace, still_sending, *, isolated_
     async def text(part):
         if trace.data.get("acks"):
             await asyncio.sleep(0.35)
-        return await send_part(client, binding, qq_text(part), authorize=still_sending)
+        return await send_part(client, binding, qq_text(part, keep_sources=keep_sources), authorize=still_sending)
 
     def remember(index, end, part):
         contacts.remember(row["id"], f"{mid}:{end}", "Casper", part)

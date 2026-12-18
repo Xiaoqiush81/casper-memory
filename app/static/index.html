@@ -12,7 +12,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png?v=4" />
     <link rel="manifest" href="/assets/manifest.webmanifest?v=4" />
     <link rel="icon" href="/assets/icon.svg?v=4" type="image/svg+xml" />
-    <link rel="stylesheet" href="/assets/styles.css?v=150" />
+    <link rel="stylesheet" href="/assets/styles.css?v=153" />
     <link rel="stylesheet" href="/assets/choices.css?v=78" />
     <link rel="stylesheet" href="/assets/aero.css?v=128" />
     <link rel="stylesheet" href="/assets/motion.css?v=95" />
@@ -134,7 +134,7 @@
       <div class="sheet-items">
           <div class="settings-meta">
             <small id="runtimeStatus"></small>
-            <button type="button" id="releaseStatus" data-release="v152" hidden><span>检查更新</span></button>
+            <button type="button" id="releaseStatus" data-release="v153" hidden><span>检查更新</span></button>
           </div>
           <label class="file-button" id="importButton">
             <span>导入 ChatGPT</span>
@@ -153,121 +153,126 @@
     <dialog data-panel="channels" id="channelSheet" aria-labelledby="channelTitle">
       <div class="dialog-head"><h2 id="channelTitle">渠道管理</h2><button class="icon-button" id="closeChannels" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
       <div class="sheet-items">
-        <section data-pane="TG/DC" hidden>
-          <button class="ghost" id="refreshBots">刷新机器人状态</button>
-          <div id="peopleList" class="botForm"></div>
-          <div id="botList" class="botForm"></div>
-        </section>
-        <div id="qqHealth" role="status">正在读取连接状态…</div>
         <section data-pane="联系人">
           <div id="qqPeers"></div>
-          <div class="qqActions"><button class="ghost" id="qqAdd" disabled>登记 QQ 好友</button><button class="ghost" id="qqGroup">登记群聊</button></div>
-          <small>这里只管理小家回复谁，不会发出好友申请。请先在 QQ 加为好友或加入群聊。</small>
+          <div class="qqActions"><button class="ghost" id="qqAdd" disabled>添加 QQ 好友</button><button class="ghost" id="qqGroup">添加 QQ 群</button></div>
           <form id="qqEdit" class="qqCard" hidden>
             <strong id="qqEditTitle"></strong>
             <details id="qqDirectory">
-              <summary>从小号通讯录选择</summary>
-              <small>只读取名单，选择后填入号码和备注。保存前不会添加，默认不回复。</small>
+              <summary>从 QQ 通讯录选人</summary>
               <input type="search" placeholder="搜索备注或号码" aria-label="筛选通讯录">
               <div class="qqActions"></div>
             </details>
             <label>号码<input name="peer" type="text" inputmode="numeric" pattern="[1-9][0-9]{4,11}" required></label>
-            <label>备注<input name="alias" maxlength="40" required></label>
-            <label>背景<textarea name="note" rows="2" maxlength="500" placeholder="只写可与对方分享的资料"></textarea></label>
-            <label><input name="enabled" type="checkbox">处理这里的消息</label>
-            <label>群聊参与<select name="trigger" aria-label="群聊参与">
-              <option value="mention">只回应 @ 我</option><option value="observe">仅统计 · 不回复</option>
-              <option value="glance">空闲看看 · 群里不回复</option>
-              <option value="selective">择机参与</option><option value="all">每条都回应</option>
+            <label>称呼<input name="alias" maxlength="40" required></label>
+            <label><input name="enabled" type="checkbox">允许回复这里的消息</label>
+            <label>群聊方式<select name="trigger" aria-label="群聊方式">
+              <option value="mention">只回复 @ 我</option><option value="observe">只记录，不回复</option>
+              <option value="glance">空闲时看看，不发言</option>
+              <option value="selective">合适时插话</option><option value="all">每条都回复</option>
             </select></label>
-            <label><input name="ambient" type="checkbox">也保留没有回应的群消息</label>
-            <label><input name="sync_card" type="checkbox">应用小号昵称方案时，同步本群名片</label>
-            <small id="qqTriggerHint">选「择机参与」时，遇到 @、点名或公开提问，模型自己决定是否回复。「仅统计」不调用模型。「空闲看看」和「仅统计」都不会发言。</small>
-            <small id="qqGlanceHint" hidden>在「插件管理 → 自主活动」开启静默活动后，优先看新消息，空闲时也会轮流查最近的群历史，每次最多 20 条。无需开启问候。用本机 Codex 提炼一个闲聊话题，也可以跳过。临时内容重启即清空，长期留存由上方记录开关决定。请先确认群里同意这样使用。</small>
-            <label>面板里的好友空间<select name="space" aria-label="好友空间"><option value="off">关闭</option><option value="read">仅查看</option><option value="interact">查看和互动</option></select></label>
-            <label hidden><input type="checkbox" name="space_reader">加入自主发布的常用读者</label>
-            <small id="qqSpaceHint">只影响面板里的空间入口。聊天和委派要单独开启。</small>
-            <label>每日轮数<input name="daily" type="number" min="0" max="500" required></label>
-            <small>填 0 不限，每天零点重算，失败也计一次。主号只算主动问候，好友和群聊还算日常回复。</small>
+            <small id="qqTriggerHint">「合适时插话」只在被点名或提问时决定要不要回复；「只记录」和「空闲时看看」不会在群里说话。</small>
+            <small id="qqGlanceHint" hidden>开启自主活动后，空闲时会看看这个群的新消息，不在群里发言。</small>
             <div id="qqWorkspace" class="collaboration"></div>
-            <label><input name="media" type="checkbox">允许收发图片和语音（识别访客语音需配置转写）</label>
-            <label><input name="files" type="checkbox">允许收发文本文件</label>
-            <small>私聊明文文件最多读前一万字，仅本次阅读，不带入记忆或派工。敏感资料请勿通过明文传输。</small>
-            <label><input name="remember" type="checkbox">保留独立聊天记录</label>
-            <label>保留天数<input name="days" type="number" min="1" max="365" required></label>
-            <details><summary>主动联系与安静时段</summary>
-              <label><input name="proactive" type="checkbox">空闲后主动问候</label>
-              <label><input name="wait_reply" type="checkbox">等对方回复后再联系</label>
-              <label hidden><input name="auto_space" type="checkbox">Casper 自主逛空间、互动和发说说</label>
-              <small id="qqAutoHint" hidden>可以只看、点赞、评论或发说说。和私聊问候分开计次。在「偏好」里设次数和可见范围。</small>
-              <label hidden><input name="propose_space" type="checkbox">允许用一次主动问候机会写空间草稿</label>
-              <small id="qqDraftHint" hidden>需要开启主动联系。最多保留 1 条，7 天后过期，关闭会清除。只在空间页审核，不自动发布。</small>
-              <label>空闲分钟<input name="idle" type="number" min="15" max="1440" required></label>
-              <button type="button" class="ghost" id="qqAllDay">设为全天</button>
-              <label>开始时<input name="start" type="number" min="0" max="23" required></label>
-              <label>结束时<input name="end" type="number" min="0" max="24" required></label>
-              <small>按电脑时间。0 到 24 是全天，22 到 7 是晚上 10 点到次日早上 7 点。空闲分钟和等待回复只影响问候。</small>
+            <label id="qqOwnerActivityToggle" hidden><input name="owner_activity" type="checkbox">自主活动（私聊问候与逛空间）</label>
+            <small id="qqOwnerActivityHint" hidden>关掉后，QQ 这边不会主动发私聊问候，也不会自己逛空间。</small>
+            <details id="qqActivityDetails" hidden><summary>自主活动时间与方式</summary>
+              <label><input name="proactive" type="checkbox">空闲时主动发私聊问候</label>
+              <label><input name="wait_reply" type="checkbox">等我回复后再发下一条</label>
+              <label><input name="auto_space" type="checkbox">允许自己逛空间、互动和发说说</label>
+              <label>每天最多几次（0 不限）<input name="daily" type="number" min="0" max="500" required></label>
+              <label>空闲多久后联系（分钟）<input name="idle" type="number" min="15" max="1440" required></label>
+              <label>几点开始<input name="start" type="number" min="0" max="23" required></label>
+              <label>几点结束<input name="end" type="number" min="0" max="24" required></label>
+              <button type="button" class="ghost" id="qqAllDay">设为全天（0 点到 24 点）</button>
+              <small>按电脑时间，0 到 24 为全天，22 到 7 为跨夜。</small>
+            </details>
+            <details id="qqAdvanced"><summary>更多选项（背景、记录、附件与空间）</summary>
+              <label>背景介绍<textarea name="note" rows="2" maxlength="500" placeholder="选填，写点可以告诉 Casper 的背景"></textarea></label>
+              <label><input name="media" type="checkbox">允许收发图片和语音</label>
+              <label><input name="files" type="checkbox">允许收发文本文件</label>
+              <label><input name="remember" type="checkbox">记住聊天记录</label>
+              <label>记录保留天数<input name="days" type="number" min="1" max="365" required></label>
+              <label><input name="ambient" type="checkbox">也记住没回复的群消息</label>
+              <label><input name="sync_card" type="checkbox">换小号昵称时同步本群名片</label>
+              <label>查看对方空间<select name="space" aria-label="查看对方空间"><option value="off">关闭</option><option value="read">只看</option><option value="interact">看并互动</option></select></label>
+              <label hidden><input type="checkbox" name="space_reader">发说说时默认也给 TA 看</label>
             </details>
             <div class="qqActions"><button type="button" class="ghost" id="qqCancel">取消</button><button class="primary">保存</button></div>
-            <button type="button" class="ghost" id="qqRemove" hidden>删除登记</button>
+            <button type="button" class="ghost" id="qqRemove" hidden>删除这个联系人</button>
           </form>
           <div id="qqHistory" class="qqCard" hidden></div>
+          <div id="peopleList" class="botForm"></div>
         </section>
-        <section data-pane="偏好" hidden>
+        <section data-pane="渠道设置" hidden>
+          <div id="qqHealth" role="status">正在读取连接状态…</div>
+          <div id="qqAccount"></div>
           <form id="qqControls">
             <fieldset disabled>
               <div class="qqCard">
-                <strong>什么时候找我</strong>
+                <strong>QQ 主号自主活动</strong>
                 <div id="qqRhythm"></div>
-                <button type="button" id="qqSchedule" class="ghost">调整问候和逛空间的时间</button>
+                <button type="button" id="qqSchedule" class="ghost">调整开关和时间</button>
               </div>
               <details class="qqCard">
-                <summary>QQ 空间 · 可见范围、配图和次数</summary>
+                <summary>聊天与互动权限</summary>
+                <label><input name="messaging" type="checkbox">允许帮我给好友发消息、文件和空间卡片</label>
+                <label><input name="social" type="checkbox">允许查看群历史、浏览和管理空间</label>
+                <label><input name="space" type="checkbox">允许在聊天里直接发说说和改可见范围</label>
+                <label><input name="profile" type="checkbox">允许聊天时帮小号换头像、昵称和签名</label>
+                <label><input name="progress" type="checkbox">派发电脑任务时发送简短进度</label>
+              </details>
+              <details class="qqCard">
+                <summary>QQ 空间默认设置</summary>
                 <small id="qqSpaceCount"></small>
-                <label>说说默认可见范围<select name="audience" aria-label="说说默认可见范围">
-                  <option value="auto">聊天只给我，主动时可加指定好友</option>
-                  <option value="owner">只给我的主号看</option>
+                <label>说说默认给谁看<select name="audience" aria-label="说说默认给谁看">
+                  <option value="auto">聊天只给我，主动发时可加常用好友</option>
+                  <option value="owner">只给我看</option>
                   <option value="friends">全部 QQ 好友</option>
                   <option value="public">所有人</option>
                 </select></label>
-                <small>同时用于聊天发布和主动发布。好友或公开范围会包含没在小家登记的人。单条另说只改当次。</small>
-                <label><input name="illustrate" type="checkbox">允许用 Codex 给说说生成风景画（消耗生图额度）</label>
-                <label>可以分享的灵感<input name="inspiration" maxlength="240" placeholder="比如，最近喜欢月亮和海"></label>
-                <small>可留空。这里只放能分享的内容，不自动翻私聊找素材。</small>
-                <label>每天最多活动几次<input type="number" name="decisions" min="0" max="48" required></label>
-                <label>每天最多发几条说说<input type="number" name="posts" min="0" max="48" required></label>
+                <label><input name="illustrate" type="checkbox">发说说时允许自动配图</label>
+                <label>平时可分享的素材<input name="inspiration" maxlength="240" placeholder="选填，比如最近喜欢月亮和海"></label>
+                <label>每天最多逛几次空间（0 不限）<input type="number" name="decisions" min="0" max="48" required></label>
+                <label>每天最多发几条说说（0 不限）<input type="number" name="posts" min="0" max="48" required></label>
                 <label>两次活动至少隔几分钟<input type="number" name="gap" min="30" max="1440" required></label>
-                <small>次数和条数填 0 表示不限，仍遵守间隔和时段。发满后还可以浏览和互动。</small>
               </details>
               <details class="qqCard">
-                <summary>聊天和委派</summary>
-                <label><input name="messaging" type="checkbox">QQ 基础互动可发消息、附件和空间链接或卡片</label>
-                <small>在小家或主号私聊说「给小蓝发消息：明天见」。只发给已启用、备注唯一的联系人，附件还要有收发权限。</small>
-                <label><input name="social" type="checkbox">QQ 基础互动可看群历史、浏览和管理空间。Snow 的历史查询、转发和群管理由「插件管理 → Snow」单独控制</label>
-                <small>主号可以让 Casper 看已加入的群。自动看群只看选过「空闲看看」的群。</small>
-                <small>可查好友、看评论、回复、管理说说及使用空友爱看。指定未登记的说说读者需同时开「QQ 基础互动」和此项。由 QQ 决定实际可访问范围。</small>
-                <label><input name="progress" type="checkbox">委派时发简短进度</label>
-                <small>只报告排队、开始、核对结果等实际进展，不发工作日志。</small>
-                <label><input name="space" type="checkbox">允许「聊天发说说」发布说说和设置默认可见范围</label>
+                <summary>表情包开关</summary>
+                <label><input name="stickers" type="checkbox">启用本地表情库</label>
+                <label><input name="playful" type="checkbox">聊天和问候时自动配表情</label>
+                <label><input name="auto_collect" type="checkbox">自动收藏我发来的 QQ 表情</label>
               </details>
-              <details class="qqCard">
-                <summary>表情包</summary>
-                <label><input name="stickers" type="checkbox">允许使用本地表情库</label>
-                <label><input name="playful" type="checkbox">聊天和主动问候时可以自己挑表情</label>
-                <label><input name="auto_collect" type="checkbox">把主号发来的 QQ 表情图片加入本地库</label>
-                <small>只收 QQ 标记的表情，不自动收普通照片。到「账号」给表情写个标签才能用。</small>
-              </details>
-              <details class="qqCard">
-                <summary>账号装扮</summary>
-                <label><input name="profile" type="checkbox">QQ 基础互动可换头像、昵称、签名和自己的群名片。Snow 的群成员名片管理另设</label>
-                <small>例如「粑粑，自己换个头像和昵称」。可以附一张图，也可以让爸爸用 Codex 画新头像（消耗生图额度）。想先看就说「先预览」。只改小号资料，不跟着改各群名片。</small>
-                <label><input name="auto_look" type="checkbox">每天自动换一套装扮</label>
-                <label><input name="choose_look" type="checkbox">让模型自己选，也可以决定今天不换</label>
-                <small>不勾选就按使用先后轮换。只从「账号」里已勾选的方案中选。没有合适的方案就保持原样。</small>
-              </details>
-              <button class="primary">保存偏好</button>
+              <button class="primary">保存 QQ 设置</button>
             </fieldset>
           </form>
+          <details class="qqCard" id="qqStickers">
+            <summary>本地表情库管理</summary>
+            <div class="qqActions"><button class="ghost" id="qqSyncFaces">同步 QQ 收藏</button><button class="ghost" id="qqAddFace">从设备添加</button></div>
+            <input type="file" accept="image/gif,image/png,image/jpeg,image/webp" hidden id="qqFaceFile">
+            <small>写一句使用场景，或点「帮我认」自动起草标签，启用后就能在聊天里用。</small>
+            <div id="qqFaceList"></div>
+            <button class="ghost" id="qqFaceMore" hidden>再看一些</button>
+          </details>
+          <div class="qqCard">
+            <strong>Telegram / Discord 机器人</strong>
+            <button class="ghost" id="refreshBots">刷新机器人状态</button>
+            <div id="botList" class="botForm"></div>
+          </div>
+        </section>
+        <section data-pane="空间" hidden>
+          <div class="qqActions"><select aria-label="查看谁的空间" id="qqSpaceWho"><option value="0">小号空间</option></select><button class="ghost" id="qqSpaceRefresh">刷新</button></div>
+          <small id="qqSpaceStatus"></small>
+          <div class="qqCard" id="qqProposal" hidden></div>
+          <details class="qqCard" id="qqSpaceDraft">
+            <summary>写一条说说（只给小猪看）</summary>
+            <textarea rows="3" maxlength="2000" aria-label="说说正文" placeholder="今天想记点什么？"></textarea>
+            <label class="file-picker"><input type="file" accept="image/png,image/jpeg,image/webp"><span>选择配图</span><small>可选 · 最多 5 MB</small></label>
+            <img alt="待发布图片" hidden>
+            <button type="button" class="primary">预览并确认</button>
+          </details>
+          <small role="status" id="qqSpaceResult"></small>
+          <div id="qqSpace"></div>
         </section>
         <section data-pane="日志" id="logPane" hidden>
           <div id="logLinks"></div>
@@ -296,57 +301,12 @@
             <div id="qqEvents" tabindex="0" aria-label="运行日志，最新记录在上方"></div>
           </div>
           <div class="qqActions"><button class="ghost" id="logRefresh">刷新到最新</button><button class="ghost" id="qqCopy">复制日志</button></div>
-          <small>点一行看耗时和用量。下翻暂停更新，复制时不含聊天正文。</small>
-        <details id="ownerTasks" class="qqCard">
-          <summary>委派进度和回复</summary>
-          <small>主号私聊发 /任务 也能查进度。这里显示最近 10 次委派。</small>
-          <button type="button" class="ghost" id="refreshTasks">刷新任务</button>
-          <div id="ownerResults" class="botForm"></div>
-        </details>
-        </section>
-        <section data-pane="账号">
-          <div id="qqAccount"></div>
-          <div id="qqLooks"></div>
-          <details class="qqCard" id="qqStickers">
-            <summary>表情库</summary>
-            <small>同步 QQ 收藏或从设备添加。每次最多同步 20 张，重复图片只存一份。移出本地库不会删除 QQ 收藏。</small>
-            <div class="qqActions"><button class="ghost" id="qqSyncFaces">同步 QQ 收藏</button><button class="ghost" id="qqAddFace">从设备添加</button></div>
-            <input type="file" accept="image/gif,image/png,image/jpeg,image/webp" hidden id="qqFaceFile">
-            <small>写下它适合什么时候用，或点「帮我认」让当前模型看图起草标签。保存后从最近 32 张有标签、已启用的表情里选。</small>
-            <div id="qqFaceList"></div>
-            <button class="ghost" id="qqFaceMore" hidden>再看一些</button>
+          <small>点一行看耗时和用量，下翻暂停更新，复制不含聊天正文。</small>
+          <details id="ownerTasks" class="qqCard">
+            <summary>主号委派进度和回复</summary>
+            <button type="button" class="ghost" id="refreshTasks">刷新任务</button>
+            <div id="ownerResults" class="botForm"></div>
           </details>
-          <form id="qqLookForm" class="qqCard">
-            <strong>小号装扮</strong>
-            <small>留空的项目维持原样。保存后可预览，不会立即修改。</small>
-            <input aria-label="昵称" name="nickname" maxlength="24" placeholder="昵称">
-            <input aria-label="签名" name="signature" maxlength="100" placeholder="个性签名">
-            <label class="file-picker"><input name="avatar" type="file" accept="image/png,image/jpeg,image/webp"><span>选择头像</span><small>未选择</small></label>
-            <label><input type="checkbox" name="automatic" value="true">允许自动轮换这套装扮</label>
-            <small>仅从勾选的方案中轮换，每天最多自动切换一次。移除方案即退出轮换。</small>
-            <button class="primary">保存方案</button>
-          </form>
-        </section>
-        <section data-pane="空间" hidden>
-          <div class="qqActions"><select aria-label="查看谁的空间" id="qqSpaceWho"><option value="0">小号空间</option></select><button class="ghost" id="qqSpaceRefresh">刷新</button></div>
-          <small id="qqSpaceStatus"></small>
-          <details class="qqCard">
-            <summary>从小家或主号私聊发说说</summary>
-            <p>试试「帮我发空间，只给我看：今天放晴了」或「把这张图片配个文案发到空间」。明确要求发布时直接发送，可指定本轮的多张图片。</p>
-            <small>可说「以后默认好友可见」「这条公开」「只给我和小蓝看」或「这条不给小蓝看」。可以直接用 QQ 好友备注，无需先登记聊天。</small>
-          </details>
-          <div class="qqCard" id="qqProposal" hidden></div>
-          <details class="qqCard" id="qqSpaceDraft">
-            <summary>写说说 · 给小猪看</summary>
-            <textarea rows="3" maxlength="2000" aria-label="说说正文" placeholder="今天想记点什么？"></textarea>
-            <label class="file-picker"><input type="file" accept="image/png,image/jpeg,image/webp"><span>选择配图</span><small>可选 · 最多 5 MB</small></label>
-            <img alt="待发布图片" hidden>
-            <button type="button" class="primary">预览并确认</button>
-            <small>草稿仅保留在当前页面。发布到小号空间，读者是小猪的主号。</small>
-          </details>
-          <small>图片只显示张数，评论中的回复可能不完整。评论和点赞可能被其他人看到。</small>
-          <small role="status" id="qqSpaceResult"></small>
-          <div id="qqSpace"></div>
         </section>
         <small role="status" id="qqFeedback"></small>
       </div>
@@ -375,10 +335,14 @@
           </form>
         </details>
         <form id="activityForm" class="plugin-note" hidden>
-          <label data-pane="插件与回复">回复气泡<select name="bubbles" aria-label="回复气泡">
-            <option value="1">单条回复</option><option value="2">自然分条 · 最多 2 条</option>
-            <option value="3">自然分条 · 最多 3 条</option><option value="4">自然分条 · 最多 4 条</option>
-          </select></label>
+          <div data-pane="插件与回复">
+            <label>回复气泡<select name="bubbles_mode" aria-label="回复气泡">
+              <option value="0">自然分条（按聊天节奏，最多 12 条）</option>
+              <option value="1">单条回复</option>
+              <option value="custom">自定义最多条数</option>
+            </select></label>
+            <label id="customBubblesRow" hidden>最多分几条（2–12）<input type="number" inputmode="numeric" name="bubbles" min="2" max="12" value="6"></label>
+          </div>
           <section data-pane="自主活动" hidden>
             <details><summary>今天的自主活动用量</summary>
               <small>按本机日期统计，包含决定不发言的调用。缓存比例按输入量计算，订阅用量不计入 API 账单。</small>

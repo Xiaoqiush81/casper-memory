@@ -186,6 +186,31 @@ def test_chat_paragraphs_and_marker_limits():
     assert ReplyStyle(1).parse("早安\n\n吃饭啦？")[1] == []
 
 
+def test_natural_bubbles_and_qq_citation_cleaning():
+    from app.qq_delivery import qq_text, wants_sources
+    from app.services.reply_style import bubbles
+
+    # Natural mode (0) supports >4 bubbles and splits long dense chat paragraphs.
+    six = "\n[[BUBBLE]]\n".join(f"第{i}条消息" for i in range(1, 7))
+    body, breaks, _ = ReplyStyle(0).parse(six)
+    assert len(list(bubbles({"content": body, "breaks": breaks}))) == 6
+
+    dense = ("今天出门去公园散步了，风特别舒服，太阳也暖洋洋的。" * 4) + ("晚上打算回家煮一锅番茄牛腩，顺便把之前没看完的电影补完。" * 3)
+    dbody, dbreaks, _ = ReplyStyle(0).parse(dense)
+    assert len(dbreaks) >= 1
+    assert ReplyStyle(1).parse(dense)[1] == []
+
+    # Inline web-search citations are stripped by default, or moved neatly to the end on request.
+    cited = "今天北京晴转多云 ([中国天气网](https://www.weather.com.cn/?utm_source=openai))。最高气温 18 度（[新浪天气](https://weather.sina.com.cn/a)）。"
+    assert qq_text(cited) == "今天北京晴转多云。最高气温 18 度。"
+    with_sources = qq_text(cited, keep_sources=True)
+    assert with_sources.startswith("今天北京晴转多云。最高气温 18 度。\n\n参考来源：\n")
+    assert "中国天气网 https://www.weather.com.cn/" in with_sources
+    assert "utm_source" not in with_sources
+    assert not wants_sources("今天北京天气怎么样")
+    assert wants_sources("查一下今天北京天气，顺便附来源链接")
+
+
 @pytest.fixture
 def quiet_rooms(chat, monkeypatch):
     from app.plugins import group_glance

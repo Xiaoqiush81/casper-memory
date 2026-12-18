@@ -56,7 +56,7 @@ def settings():
 
 class Preferences(BaseModel):
     activity: Activity
-    bubbles: int = Field(ge=1, le=4)
+    bubbles: int = Field(ge=0, le=12)
 
 
 @router.put("")

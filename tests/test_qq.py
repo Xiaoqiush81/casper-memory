@@ -570,7 +570,7 @@ def test_workspace_is_explicit_private_only(binding, monkeypatch, tmp_path):
     )
     with pytest.raises(ValueError):
         contacts.upsert(binding.account, person.model_copy(update={"scene": "group"}))
-    for change in [{"scene":"group"}, {"workspace":""}, {"deliverables":True}]:
+    for change in [{"scene":"group"}, {"scene":"group","workspace":""}, {"deliverables":True}]:
         with pytest.raises(ValueError):
             contacts.upsert(binding.account, person.model_copy(update={"trusted":True, **change}))
     contacts.upsert(binding.account, person)

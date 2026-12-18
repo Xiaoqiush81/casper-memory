@@ -69,6 +69,12 @@ export function initPluginPanel(state) {
       : !start || !end ? "请选择开始和结束时间，例如 09:30 到 21:00。"
       : "按电脑时间，从 " + start + " 到 " + (end < start ? "次日 " : "") + end + "，到点停止。";
   }
+  function syncBubbles() {
+    const custom = fields.bubbles_mode.value === "custom";
+    $("#customBubblesRow").hidden = !custom;
+    fields.bubbles.disabled = !custom;
+  }
+  fields.bubbles_mode.onchange = syncBubbles;
   fields.all_day.onchange = fields.start.oninput = fields.end.oninput = showHours;
   form.addEventListener("invalid", event => {
     if (event.target.closest("[data-pane]")?.hidden) selectPane("自主活动");
@@ -105,7 +111,10 @@ export function initPluginPanel(state) {
     stop.hidden = !target;
     if (fill) {
       savedRules = rules;
-      fields.bubbles.value = data.bubbles;
+      const b = Number(data.bubbles ?? 1);
+      fields.bubbles_mode.value = b === 0 || b === 1 ? String(b) : "custom";
+      fields.bubbles.value = b >= 2 ? b : 6;
+      syncBubbles();
       fields.all_day.checked = rules.all_day;
       fields.start.value = clock(rules, "start");
       fields.end.value = clock(rules, "end");
@@ -187,8 +196,11 @@ export function initPluginPanel(state) {
     submit.disabled = true;
     info.textContent = "正在保存…";
     try {
+      const bubbleValue = fields.bubbles_mode.value === "custom"
+        ? Math.max(2, Math.min(12, Number(fields.bubbles.value) || 6))
+        : Number(fields.bubbles_mode.value);
       const result = await api("/api/plugins", { method: "PUT",
-        body: JSON.stringify({ activity, bubbles: Number(fields.bubbles.value) }) });
+        body: JSON.stringify({ activity, bubbles: bubbleValue }) });
       savedRules = result.activity.rules;
       render(result);
       info.textContent = "已保存，下轮生效。";

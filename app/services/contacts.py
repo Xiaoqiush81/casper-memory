@@ -32,13 +32,19 @@ class Collaboration(BaseModel):
     model: str = Field(default="", pattern=r"^[a-zA-Z0-9._-]{0,60}$")
 
     @property
+    def can_work(self):
+        return bool(self.workspace or self.trusted)
+
+    @property
     def projects(self):
         return [self.workspace, *self.extra_workspaces] if self.workspace else []
 
     @property
     def report_key(self):
         # Existing reports use the single checkout name.
-        return json.dumps(sorted(self.projects)) if self.extra_workspaces else self.workspace
+        if self.extra_workspaces:
+            return json.dumps(sorted(self.projects))
+        return self.workspace or ("*" if self.trusted else "")
 
     @property
     def git_rights(self):
@@ -140,13 +146,13 @@ def upsert(account, data, sid=None, *, connection=None):
     with (database() if connection is None else nullcontext(connection)) as db:
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
-        if data.trusted and (not data.workspace or data.git_access or data.deliverables):
-            raise ValueError("可信协作者请选择项目，不需要另设交付权限")
+        if data.trusted and (data.git_access or data.deliverables):
+            raise ValueError("可信协作者不需要另设交付权限")
         if not data.git_access.keys() <= set(data.projects):
             raise ValueError("Git 权限只能给已选协作项目")
         if (data.extra_workspaces or data.deliverables) and not data.workspace:
             raise ValueError("请选择主协作项目")
-        if data.workspace:
+        if data.can_work:
             scene = (
                 data.scene
                 if sid is None
@@ -372,7 +378,7 @@ def enrich(db, row, rules, mid, turns, context, quote=None):
 def task_result(db, sid, rules):
     if rules is None:
         return channel_tasks.summary(channel_tasks.owner_tasks(db, sid))
-    if not rules.workspace:
+    if not rules.can_work:
         return "还没有指定协作项目。"
     sessions = [r[0] for r in db.execute(_SHARED_SESSIONS, (sid, sid))]
     pending = next(channel_tasks.active(db, sessions), None)
@@ -387,7 +393,7 @@ def task_result(db, sid, rules):
         (sid, sid, rules.report_key, rules.days * 86400),
     ).fetchone()
     return (
-        "、".join(rules.projects) + " 最近一次委派的结果：\n" + report[0]
+        ("、".join(rules.projects) or "工作区") + " 最近一次委派的结果：\n" + report[0]
         if report
         else "还没有可回看的委派结果。"
     )

@@ -22,7 +22,8 @@ def _jobs(db):
     sessions = [row[0] for row in db.execute("""
         SELECT s.id FROM channel_sessions s LEFT JOIN channel_policy p ON p.session=s.id
         WHERE s.enabled AND s.scene='friend' AND (s.account IN (SELECT account FROM bot_links) OR
-              (s.account=? AND (s.chat=? OR json_extract(p.options,'$.workspace')!='')))""", (account, chat))]
+              (s.account=? AND (s.chat=? OR json_extract(p.options,'$.trusted')
+                                OR json_extract(p.options,'$.workspace')!='')))""", (account, chat))]
     for row in pending(db, sessions):
         # A rowid alone can be reused after the previous job has been removed.
         identity = f"{row['account']}:{row['session']}:{row['event_id']}:{row['arrived']}"

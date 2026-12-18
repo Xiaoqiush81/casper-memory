@@ -49,10 +49,18 @@ def api(route, method="GET", **fields):
         if not result.returncode or b"HTTP 4" in result.stderr:
             break
     if result.returncode:
-        # Never forward arbitrary stderr (login, headers, remote bodies) to chat.
+        # Surface sanitized HTTP code + API message without leaking headers/tokens.
         code = re.search(rb"HTTP (\d{3})", result.stderr)
+        msg = ""
+        raw = getattr(result, "stdout", b"") or b""
+        try:
+            body = json.loads(raw.decode(errors="ignore") or "{}")
+            if isinstance(body, dict) and isinstance(body.get("message"), str):
+                msg = "：" + body["message"][:160]
+        except (ValueError, AttributeError):
+            pass
         if code:
-            raise ValueError("GitHub 返回 HTTP " + code[1].decode() + "，请检查仓库、参数及权限。")
+            raise ValueError("GitHub 返回 HTTP " + code[1].decode() + msg)
         raise ValueError("GitHub 未确认结果，请核查后再操作。")
     return json.loads(result.stdout)
 

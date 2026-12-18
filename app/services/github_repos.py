@@ -46,8 +46,4 @@ def clone(target, url):
     with checkouts.staging(target.parent) as folder:
         path = folder / "repo"
         git_delivery.github_git(folder, "clone", "--no-recurse-submodules", url, "repo", timeout=90)
-        try:
-            git_delivery.snapshot(path)
-        except subprocess.CalledProcessError as exc:
-            raise ValueError("仓库存在分支但未能检出默认版本，请检查默认分支。") from exc
         path.rename(target)

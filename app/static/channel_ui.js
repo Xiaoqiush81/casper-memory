@@ -3,7 +3,9 @@ import { enhanceChoices } from "./choices.js?v=77";
 
 const repos = "/api/channels/people/repositories";
 
-function projectPicker(scope, selected, projects, boxes, outputLimit) {
+function projectPicker(scope, selected, projects, boxes) {
+  const box = el("details"), inner = el("div", null, "collaboration");
+  box.append(el("summary", "限定到特定项目目录（可选，不选则全开）"), inner);
   const list = el("div", null, "projectList"), status = el("small");
   const search = el("input");
   search.type = "search";
@@ -14,47 +16,46 @@ function projectPicker(scope, selected, projects, boxes, outputLimit) {
   const all = button("全选本机项目", () => {
     const visible = boxes.filter(b => !b.parentElement.hidden && !b.disabled);
     const check = visible.some(b => !b.checked);
-    for (const box of visible) box.checked = check;
+    for (const item of visible) item.checked = check;
     update();
   });
   function update() {
     const query = search.value.trim().toLowerCase();
     let count = 0, newCount = 0, visible = 0, checked = 0;
-    for (const box of boxes) {
-      const label = box.parentElement;
+    for (const item of boxes) {
+      const label = item.parentElement;
       label.hidden = !label.textContent.toLowerCase().includes(query);
-      if (!box.disabled && !label.hidden) {
+      if (!item.disabled && !label.hidden) {
         visible++;
-        if (box.checked) checked++;
+        if (item.checked) checked++;
       }
-      if (box.checked) {
+      if (item.checked) {
         count++;
-        if (!projects.includes(box.value) && !box.disabled) newCount++;
+        if (!projects.includes(item.value) && !item.disabled) newCount++;
       }
     }
-    status.textContent = (query && !visible ? "没有匹配的仓库，" : "") + "已选 " + count + " 项" + (newCount ? "，保存时下载 " + newCount + " 个新副本" : "");
+    status.textContent = !count ? "未限定目录：默认全开本机工作区与 GitHub 仓库"
+      : (query && !visible ? "没有匹配的仓库，" : "") + "已限定 " + count + " 个项目" + (newCount ? "（保存时下载 " + newCount + " 个）" : "");
     all.hidden = !visible;
-    all.textContent = (checked === visible ? "取消全选" : "全选") +
-      (query ? "搜索结果" : search.hidden ? "本机项目" : "当前项目");
+    all.textContent = (checked === visible ? "取消全选" : "全选") + (query ? "搜索结果" : "当前项目");
   }
   search.oninput = update;
   list.onchange = update;
   function add(name, repo) {
-    let box = boxes.find(b => b.value === name);
-    if (!box) {
+    let item = boxes.find(b => b.value === name);
+    if (!item) {
       const label = el("label");
-      box = el("input");
-      box.type = "checkbox";
-      box.value = name;
-      box.checked = selected.includes(name);
-      boxes.push(box);
-      label.append(box, el("span"));
+      item = el("input");
+      item.type = "checkbox";
+      item.value = name;
+      item.checked = selected.includes(name);
+      boxes.push(item);
+      label.append(item, el("span"));
       list.append(label);
     }
     const local = projects.includes(name);
-    box.disabled = !local && !repo;
-    if (box.disabled) box.checked = false;
-    const title = box.nextElementSibling;
+    item.disabled = !local && !repo;
+    const title = item.nextElementSibling;
     title.textContent = repo?.full_name || name.replace("@", "/");
     if (repo) title.append(el("small", [repo.private ? "私有" : "公开",
       repo.archived ? "已归档" : repo.push ? "可推送" : "无推送权", local ? "已有副本" : "待下载"].join(" · ")));
@@ -77,21 +78,20 @@ function projectPicker(scope, selected, projects, boxes, outputLimit) {
       load.disabled = false;
     }
   });
-  scope.append(el("strong","工作范围"), load, search, all, status, list,
-    el("small", "可运行本机命令、修改和提交代码" + (outputLimit ? "、回传成果" : "") +
-    "。可用你的 GitHub 身份提交、评论或关闭 Issue、提 PR、审查和查 CI。仓库允许时还能推送主线和合并 PR。副本不自动同步。仅授权信任的人，项目范围不能隔离所有文件读取。"));
+  inner.append(load, search, all, status, list);
+  scope.append(el("small", "不选项目时，可读写本机协作工作区，并用本机 GitHub 账号克隆仓库、提 PR、推送或合并。直接发需求或用 /委派 开工，发 /任务 查进度。"), box);
+  if (selected.length) box.open = true;
   update();
 }
 
-// Prepare only confirmed selections, before either contact endpoint changes permissions.
 export async function prepareProjects(values, projects, submit) {
-  if (!values.trusted) return;
+  if (!values.trusted || !values.workspace) return;
   const label = submit.textContent;
   try {
     for (const name of [values.workspace, ...values.extra_workspaces]) {
       if (projects.includes(name)) continue;
       submit.textContent = "正在下载 " + name.replace("@", "/").slice(0, 24);
-      await api(repos + "/" + encodeURIComponent(name), {method:"POST"});
+      await api(repos + "/" + encodeURIComponent(name), { method: "POST" });
       projects.push(name);
     }
   } finally {
@@ -99,50 +99,44 @@ export async function prepareProjects(values, projects, submit) {
   }
 }
 
-// QQ and linked people edit the same per-contact Codex settings.
-export function collaboration(host, saved, projects, group = false, outputLimit = 0) {
+export function collaboration(host, saved, projects, group = false) {
   const hint = el("small");
   host.replaceChildren();
-  function picker(title, initial, fallback) {
+  function picker(container, title, initial, fallback) {
     const label = el("label", title), select = el("select");
     select.setAttribute("aria-label", title);
     select.append(new Option(fallback, ""));
     if (initial) select.add(new Option(initial, initial));
     select.value = initial || "";
     label.append(select);
-    host.append(label);
+    container.append(label);
     return select;
   }
-  const chat = picker("聊天模型", saved.model, "跟随本机 Codex");
-  const chatEffort = picker("聊天推理强度", saved.reasoning_effort, "跟随本机");
   const selected = [saved.workspace, ...(saved.extra_workspaces || [])].filter(Boolean);
   const boxes = [];
   let role, worker, workerEffort;
   if (!group) {
-    role = picker("好友身份", "", "普通好友");
-    role.add(new Option("可信协作者", "trusted"));
-    if (selected.length && !saved.trusted) role.add(new Option("保留原授权", "legacy"));
-    role.value = saved.trusted ? "trusted" : selected.length ? "legacy" : "";
+    role = picker(host, "身份", "", "普通好友（只聊天）");
+    role.add(new Option("可信协作者（可限定项目）", "trusted"));
+    role.value = saved.trusted ? "trusted" : "";
     const scope = el("div", null, "collaboration");
-    const legacy = el("small");
-    const rights = {commit:"本地提交",push:"协作分支",publish:"主线和新分支"};
-    legacy.textContent = "沿用原权限，不自动升级。" + selected.map(name =>
-      name + " · " + (rights[saved.git_access?.[name]] || "只改代码")).join("，")
-      + (saved.deliverables ? "。可回传文件。" : "。不回传文件。");
-    projectPicker(scope, selected, projects, boxes, outputLimit);
-    host.append(scope, legacy);
-    worker = picker("派工模型", saved.worker_model, "跟随聊天模型");
-    workerEffort = picker("派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
-    const help = el("small","私聊可以直接说任务，也能用 /委派 指定开工。发 /任务 查进度。");
-    host.append(help);
+    projectPicker(scope, selected, projects, boxes);
+    host.append(scope);
     role.onchange = () => {
       scope.hidden = role.value !== "trusted";
-      legacy.hidden = role.value !== "legacy";
-      worker.closest("label").hidden = workerEffort.closest("label").hidden = help.hidden = !role.value;
     };
     role.onchange();
   }
-  host.append(el("small","都使用本机 Codex。切换模型沿用已开启的会话记录和已核对记忆，不会读取主号私人记忆。"), hint);
+  const modelBox = el("details"), modelBody = el("div", null, "collaboration");
+  modelBox.append(el("summary", "自定义模型（默认跟随本机 Codex）"), modelBody);
+  const chat = picker(modelBody, "聊天模型", saved.model, "跟随本机 Codex");
+  const chatEffort = picker(modelBody, "聊天推理强度", saved.reasoning_effort, "跟随本机");
+  if (!group) {
+    worker = picker(modelBody, "派工模型", saved.worker_model, "跟随聊天模型");
+    workerEffort = picker(modelBody, "派工推理强度", saved.worker_reasoning_effort, "跟随聊天");
+  }
+  modelBody.append(hint);
+  host.append(modelBox);
   enhanceChoices(host);
   readCodexSettings().then(data => {
     if (!data.models.length) throw new Error("empty catalog");
@@ -170,18 +164,16 @@ export function collaboration(host, saved, projects, group = false, outputLimit 
     chat.addEventListener("change", render);
     worker?.addEventListener("change", render);
     render();
-  }).catch(() => { hint.textContent = "模型列表没加载好，保留原设置。重新打开编辑页可重试。"; });
+  }).catch(() => { hint.textContent = "模型列表暂未加载，已保留原设置。"; });
   return () => {
-    const trusted = role?.value === "trusted", legacy = role?.value === "legacy";
-    const names = trusted ? boxes.filter(b => b.checked).map(b => b.value) : legacy ? selected : [];
-    if (trusted && !names.length) {
-      hint.textContent = "请先给可信协作者选择项目。";
-      hint.scrollIntoView({block:"nearest"});
-      return null;
-    }
+    const trusted = role?.value === "trusted";
+    const names = trusted ? boxes.filter(b => b.checked).map(b => b.value) : [];
     const [workspace = "", ...extra_workspaces] = names;
-    return { trusted, git_access: legacy ? saved.git_access || {} : {}, deliverables: legacy && !!saved.deliverables,
-      model: chat.value, reasoning_effort: chatEffort.value, worker_model: worker?.value || "",
-      worker_reasoning_effort: workerEffort?.value || "", workspace, extra_workspaces };
+    return {
+      trusted, git_access: {}, deliverables: false,
+      model: chat.value, reasoning_effort: chatEffort.value,
+      worker_model: worker?.value || "", worker_reasoning_effort: workerEffort?.value || "",
+      workspace, extra_workspaces,
+    };
   };
 }

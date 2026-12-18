@@ -1,4 +1,3 @@
-import {showPeople} from "./people.js?v=151";
 import { api, button, el } from "./ui.js";
 
 const base="/api/channels/bots";
@@ -88,27 +87,31 @@ function render(bot,host){
   const directories=[];
   const hours={};
   if(bot.bound){
-    switches.media=input(form,"主号私聊收发图片、语音和文件","checkbox",p.media);
-    switches.actions=input(form,"主号可用聊天工具（含语音回复）和接收转发","checkbox",p.actions);
-    switches.progress=input(form,"委派时报告进度","checkbox",p.progress);
-    const panel=el("details",null,"qqCard"), times=el("div",null,"botForm");
-    panel.append(el("summary","主动联系 · "+(p.proactive?"已开启":"已关闭")),times);
+    switches.media=input(form,"允许收发图片、语音和文件","checkbox",p.media);
+    switches.actions=input(form,"允许使用聊天工具和接收跨平台转发","checkbox",p.actions);
+    switches.progress=input(form,"派发电脑任务时报告进度","checkbox",p.progress);
+    const panel=el("details",null,"qqCard"), times=el("div",null,"botForm"), timeBody=el("div",null,"botForm");
+    panel.append(el("summary","自主活动（主动找我聊天）· "+(p.proactive?"已开启":"已关闭")),times);
     form.append(panel);
-    switches.proactive=input(times,"允许主动发来问候","checkbox",p.proactive);
-    switches.wait_reply=input(times,"等我回复后再发下一条","checkbox",p.wait_reply);
-    for(const [key,title,min,max] of [["idle","最少空闲几分钟",15,1440],["daily","每天最多尝试几次",1,30],["start","开始小时",0,23],["end","结束小时",0,24]]){
-      hours[key]=input(times,title,"number",p[key]);
+    switches.proactive=input(times,"开启主动找我聊天","checkbox",p.proactive);
+    switches.wait_reply=input(timeBody,"等我回复后再发下一条","checkbox",p.wait_reply);
+    for(const [key,title,min,max] of [["idle","空闲多久后联系（分钟）",15,1440],["daily","每天最多几次",1,30],["start","几点开始",0,23],["end","几点结束",0,24]]){
+      hours[key]=input(timeBody,title,"number",p[key]);
       Object.assign(hours[key],{min,max});
     }
-    times.append(el("small","按电脑当地时间，每 15 分钟检查一次。全天填 0 到 24，跨夜可填 22 到 8。只在聊过天的主号私聊里发。"),
-      button("设为全天",()=>{hours.start.value=0;hours.end.value=24;}));
-    const label=el("label","电脑委派");
+    timeBody.append(el("small","按电脑时间，每 15 分钟检查一次。0 到 24 为全天，22 到 8 为跨夜。"),
+      button("设为全天（0 点到 24 点）",()=>{hours.start.value=0;hours.end.value=24;}));
+    const syncProactive=()=>{ timeBody.hidden=!switches.proactive.checked; };
+    switches.proactive.addEventListener("change",syncProactive);
+    syncProactive();
+    times.append(timeBody);
+    const label=el("label","电脑委派权限");
     worker=el("select");
     for(const [value,text] of [["disabled","关闭"],["read-only","只读"],["workspace-write","可修改工作区"]]){
       worker.add(new Option(text,value,false,value===p.worker));
     }
     label.append(worker);
-    form.append(label,el("small","私聊共用小家人格和已审核记忆，各自保留聊天记录。电脑任务用 /委派 加空格，发 /任务 可直接查进度。「可修改工作区」也能用你的 GitHub 身份处理 PR 和 Issue。开启跨平台后，可以在小家说「发到我的"+(tg?"TG":"DC")+"：晚安」。"));
+    form.append(label,el("small","用 /委派 开头可让它干活，发 /任务 查进度。开启「可修改工作区」后也能用你的 GitHub 账号操作仓库。"));
   }
   if(worker && bot.directories?.length){
     const extra=el("details",null,"qqCard"), list=el("div",null,"botForm");
@@ -158,13 +161,12 @@ function render(bot,host){
 }
 
 export async function showBots(host,message=""){
-  showPeople(document.getElementById("peopleList"));
   const status=el("small","正在读取机器人状态…");
   host.replaceChildren(status);
   try{
     const bots=await api(base,{cache:"no-store"});
     if(status.parentNode!==host)return;
-    status.textContent=bots.length?(message||"主号与机器人 · 好友请在人物管理里添加。"):"还没有配置机器人。";
+    status.textContent=bots.length?(message||"已配置的机器人，好友请在「联系人」页签添加。"):"还没有配置 Telegram / Discord 机器人。";
     for(const bot of bots)render(bot,host);
   }catch(e){status.textContent=e.message;}
 }

@@ -1,4 +1,5 @@
 import { collaboration, prepareProjects } from "./channel_ui.js";
+import { showPeople } from "./people.js?v=151";
 import { clearSpace, showSpace, updateSpace } from "./space_panel.js?v=151";
 import { $, api, button, el } from "./ui.js";
 import { panel, loadSection } from "./panels.js?v=79";
@@ -34,17 +35,19 @@ function edit(person, kind) {
     fields[key].parentElement.hidden=owner;
     fields[key].disabled=owner;
   }
-  fields.idle.closest("details").open=owner;
-  if (fields.auto_space) {
-    fields.auto_space.closest("label").hidden=$("#qqAutoHint").hidden=!owner;
-    fields.space_reader.closest("label").hidden=owner || kind!=="friend";
-    fields.auto_space.onchange=()=>{ if(fields.auto_space.checked) fields.propose_space.checked=false; };
-    fields.propose_space.onchange=()=>{ if(fields.propose_space.checked) fields.auto_space.checked=false; };
-  }
-  if (fields.propose_space) fields.propose_space.closest("label").hidden=$("#qqDraftHint").hidden=!owner;
-  if(fields.space) {
-    fields.space.closest("label").hidden=$("#qqSpaceHint").hidden=kind==="group";
-    fields.space.value=person?.options.space || "off";
+  const activityBox = $("#qqActivityDetails");
+  const advancedBox = $("#qqAdvanced");
+  const ownerToggleRow = $("#qqOwnerActivityToggle");
+  const ownerToggleHint = $("#qqOwnerActivityHint");
+  const ownerMaster = fields.owner_activity;
+  ownerToggleRow.hidden = ownerToggleHint.hidden = !owner;
+  advancedBox.hidden = owner;
+  advancedBox.open = false;
+  activityBox.open = owner;
+  if (fields.space_reader) fields.space_reader.closest("label").hidden = owner || kind !== "friend";
+  if (fields.space) {
+    fields.space.closest("label").hidden = kind === "group";
+    fields.space.value = person?.options.space || "off";
   }
   fields.peer.disabled = !!person;
   fields.peer.parentElement.hidden = !!person;
@@ -52,22 +55,41 @@ function edit(person, kind) {
   host.hidden = owner;
   if (person?.linked) {
     readCollaboration = null;
-    host.replaceChildren(button("在人物管理里设置身份、项目和模型", () => select("TG/DC")));
+    host.replaceChildren(el("small", "此好友已关联到下方「跨平台联系人」，请在下方卡片统一编辑。"));
   } else {
-    readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group", capabilities.guest_outputs && capabilities.max_files);
+    readCollaboration = owner ? null : collaboration(host, person?.options || {}, projects, kind === "group");
   }
-  for (const field of [fields.sync_card,fields.ambient,fields.trigger || fields.all]) {
-    if(field) field.closest("label").hidden=kind!=="group";
+  for (const field of [fields.sync_card, fields.ambient, fields.trigger]) {
+    if (field) field.closest("label").hidden = kind !== "group";
   }
-  $("#qqTriggerHint").hidden=kind!=="group";
-  $("#qqEditTitle").textContent = owner ? "主号主动联系" : (person ? "编辑" : "登记") + (kind==="group" ? "群聊" : "好友");
-  const values = {daily:30, days:30, remember:true, idle:180, start:9, end:21, wait_reply:true,
-    ...person,...person?.options,all:person?.options.trigger==="all"};
+  $("#qqTriggerHint").hidden = kind !== "group";
+  $("#qqEditTitle").textContent = owner ? "QQ 主号自主活动" : (person ? "编辑" : "添加") + (kind === "group" ? "群聊" : "好友");
+  const values = {
+    daily: 0, days: 30, remember: true, media: true, files: true, idle: 180, start: 9, end: 21, wait_reply: true,
+    enabled: !person, ...person, ...person?.options,
+  };
   for (const key of Object.keys(values)) {
     const input = fields.namedItem(key);
     if (!input) continue;
-    if (input.type==="checkbox") input.checked = !!values[key];
+    if (input.type === "checkbox") input.checked = !!values[key];
     else input.value = values[key];
+  }
+  if (owner && ownerMaster) {
+    const syncOwnerActivity = () => {
+      const on = ownerMaster.checked;
+      activityBox.hidden = !on;
+      if (!on) {
+        fields.proactive.checked = false;
+        fields.auto_space.checked = false;
+      } else if (!fields.proactive.checked && !fields.auto_space.checked) {
+        fields.proactive.checked = true;
+      }
+    };
+    ownerMaster.checked = !!(values.proactive || values.auto_space);
+    ownerMaster.onchange = syncOwnerActivity;
+    syncOwnerActivity();
+  } else {
+    activityBox.hidden = true;
   }
   for(const field of [fields.trigger,fields.space]) field?.dispatchEvent(new Event("change"));
   form.hidden = false;
@@ -136,41 +158,27 @@ form.onsubmit = async event => {
   event.preventDefault();
   const input = form.elements;
   if (editing?.options.remember && !input.remember.checked && !confirm("关闭记忆会清除这个会话的本地记录，继续吗？")) return;
-  const trigger=input.trigger?.value || (input.all?.checked?"all":"mention");
-  const values = {...editing?.options,trigger:scene==="group"?trigger:"mention"};
-  for (const key of ["alias","note","daily","days","idle","start","end","enabled","remember","proactive","wait_reply","files","media"]) {
-    const node=input.namedItem(key);
-    values[key] = node.type==="checkbox" ? node.checked : node.type==="number" ? Number(node.value) : node.value.trim();
+  const trigger = input.trigger?.value || "mention";
+  const values = { ...editing?.options, trigger: scene === "group" ? trigger : "mention", propose_space: false };
+  for (const key of ["alias", "note", "daily", "days", "idle", "start", "end", "enabled", "remember", "proactive", "wait_reply", "files", "media"]) {
+    const node = input.namedItem(key);
+    if (!node) continue;
+    values[key] = node.type === "checkbox" ? node.checked : node.type === "number" ? Number(node.value) : node.value.trim();
   }
-  if(["observe","glance"].includes(values.trigger)) values.proactive=false;
-  if(input.auto_space) {
-    values.auto_space=!!editing?.owner && input.auto_space.checked;
-    values.space_reader=!editing?.owner && scene==="friend" && input.space_reader.checked;
+  if (!editing?.owner) values.proactive = false;
+  if (input.auto_space) {
+    values.auto_space = !!editing?.owner && input.auto_space.checked;
+    values.space_reader = !editing?.owner && scene === "friend" && input.space_reader.checked;
   }
-  if(input.propose_space && editing?.owner) {
-    values.propose_space=input.propose_space.checked;
-    if(values.propose_space && !values.proactive) {
-      if(!editing.options.propose_space) return feedback("先开启空闲后主动问候，才有写草稿的机会。");
-      values.propose_space=false;
-    }
-    if(editing.options.propose_space && !values.propose_space && !confirm("关闭后会清除尚未发布的草稿，确认吗？")) return;
-  }
-  if (input.space) values.space=scene==="friend"?input.space.value:"off";
-  values.sync_card=scene==="group" && input.sync_card.checked;
-  values.ambient=scene==="group" && input.remember.checked && input.ambient.checked;
+  if (input.space) values.space = scene === "friend" ? input.space.value : "off";
+  values.sync_card = scene === "group" && input.sync_card.checked;
+  values.ambient = scene === "group" && input.remember.checked && input.ambient.checked;
   if (readCollaboration) {
     const permissions = readCollaboration();
     if (!permissions) return;
     Object.assign(values, permissions);
   }
-  if (readCollaboration && values.workspace && values.enabled) {
-    const names = [values.workspace, ...values.extra_workspaces];
-    const previous = editing?.options;
-    const allowed = [previous?.workspace, ...(previous?.extra_workspaces || [])];
-    if ((!editing?.enabled || (values.trusted && !previous?.trusted) || names.some(name => !allowed.includes(name))) &&
-        !confirm("确认对这位好友开放所选协作权限？\\n" + names.join("、"))) return;
-  }
-  if (!editing) Object.assign(values,{scene,peer:input.peer.value.trim()});
+  if (!editing) Object.assign(values, { scene, peer: input.peer.value.trim() });
   const submit = form.querySelector(".primary");
   submit.disabled = true;
   const contact = editing, controls = readCollaboration;
@@ -261,17 +269,21 @@ function contacts(data) {
       stats.append(el("small","输入 "+(inputs ?? "—")+" · 输出 "+(outputs ?? "—")+
         (inputs && cached!=null?" · 缓存 "+Math.round(cached/inputs*100)+"%":"")));
     }
-    if (c.owner && c.options.auto_space) card.append(el("small","自主空间活动 · 已开启"));
-    if (c.owner) card.append(el("small",c.options.proactive?"私聊问候 · 已开启":"私聊问候 · 已关闭"),
-      button("私聊问候与空间设置",()=>edit(c,c.scene)));
+    if (c.owner) {
+      const anyActive = !!(c.options.proactive || c.options.auto_space || c.options.propose_space);
+      const details = [c.options.proactive && "私聊问候", c.options.auto_space && "逛空间", c.options.propose_space && "写草稿"].filter(Boolean);
+      card.append(el("small", anyActive ? "自主活动已开启 · " + details.join("、") : "自主活动已关闭"),
+        button("自主活动设置",()=>edit(c,c.scene)));
+    }
     if (!c.owner) {
       const mode = {observe:"仅统计，不回复",glance:"空闲看看，群里不回复"}[c.options.trigger];
       card.append(el("small",(c.scene==="group"?"群聊":"好友") + " · " + (c.enabled ? mode || "可以聊天" : "已暂停")));
       if (c.options.trigger==="glance" && c.observation) card.append(el("small","累计收到 "+c.observation.seen+" 条群消息"));
       if(c.options.trigger==="observe" && c.observation) card.append(el("small",
         "观察累计 "+c.observation.seen+" 条 · 符合参与条件 "+c.observation.interested+" 条"));
-      if (c.scene==="friend" && c.enabled) card.append(el("small", c.options.workspace
-        ? (c.options.trusted ? "可信协作者 · " : "原授权 · ") + [c.options.workspace, ...(c.options.extra_workspaces || [])].join("、") : "仅聊天，未开放电脑任务"));
+      if (c.scene==="friend" && c.enabled) card.append(el("small", c.options.trusted
+        ? "可信协作者 · " + (c.options.workspace ? [c.options.workspace, ...(c.options.extra_workspaces || [])].join("、") : "全开本机与 GitHub")
+        : "普通好友"));
       const tools=el("div",null,"qqActions");
       tools.append(button("编辑",()=>edit(c,c.scene)),button("记忆",()=>showHistory(c)));
       card.append(tools);
@@ -330,7 +342,7 @@ function contacts(data) {
     el("small","最近核对账号 · "+when(data.checked)),el("small","在「日志」里查看最近 30 天的运行情况。"));
 }
 async function refresh(full=false) {
-  if (!sheet.open || document.hidden || $("#qqHealth").hidden) return;
+  if (!sheet.open || document.hidden || !hasQQ) return;
   clearTimeout(timer);
   snapshotRead?.abort();
   const request = snapshotRead = new AbortController();
@@ -394,57 +406,6 @@ function stop() {
   snapshotRead?.abort();
   snapshotRead = timer = null;
 }
-const looksUrl = base+"/looks";
-async function looks() {
-  const target=$("#qqLooks");
-  try {
-    const data=await api(looksUrl);
-    target.replaceChildren();
-    if (data.last) target.append(el("small","上次修改 · "+when(data.last.happened)+" · "+
-      ({accepted:"已提交，资料待核对",confirmed:"文字资料已核对",unknown:"结果待核对"}[data.last.result])+
-      " · 原昵称 "+data.last.previous_name));
-    if(data.last?.previous_signature!=null) target.append(el("small","原签名 · "+(data.last.previous_signature||"空白")));
-    for (const look of data.items) {
-      const card=el("article",null,"qqCard");
-      card.append(el("strong",look.nickname || "沿用昵称"),el("small",look.signature || "沿用签名"),
-        el("small",look.enabled?"允许自动轮换":"仅手动"));
-      if (look.nickname && data.groups?.length) card.append(el("small","同步群名片 · "+data.groups.join("、")));
-      if (look.avatar) {
-        const image = el("img");
-        image.alt="头像预览";
-        image.width=image.height=68;
-        card.append(image);
-        api("/api/attachments/"+look.avatar,{responseType:"blob"}).then(blob=>{
-          const src=URL.createObjectURL(blob);
-          image.onload=image.onerror=()=>URL.revokeObjectURL(src);
-          image.src=src;
-        }).catch(()=>{ image.alt="头像暂不可用"; });
-      }
-      async function change(remove) {
-        if (!confirm(remove?"移除这套方案？":"确认将这套资料应用到当前 QQ 小号？")) return;
-        try {
-          await api(looksUrl+"/"+look.id+(remove?"":"/apply"),{method:remove?"DELETE":"POST"});
-          await looks();
-        } catch(e) {feedback(e.message);}
-      }
-      const actions=el("div",null,"qqActions");
-      actions.append(button("移除",()=>change(true)),button("应用",()=>change(false)));
-      card.append(actions);
-      target.append(card);
-    }
-  } catch(e) {feedback(e.message);}
-}
-$("#qqLookForm").onsubmit=async event=>{
-  event.preventDefault();
-  const form=event.currentTarget, data=new FormData(form);
-  if (!data.get("avatar")?.name) data.delete("avatar");
-  try {
-    await api(looksUrl,{method:"POST",body:data});
-    form.reset();
-    await looks();
-    feedback("已保存方案");
-  } catch(e) {feedback(e.message);}
-};
 // An already-open PWA may still have the previous shell after a worker update.
 import { stickerShelf } from "./stickers.js?v=151";
 if($("#qqStickers")) stickerShelf(feedback);
@@ -456,7 +417,8 @@ function rhythm(data) {
   const o=ownerContact?.options;
   $("#qqSchedule").disabled=!o;
   const hours=o?.start===0 && o?.end===24?"全天":(o?.start??9)+" 点到 "+(o?.end??21)+" 点";
-  $("#qqRhythm").textContent=o ? hours+" · "+(o.proactive?"空闲 "+o.idle+" 分钟后可以问候"+(o.wait_reply?"，等我回复":"，不用等我回复"):"私聊问候已关")+" · 空间活动"+(o.auto_space?"已开":"已关"):"主号未绑定";
+  const anyActive = !!(o?.proactive || o?.auto_space || o?.propose_space);
+  $("#qqRhythm").textContent=o ? (anyActive ? hours+" · "+(o.proactive?"空闲 "+o.idle+" 分钟后可问候":"不发私聊问候")+" · "+(o.auto_space?"会逛空间":"不逛空间") : "自主活动已关闭"):"主号未绑定";
   const usage=data.space_usage||{};
   $("#qqSpaceCount").textContent="今天活动 "+(usage.attempts||0)+" 次 · 互动 "+(usage.interactions||0)+" 次 · 发帖 "+(usage.writes||0)+" 条";
 }
@@ -516,34 +478,39 @@ tasks.ontoggle = readTasks;
 $("#refreshTasks").onclick = readTasks;
 
 const hasQQ = $("#openChannels").dataset.qq !== "false";
-const tabs = hasQQ ? ["联系人","日志","账号"] : ["日志"];
+const tabs = hasQQ ? ["联系人", "渠道设置", "空间", "日志"] : ["联系人", "渠道设置", "日志"];
 if (hasQQ && $("#qqSpace")) {
-  $("#qqSpaceRefresh").onclick=()=>showSpace();
-  tabs.push("空间");
+  $("#qqSpaceRefresh").onclick = () => showSpace();
 }
-if(hasQQ && controls) tabs.push("偏好");
-const botList=$("#botList");
-if(botList) {
-  tabs.push("TG/DC");
-  $("#refreshBots").onclick=()=>showBots(botList);
+const botList = $("#botList");
+if (botList) {
+  $("#refreshBots").onclick = () => showBots(botList);
 }
-const select = panel(sheet,tabs,name=>{
-  $("#qqHealth").hidden=name==="TG/DC" || name==="日志";
-  $("#qqFeedback").hidden=name==="TG/DC";
-  if(name==="日志" || name==="TG/DC") {
+if (!hasQQ) {
+  for (const id of ["#qqHealth", "#qqAccount", "#qqControls", "#qqStickers", "#qqPeers", "#qqAdd", "#qqGroup"]) {
+    const node = $(id);
+    if (node) node.hidden = true;
+  }
+}
+const select = panel(sheet, tabs, name => {
+  if (name === "日志") {
     stop();
-    if (name==="日志") startConsole();
-    else showBots(botList);
+    startConsole();
   } else {
     stopConsole();
-    botList?.replaceChildren();
-    if (!timer && !snapshotRead) refresh(true);
+    if (hasQQ && !timer && !snapshotRead) refresh(true);
   }
-  if(name==="偏好") loadPreferences();
-  if (name!=="联系人") closeDirectory();
-  if (name==="空间") showSpace();
+  if (name === "联系人") {
+    showPeople(document.getElementById("peopleList"));
+  } else {
+    closeDirectory();
+  }
+  if (name === "渠道设置") {
+    if (hasQQ) loadPreferences();
+    if (botList) showBots(botList);
+  }
+  if (name === "空间") showSpace();
   else clearSpace();
-  if (name==="账号") looks();
 });
 $("#closeChannels").onclick = () => sheet.close();
 sheet.addEventListener("close",()=>{

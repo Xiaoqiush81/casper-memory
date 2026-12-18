@@ -107,9 +107,9 @@ def github_env():
 
 
 def github_git(path, *args, timeout=30):
-    # Keep preconfigured local projects on their existing Git credential helper.
+    # Use gh auth credential helper for GitHub clones, owner@repo checkouts, or explicit GitHub HTTPS URLs.
     helper = ()
-    if args[0] == "clone" or "@" in path.name:
+    if args[0] == "clone" or "@" in path.name or any(isinstance(a, str) and a.startswith("https://github.com/") for a in args):
         helper = ("-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential")
     git(path, "-c", "http.version=HTTP/1.1", *helper, *args, env=github_env(), timeout=timeout)
 

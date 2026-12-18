@@ -16,7 +16,7 @@ from websockets.exceptions import WebSocketException
 from . import qq_background, qq_media
 from .db import database
 from .plugins import enabled_plugins, group_glance
-from .qq_delivery import deliver, result, send_part, status, verify_account
+from .qq_delivery import deliver, result, send_part, status, verify_account, wants_sources
 from .services import channel_tasks, contacts, guest_chat, turn_metrics
 from .services.activity import policy as activity_policy
 from .services.channel_events import group_key
@@ -562,7 +562,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         failure = "unknown"
         if not await deliver(
             client, binding, turn, key, trace, lambda db: current(db, "sending"),
-            isolated_file=isolated_file,
+            isolated_file=isolated_file, keep_sources=wants_sources(text),
         ):
             mark("failed")
             return

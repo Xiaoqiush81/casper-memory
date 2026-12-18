@@ -821,19 +821,21 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqFaceList { display:grid; gap:10px; }
 #qqFaceList img { object-fit:contain; justify-self:center; }
 #channelSheet .botForm { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
-#channelSheet .botForm label { justify-content:space-between; flex-wrap:wrap; }
-#channelSheet .botForm input:not([type=checkbox]) { max-width:100%; padding:10px; }
-#channelSheet .botForm input[type=number] { width:6em; }
+#channelSheet .botForm label { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:nowrap; }
+#channelSheet .botForm input:not([type=checkbox]) { max-width:100%; min-width:0; padding:10px; }
+#channelSheet .botForm input[type=number] { width:6em; flex:none; text-align:center; }
+#channelSheet .botForm .choice-field { width:58%; min-width:0; }
 #channelSheet .botForm a { color:inherit; text-align:center; padding:12px; }
 #channelSheet [hidden] { display:none; }
 #qqControls fieldset { margin:0; padding:0; border:none; display:grid; gap:12px; min-width:0; }
-#qqControls input[type=number] { width:6em; margin-inline-start:auto; text-align:center; }
+#qqControls input[type=number] { width:6em; flex:none; margin-inline-start:auto; text-align:center; }
+#qqControls .choice-field { width:58%; min-width:0; }
 #channelSheet .panel-tabs button { padding-inline:2px; white-space:nowrap; }
-#channelSheet small { line-height:1.55; }
+#channelSheet small { line-height:1.55; color:var(--muted); }
 #channelSheet details[open] > summary { font-weight:600; }
 #channelSheet .sheet-items { padding-bottom:max(20px,env(safe-area-inset-bottom)); }
 #channelSheet :is(input,select) { min-width:0; }
-.qqActions,.logSearch,.logBar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:center; }
+.qqActions,.logSearch,.logBar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:stretch; }
 #qqFilters { display:grid; gap:8px; min-width:0; }
 .logSearch { grid-template-columns:minmax(0,1fr) auto; }
 .logBar { grid-template-columns:minmax(0,1fr) auto auto; }
@@ -881,14 +883,20 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 #qqSpace blockquote { margin:6px 0 0 12px; font-size:.93em; }
 #channelSheet summary { cursor:pointer; padding:6px 0; }
 #channelSheet pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; font-size:.92em; user-select:text; }
-#channelSheet label { display:flex; gap:8px; align-items:center; }
+#channelSheet label { display:flex; gap:10px; align-items:center; justify-content:space-between; }
+#channelSheet label:has(> input[type=checkbox]) { flex-wrap:nowrap; min-height:36px; line-height:1.45; cursor:pointer; }
+#channelSheet label:has(> input[type=checkbox]) > input[type=checkbox] { order:1; flex:none; margin:0; accent-color:var(--teal); }
+#channelSheet .collaboration .projectList label:has(> input[type=checkbox]) { justify-content:flex-start; }
+#channelSheet .collaboration .projectList label:has(> input[type=checkbox]) > input[type=checkbox] { order:0; }
 #qqHealth .qqActions { margin-top:10px; }
 #qqHealth .qqActions button:only-child { grid-column:1/-1; }
 #qqHealth small { display:block; margin-top:6px; }
 
-#qqEdit label { justify-content:space-between; flex-wrap:wrap; }
-#qqEdit :is(input:not([type=checkbox]),textarea) { width:70%; min-height:44px; border-radius:14px; padding:8px 12px; }
+#qqEdit label { justify-content:space-between; flex-wrap:nowrap; gap:10px; }
+#qqEdit :is(input:not([type=checkbox]),textarea,.choice-field) { width:62%; min-width:0; }
+#qqEdit :is(input:not([type=checkbox]),textarea) { min-height:44px; border-radius:14px; padding:8px 12px; }
 #qqEdit details > label { margin-block:10px; }
+#qqEdit details > button, #qqControls .qqCard > button, #channelSheet .botForm > button { width:100%; min-height:42px; }
 #qqHistory summary { padding:10px 0; cursor:pointer; white-space:pre-wrap; }
 #qqHistory textarea { width:100%; margin:8px 0; font-size:16px; }
 #qqHistory p, .personHistory p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -896,9 +904,6 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(6px); 
 .personHistory article { padding-block:10px; border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent); }
 .botForm details > summary { padding:10px 0; cursor:pointer; }
 
-#qqLookForm input:not([type=checkbox]) { max-width:100%; min-height:44px; padding:8px 12px; border-radius:14px; }
-#qqLooks { display:grid; gap:10px; }
-#qqLooks img { object-fit:cover; border-radius:50%; }
 #channelSheet #qqFeedback:not(:empty) { position:sticky; bottom:0; padding:12px; background:var(--panel,Canvas); border-radius:16px; }
 
 
