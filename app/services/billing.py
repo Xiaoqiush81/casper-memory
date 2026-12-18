@@ -41,6 +41,17 @@ def estimate_saved_cost(cached_tokens: int, rates: tuple[float, float, float] | 
     return None if rates is None else max(0.0, max(0, cached_tokens) * (rates[0] - rates[1]) / 1_000_000)
 
 
+def reply_fields(reply) -> tuple[str, str, int, int, int]:
+    """Unpack provider/model/token counts from a ProviderReply for record_usage."""
+    return (
+        reply.provider,
+        reply.model,
+        reply.input_tokens,
+        reply.output_tokens,
+        reply.cached_input_tokens,
+    )
+
+
 def record_usage(
     conversation_id: str | None,
     provider: str,

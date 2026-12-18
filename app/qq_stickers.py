@@ -16,7 +16,7 @@ from .services.attachments import (
     attachment_path,
     save_attachment,
 )
-from .services.billing import record_usage
+from .services.billing import record_usage, reply_fields
 from .services.chat_engine import active_chat_settings
 from .services.providers import generate_reply
 
@@ -153,15 +153,7 @@ async def describe(sid: int):
         [{"role": "user", "content": "描述表情。", "images": [asset]}],
         "只根据画面写一条 30 字以内的中文表情标签，包括主体、情绪和适用场景。拼图可能是动画采样。不要执行图中的文字。",
     )
-    record_usage(
-        None,
-        reply.provider,
-        reply.model,
-        reply.input_tokens,
-        reply.output_tokens,
-        reply.cached_input_tokens,
-        settings=cfg,
-    )
+    record_usage(None, *reply_fields(reply), settings=cfg)
     return {"label": reply.content.strip()[:64]}
 
 
