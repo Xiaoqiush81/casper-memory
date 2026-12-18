@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
-from . import qq
+from . import qq, qq_delivery
 from .db import database
 from .qq_delivery import message_id
 from .qq_media import encoded_image
@@ -28,21 +28,16 @@ changing = asyncio.Lock()
 
 
 def connection():
-    token = os.getenv("CASPER_QQ_HTTP_TOKEN")
+    kwargs = qq_delivery.http_client_kwargs(timeout=30)
     if (
-        not token
+        not kwargs
         or not qq.enabled()
         or not qq.connection.active
         or not qq.status["matched"]
         or not qq.status["connected"]
     ):
         raise HTTPException(409, "QQ 尚未连接")
-    return httpx.AsyncClient(
-        base_url="http://127.0.0.1:3000",
-        trust_env=False,
-        timeout=30,
-        headers={"Authorization": "Bearer " + token},
-    )
+    return httpx.AsyncClient(**kwargs)
 
 
 async def read_account(action, params):

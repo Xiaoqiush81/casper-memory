@@ -1491,7 +1491,7 @@ def test_daily_opportunities_and_skip_anchor(binding, monkeypatch):
 
 
 def test_qq_plain_bubbles(binding, monkeypatch):
-    from app import qq_delivery
+    from app import qq_account, qq_delivery
     from types import SimpleNamespace
 
     pauses = []
@@ -1824,3 +1824,67 @@ def test_qq_guest_task_upload_is_separate_from_manual_files(binding, tmp_path, m
     contacts.upsert(binding.account, cfg.model_copy(update={"deliverables": False, "trusted":False}), sid)
     with pytest.raises(HTTPException):
         qq_account.upload_target(binding, sid, False, task=True)
+
+
+def test_http_client_config_ports_tokens_and_mismatch(binding, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app import qq_account, qq_delivery
+
+    monkeypatch.setattr(qq, "owner", lambda: binding)
+    monkeypatch.setenv("CASPER_QQ_ENABLED", "1")
+    monkeypatch.setattr(qq.connection, "task", SimpleNamespace(done=lambda: False))
+    monkeypatch.setitem(qq.status, "connected", True)
+    monkeypatch.setitem(qq.status, "matched", True)
+
+    # Whitespace-only token is rejected consistently.
+    monkeypatch.setenv("CASPER_QQ_HTTP_TOKEN", "   \t  ")
+    assert qq_delivery.http_client_kwargs() is None
+    with pytest.raises(HTTPException):
+        qq_account.connection()
+
+    # Token whitespace is stripped; default port 3000 and custom port both match between listener & manual client.
+    monkeypatch.setenv("CASPER_QQ_HTTP_TOKEN", "  tok-123  ")
+    monkeypatch.delenv("CASPER_QQ_HTTP_PORT", raising=False)
+    default_client = qq_account.connection()
+    assert str(default_client.base_url) == "http://127.0.0.1:3000"
+    assert default_client.headers["Authorization"] == "Bearer tok-123"
+    asyncio.run(default_client.aclose())
+
+    seen = []
+    login_user = {"id": int(binding.account)}
+
+    async def serve(reader, writer):
+        req = (await reader.read(4096)).decode("utf-8", "replace")
+        seen.append(req)
+        payload = json.dumps({"status": "ok", "retcode": 0, "data": {"user_id": login_user["id"]}}).encode()
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            + payload
+        )
+        await writer.drain()
+        writer.close()
+
+    async def check():
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            async with qq_delivery.http_client(port) as listener_client:
+                assert str(listener_client.base_url) == f"http://127.0.0.1:{port}"
+                manual = qq_account.connection()
+                assert str(manual.base_url) == f"http://127.0.0.1:{port}"
+                assert manual.headers["Authorization"] == "Bearer tok-123"
+                await manual.aclose()
+                data = await qq_account.read_account("get_friend_list", {})
+                assert data["user_id"] == int(binding.account)
+                login_user["id"] = 99999
+                with pytest.raises(HTTPException) as exc:
+                    await qq_account.read_account("get_friend_list", {})
+                assert exc.value.status_code == 502
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(check())
+    assert any("authorization: bearer tok-123" in r.lower() for r in seen)

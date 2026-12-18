@@ -1,14 +1,61 @@
 """OneBot delivery: check the account and acknowledge only what made it onto the wire."""
 
 import asyncio
+from contextlib import asynccontextmanager
+import os
 import re
 import time
+
+import httpx
 
 from .db import database
 from .services import contacts
 from .services.channel_delivery import deliver_reply
 
 status = {"connected": False, "checked": None, "matched": None}
+_http_port: int | None = None
+
+
+def http_port(port: int | None = None) -> int:
+    if port is not None:
+        return port
+    if _http_port is not None:
+        return _http_port
+    return int(os.getenv("CASPER_QQ_HTTP_PORT", "3000").strip() or "3000")
+
+
+def set_http_port(port: int | None) -> int | None:
+    global _http_port
+    previous, _http_port = _http_port, port
+    return previous
+
+
+def http_client_kwargs(port: int | None = None, *, timeout: float | None = None) -> dict | None:
+    token = os.getenv("CASPER_QQ_HTTP_TOKEN", "").strip()
+    if not token:
+        return None
+    kwargs = {
+        "base_url": f"http://127.0.0.1:{http_port(port)}",
+        "trust_env": False,
+        "headers": {"Authorization": "Bearer " + token},
+    }
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    return kwargs
+
+
+@asynccontextmanager
+async def http_client(port: int | None = None):
+    resolved = http_port(port)
+    kwargs = http_client_kwargs(resolved)
+    if not kwargs:
+        raise ValueError("Missing QQ HTTP token")
+    previous = set_http_port(resolved)
+    try:
+        async with httpx.AsyncClient(**kwargs) as client:
+            yield client
+    finally:
+        set_http_port(previous)
 
 
 def result(response):

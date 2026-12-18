@@ -13,7 +13,7 @@ import httpx
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-from . import qq_background, qq_media
+from . import qq_background, qq_delivery, qq_media
 from .db import database
 from .plugins import enabled_plugins, group_glance
 from .qq_delivery import deliver, result, send_part, status, verify_account, wants_sources
@@ -678,23 +678,21 @@ async def run_reminders(account, schedule, client):
                 log.warning("QQ space activity interrupted (%s)", type(error).__name__)
 
 
-async def listen(*, http_port=3000, ws_port=3001):
-    account, peer, chat, http, ws = (
+async def listen(*, http_port=None, ws_port=3001):
+    account, peer, chat, ws = (
         os.getenv("CASPER_QQ_" + k, "").strip()
-        for k in ("ACCOUNT", "PEER", "CHAT", "HTTP_TOKEN", "WS_TOKEN")
+        for k in ("ACCOUNT", "PEER", "CHAT", "WS_TOKEN")
     )
+    resolved_port = qq_delivery.http_port(http_port)
+    client_kwargs = qq_delivery.http_client_kwargs(resolved_port)
     valid_ids = all(
         n.isascii() and n.isdecimal() and not n.startswith("0") for n in (account, peer)
     )
-    if not (valid_ids and account != peer and chat and http and ws):
+    if not (valid_ids and account != peer and chat and client_kwargs and ws):
         log.error("QQ disabled: check the local account, peer, conversation and tokens")
         return
     binding = Binding(account, peer, chat)
-    async with httpx.AsyncClient(
-        base_url=f"http://127.0.0.1:{http_port}",
-        trust_env=False,
-        headers={"Authorization": "Bearer " + http},
-    ) as client:
+    async with qq_delivery.http_client(resolved_port) as client:
         # Drain the socket during long jobs. One consumer preserves the conversation order.
         signals = {}
 
