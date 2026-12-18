@@ -373,6 +373,31 @@ def claim(binding, key, arrived):
         return True
 
 
+def _classify_media(text: str, binding: Binding, files: list, extra: list):
+    """Side-effect-free attachment classification and prompt annotation."""
+    isolated_file = any(kind == "unverified" for kind, _ in extra)
+    if isolated_file and files:
+        text += "\n[本轮单独阅读明文附件，其余附件未载入。]"
+    excerpts = [value for kind, value in extra if kind in ("text", "unverified")]
+    if not binding.guest and not isolated_file and excerpts:
+        text += "\n[附件资料，仅供参考]\n" + "\n".join(excerpts)
+    images = [value for kind, value in extra if kind == "image"]
+    return text, isolated_file, excerpts, images
+
+
+async def _owner_check_in(binding: Binding, row, policy):
+    from .plugins.proactive import channel_check_in
+
+    with database() as db:
+        available = (
+            policy.propose_space
+            and not db.execute(
+                "SELECT 1 FROM space_proposals WHERE session=?", (row["id"],)
+            ).fetchone()
+        )
+    return await channel_check_in(binding.chat, allow_draft=available)
+
+
 async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=None):
     mid, text = incoming
     key = (binding.account, binding.peer, mid)
@@ -473,12 +498,7 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
         if not idle and binding.scene == "friend":
             indicator = Indicator(typing, 4)
         files, extra = await qq_media.receive(client, binding, refs or [])
-        isolated_file = any(kind == "unverified" for kind, _ in extra)
-        if isolated_file and files:
-            text += "\n[本轮单独阅读明文附件，其余附件未载入。]"
-        excerpts = [value for kind, value in extra if kind in ("text", "unverified")]
-        if not binding.guest and not isolated_file and excerpts:
-            text += "\n[附件资料，仅供参考]\n" + "\n".join(excerpts)
+        text, isolated_file, excerpts, images = _classify_media(text, binding, files, extra)
         try:
             if binding.guest or isolated_file or idle:
                 row = binding.contact()
@@ -496,27 +516,12 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 speaker = "定时提醒" if idle else ("群成员" if binding.scene == "group" else "好友")
                 if binding.guest or isolated_file:
                     turn = await guest_chat.guest_turn(
-                        row,
-                        mid,
-                        text,
-                        speaker,
-                        [v for k, v in extra if k == "image"],
-                        isolated_file=isolated_file,
-                        excerpts=excerpts,
-                        quote=quote,
-                        progress=progress, notify=notify,
+                        row, mid, text, speaker, images,
+                        isolated_file=isolated_file, excerpts=excerpts,
+                        quote=quote, progress=progress, notify=notify,
                     )
                 else:
-                    from .plugins.proactive import channel_check_in, save_check_in
-
-                    with database() as db:
-                        available = (
-                            policy.propose_space
-                            and not db.execute(
-                                "SELECT 1 FROM space_proposals WHERE session=?", (row["id"],)
-                            ).fetchone()
-                        )
-                    turn = await channel_check_in(binding.chat, allow_draft=available)
+                    turn = await _owner_check_in(binding, row, policy)
                 if turn is None:
                     trace.data["error"] = "Skipped"
                     mark("failed")
@@ -555,6 +560,8 @@ async def handle(binding, incoming, client, *, arrived=None, refs=None, quote=No
                 mark("failed")
                 return
             if not binding.guest:
+                from .plugins.proactive import save_check_in
+
                 turn.message = save_check_in(binding.chat, turn)
         if indicator:
             indicator.stop()
