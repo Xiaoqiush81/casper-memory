@@ -18,6 +18,7 @@ from . import channel_tasks
 from .channel_events import Origin
 from .activity import Activity, recent_web_greeting
 from .context_budget import estimate_tokens, reference_budget
+from .memory import contains_token, direct_token_match, identity_names
 
 
 class Collaboration(BaseModel):
@@ -224,89 +225,132 @@ def unregister(db, row):
 
 
 def match_contact_name(name: str, alias: str, note: str = "") -> int:
-    """Return 2 on case-insensitive alias match, 1 on background/alias token match, else 0."""
+    """Score match strength: 3 exact alias, 2 direct identity in alias/note, 1 indirect mention, 0 none."""
     needle = (name or "").strip().lower()
     if not needle:
         return 0
-    alias_low = (alias or "").strip().lower()
-    if alias_low == needle:
-        return 2
+    alias_clean = (alias or "").strip()
+    if alias_clean.lower() == needle:
+        return 3
     if len(needle) < 2:
         return 0
-    haystack = f"{alias_low} {(note or '').lower()}"
-    if needle.isascii():
-        return 1 if re.search(rf"(?<![a-z0-9_]){re.escape(needle)}(?![a-z0-9_])", haystack) else 0
-    return 1 if needle in haystack else 0
+    if direct_token_match(alias_clean, needle) or direct_token_match(note or "", needle):
+        return 2
+    if contains_token(f"{alias_clean} {note or ''}", needle):
+        return 1
+    return 0
 
 
-def resolve_contact(db, account: str, name: str, *, exclude_chat: str | None = None):
-    """Resolve an enabled contact uniquely by case-insensitive alias or background note."""
+def rank_people(name: str, items: list[tuple]) -> tuple[int, list]:
+    """Rank (key, aliases, note) candidates using unified 3-tier identity scoring."""
+    best = 0
+    winners = []
+    for key, aliases, note in items:
+        score = max((match_contact_name(name, a, note) for a in (aliases or [""])), default=0)
+        if score > best:
+            best = score
+            winners = [key]
+        elif score > 0 and score == best:
+            winners.append(key)
+    return best, winners
+
+
+def resolve_contacts(db, account: str, name: str, *, exclude_chat: str | None = None) -> tuple[int, list]:
+    """Return (best_score, rows) for enabled contacts matching name."""
     sql = "SELECT * FROM channel_sessions WHERE account = ? AND enabled"
     params: list = [account]
     if exclude_chat:
         sql += " AND chat <> ?"
         params.append(exclude_chat)
     rows = db.execute(sql, params).fetchall()
-    exact = [r for r in rows if match_contact_name(name, r["alias"]) == 2]
-    if exact:
-        return exact[0] if len(exact) == 1 else None
-    fuzzy = [r for r in rows if match_contact_name(name, r["alias"], r["note"]) >= 1]
-    return fuzzy[0] if len(fuzzy) == 1 else None
+    return rank_people(name, [(row, [row["alias"]], row["note"] or "") for row in rows])
+
+
+def resolve_contact(db, account: str, name: str, *, exclude_chat: str | None = None):
+    """Resolve an enabled contact uniquely on exact alias or direct identity (never indirect mention)."""
+    score, rows = resolve_contacts(db, account, name, exclude_chat=exclude_chat)
+    return rows[0] if score >= 2 and len(rows) == 1 else None
+
+
+def format_contact_candidates(rows, *, limit: int = 6) -> str:
+    parts = []
+    for row in rows[:limit]:
+        note = (row["note"] or "").strip()
+        parts.append(f"{row['alias']}（{note[:60]}）" if note else row["alias"])
+    return "、".join(parts)
+
+
+def _enabled_contacts(db, *, limit: int | None = None, offset: int = 0):
+    qq_owner_chat = os.getenv("CASPER_QQ_CHAT", "").strip()
+    sql = """SELECT s.account, s.scene, s.alias, s.note
+             FROM channel_sessions s
+             LEFT JOIN conversations c ON c.id = s.chat
+             WHERE s.enabled AND trim(s.alias) != '' AND s.chat <> ?
+               AND s.id NOT IN (SELECT owner_session FROM bot_links WHERE owner_session IS NOT NULL)
+             ORDER BY coalesce(c.created_at, 0) ASC, s.id ASC"""
+    params: list = [qq_owner_chat]
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
+    elif offset:
+        sql += " LIMIT -1 OFFSET ?"
+        params.append(offset)
+    return db.execute(sql, params).fetchall()
+
+
+def _format_contact_line(row) -> str:
+    kind = row["account"].partition(":")[0].upper() if ":" in row["account"] else "QQ"
+    scene = "群聊" if row["scene"] == "group" else "好友"
+    note = f"：{row['note']}" if row["note"] else ""
+    return f"- {row['alias']}（{kind} {scene}）{note}"
 
 
 def owner_directory_context(db, *, limit: int = 30) -> str:
-    """Compact read-only directory of enabled external contacts for owner chats."""
-    qq_owner_chat = os.getenv("CASPER_QQ_CHAT", "").strip()
-    rows = db.execute(
-        """SELECT account, scene, alias, note FROM channel_sessions
-           WHERE enabled AND trim(alias) != '' AND chat <> ?
-             AND id NOT IN (SELECT owner_session FROM bot_links WHERE owner_session IS NOT NULL)
-           ORDER BY id ASC LIMIT ?""",
-        (qq_owner_chat, limit),
-    ).fetchall()
+    """Compact cache-stable directory of enabled external contacts for owner chats."""
+    rows = _enabled_contacts(db, limit=limit + 1)
     if not rows:
         return ""
-    lines = ["已登记联系人目录（仅作认人背景参考；发消息或空间互动时 target 填备注或唯一别名）："]
-    for row in rows:
-        kind = row["account"].partition(":")[0].upper() if ":" in row["account"] else "QQ"
-        scene = "群聊" if row["scene"] == "group" else "好友"
-        note = f"：{row['note']}" if row["note"] else ""
-        lines.append(f"- {row['alias']}（{kind} {scene}）{note}")
+    has_more = len(rows) > limit
+    lines = ["已登记联系人目录（仅作认人背景参考；发消息或空间互动时 target 填备注或唯一可识别称呼）："]
+    lines.extend(_format_contact_line(row) for row in rows[:limit])
+    if has_more:
+        lines.append("（更多已登记联系人会在本轮提及相关称呼或背景时按需补充）")
     return "\n".join(lines)
 
 
+def matched_contacts_context(db, query: str, *, skip: int = 30, limit: int = 8) -> str:
+    """Dynamically supply contacts beyond the stable directory cap when mentioned in the current query."""
+    if not query:
+        return ""
+    overflow = _enabled_contacts(db, offset=skip)
+    if not overflow:
+        return ""
+    matched = []
+    for row in overflow:
+        names = identity_names(row["alias"], row["note"] or "")
+        if any(contains_token(query, n) for n in names):
+            matched.append(row)
+            if len(matched) >= limit:
+                break
+    if not matched:
+        return ""
+    return "\n".join(["与本轮相关的更多已登记联系人：", *(_format_contact_line(r) for r in matched)])
+
+
 def contact_aliases_for_query(db, query: str) -> list[str]:
-    """Expand a query mentioning a contact's alias or background name to link its alias/names."""
+    """Expand a query mentioning any enabled contact's alias or direct identity to link all its names."""
     if not query:
         return []
-    qq_owner_chat = os.getenv("CASPER_QQ_CHAT", "").strip()
-    rows = db.execute(
-        """SELECT alias, note FROM channel_sessions
-           WHERE enabled AND trim(alias) != '' AND chat <> ?
-             AND id NOT IN (SELECT owner_session FROM bot_links WHERE owner_session IS NOT NULL)
-           LIMIT 50""",
-        (qq_owner_chat,),
-    ).fetchall()
     extras: list[str] = []
-    lowered = query.lower()
-    for row in rows:
-        alias = row["alias"].strip()
-        note = row["note"] or ""
-        matched_alias = match_contact_name(alias, query) > 0
-        matched_note = any(
-            len(tok) >= 2 and (
-                re.search(rf"(?<![a-z0-9_]){re.escape(tok.lower())}(?![a-z0-9_])", lowered)
-                if tok.isascii() else tok.lower() in lowered
-            )
-            for tok in re.findall(r"[A-Za-z][A-Za-z0-9_-]{1,24}|[\u4e00-\u9fff]{2,6}", note)
-        )
-        if matched_note and not matched_alias:
-            extras.append(alias)
-        elif matched_alias and note:
-            for tok in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,24}", note)[:2]:
-                if tok.lower() not in lowered:
-                    extras.append(tok)
-    return list(dict.fromkeys(extras))[:3]
+    for row in _enabled_contacts(db):
+        names = identity_names(row["alias"], row["note"] or "")
+        if not names:
+            continue
+        if any(contains_token(query, name) for name in names):
+            for name in names:
+                if not contains_token(query, name):
+                    extras.append(name)
+    return list(dict.fromkeys(extras))[:6]
 
 
 def settings(db, account, scene, peer):

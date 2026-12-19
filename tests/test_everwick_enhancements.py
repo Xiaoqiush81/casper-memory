@@ -137,17 +137,28 @@ def test_p1_p2_compaction_hybrid_recall_and_reflection(env, monkeypatch):
 
 
 def test_people_contact_resolution_triggers_and_memory_tools(env, monkeypatch):
+    from fastapi import HTTPException
     from app import qq, qq_account
-    from app.plugins import memory_tools, qq_actions
+    from app.plugins import actions, memory_tools, qq_actions
     from app.plugins.space_tools import Space
-    from app.services import contacts, turn_context
+    from app.services import contacts, memory_extraction, turn_context
 
     owner_chat = create_conversation("主号")["id"]
+    msg_id = append_user_message(owner_chat, "以后跟 Peter 聊天互动的时候要纯英交流")["id"]
     binding = qq.Binding("10001", "10002", owner_chat)
     monkeypatch.setenv("CASPER_QQ_CHAT", owner_chat)
     monkeypatch.setattr(qq, "owner", lambda: binding)
 
-    # Register friend "Spidy" with Peter Parker in background note.
+    # 1) Indirect mention alone ("Peter 的搭档") must NOT match "Peter".
+    contacts.upsert("10001", contacts.NewContact(
+        scene="friend", peer="20002", alias="Miles", note="也是 Peter 的搭档", enabled=True,
+    ))
+    with database() as db:
+        assert qq_actions.contact(db, binding, "Peter") is None
+        score, cands = contacts.resolve_contacts(db, "10001", "Peter", exclude_chat=owner_chat)
+        assert score == 1 and [r["alias"] for r in cands] == ["Miles"]
+
+    # 2) Direct identity ("Spidy" -> "他是 Peter Parker，是朋友的 agent") beats indirect mention ("Miles").
     contacts.upsert("10001", contacts.NewContact(
         scene="friend", peer="20001", alias="Spidy", note="他是 Peter Parker，是朋友的 agent", enabled=True,
     ))
@@ -158,62 +169,190 @@ def test_people_contact_resolution_triggers_and_memory_tools(env, monkeypatch):
         sys_ctx = turn_context.build_system_context(db, [], "")
         assert "Spidy" in sys_ctx and "Peter Parker" in sys_ctx
         assert "Spidy" in contacts.contact_aliases_for_query(db, "以后跟 Peter 聊天用纯英文")
+        assert "Miles" not in contacts.contact_aliases_for_query(db, "Peter 是谁")
+        assert "Peter" in contacts.contact_aliases_for_query(db, "给 spidy 发个早安")
 
-    # Space.peer also resolves case-insensitively and via background note.
-    monkeypatch.setattr(
-        qq_account, "read_account",
-        lambda action, params: asyncio.sleep(0, result=[{"user_id": 20001, "remark": "Spidy", "nickname": "Web"}]),
+    # 3) Triggerless existing memory bridges owner query, guest chat, and Qzone interaction without leaking private facts.
+    memory.create_memory({
+        "title": "Peter沟通习惯", "content": "以后跟 Peter 聊天互动的时候要纯英交流", "kind": "fact",
+        "status": "active", "importance": 3, "confidence": 0.9, "triggers": "",
+    })
+    memory.create_memory({
+        "title": "主人私密备忘", "content": "银行卡密码在书桌抽屉，绝不对外透露", "kind": "fact",
+        "status": "active", "importance": 4, "confidence": 0.9, "triggers": "",
+    })
+    ctx = turn_context.prepare_context(
+        owner_chat, "帮我给 spidy 发个消息打招呼",
+        [{"id": msg_id, "role": "user", "content": "帮我给 spidy 发个消息打招呼"}], [], [], env,
     )
+    assert any("纯英交流" in m["content"] for m in ctx.memories)
+    with database() as db:
+        spidy_rules = memory.contact_interaction_rules(db, "Spidy", "他是 Peter Parker，是朋友的 agent")
+        miles_rules = memory.contact_interaction_rules(db, "Miles", "也是 Peter 的搭档")
+    assert "纯英交流" in spidy_rules and "银行卡密码" not in spidy_rules
+    assert "纯英交流" not in miles_rules
+
+    # 4) Space.peer shares unified scoring and attaches contact interaction rules on Qzone read/detail.
+    async def fake_qzone(action, params):
+        if action == "get_friend_list":
+            return [
+                {"user_id": 20001, "remark": "Spidy", "nickname": "Web"},
+                {"user_id": 20002, "remark": "Miles", "nickname": "Brooklyn"},
+            ]
+        if action == "get_qzone_msg_list":
+            return {"total": 1, "msglist": [{"tid": "t1", "uin": 20001, "nickname": "Web", "content": "Day one on QQ", "time": "2026-12-19", "images": [], "comment_num": 0}]}
+        if action == "get_qzone_msg_detail":
+            return {"tid": "t1", "content": "Day one on QQ", "comments": [], "comment_num": 0}
+        raise AssertionError(action)
+
+    monkeypatch.setattr(qq_account, "read_account", fake_qzone)
     space_tool = Space(binding, lambda db: True, ())
     assert asyncio.run(space_tool.peer("spidy")) == "20001"
     assert asyncio.run(space_tool.peer("Peter")) == "20001"
+    page_data, _ = asyncio.run(space_tool.page("说说", {"target": "Peter"}, None))
+    assert "纯英交流" in page_data.get("相处约定", "") and "银行卡密码" not in page_data.get("相处约定", "")
+    detail_data, _ = asyncio.run(space_tool.detail({"post": page_data["最近说说"][0]["post"]}, None))
+    assert "纯英交流" in detail_data.get("相处约定", "")
 
-    # Ambiguous background name refuses guessing, while exact alias still wins.
+    # 5) Two genuine direct matches ("Spidy" + "Pete") surface candidates instead of guessing; exact alias still wins.
     contacts.upsert("10001", contacts.NewContact(
-        scene="friend", peer="20002", alias="Miles", note="也是 Peter 的搭档", enabled=True,
+        scene="friend", peer="20003", alias="Pete", note="真名 Peter，大学同学", enabled=True,
     ))
     with database() as db:
         assert qq_actions.contact(db, binding, "Peter") is None
+        score, cands = contacts.resolve_contacts(db, "10001", "Peter", exclude_chat=owner_chat)
+        assert score == 2 and {r["alias"] for r in cands} == {"Spidy", "Pete"}
         assert qq_actions.contact(db, binding, "spidy")[2] == "20001"
+    with pytest.raises(HTTPException) as exc:
+        space_tool.people = None
+        async def fake_qzone_two(action, params):
+            if action == "get_friend_list":
+                return [
+                    {"user_id": 20001, "remark": "Spidy", "nickname": "Web"},
+                    {"user_id": 20003, "remark": "Pete", "nickname": "Pete"},
+                ]
+            return await fake_qzone(action, params)
+        monkeypatch.setattr(qq_account, "read_account", fake_qzone_two)
+        asyncio.run(space_tool.peer("Peter"))
+    assert "Spidy" in exc.value.detail and "Pete" in exc.value.detail
 
-    # Owner memory tools: save with triggers, list, update, guest-chat isolation, soft-delete.
+    # 6) Owner memory tools: direct save with provenance, partial update preserving omitted fields,
+    #    same-title topic guard, atomic rollback on failure, soft-delete, and ordinary candidate flow.
     tools = {a.name: a for a in memory_tools.offer("", [], lambda db: True, chat=owner_chat)}
     save_res = asyncio.run(tools["memory.save"].execute("req-m1", {
         "title": "Spidy交流语言",
         "content": "和 Spidy (Peter Parker) 聊天、评论或互动一律纯英文",
         "kind": "communication_preference",
         "triggers": "Spidy, Peter, Peter Parker",
-        "importance": 4,
+        "importance": 5,
     }))
-    assert "已记住" in save_res and "Spidy" in save_res
-
-    memory.create_memory({
-        "title": "主人私密备忘", "content": "绝不对外透露的私人信息", "kind": "fact",
-        "status": "active", "importance": 4, "confidence": 0.9, "triggers": "",
-    })
-    assert memory.retrieve_active_memories("给 spidy 发消息")[0]["title"] == "Spidy交流语言"
-    with database() as db:
-        guest_rules = memory.contact_interaction_rules(db, "Spidy", "他是 Peter Parker，是朋友的 agent")
-    assert "纯英文" in guest_rules and "私人信息" not in guest_rules
-
-    listed = json.loads(asyncio.run(tools["memory.list"].execute("req-m2", {"query": "Peter"})).text)
+    assert "已记住" in save_res
+    listed = json.loads(asyncio.run(tools["memory.list"].execute("req-m2", {"query": "Spidy交流语言"})).text)
     assert len(listed["items"]) == 1
     short_id = listed["items"][0]["id"]
-    upd_res = asyncio.run(tools["memory.save"].execute("req-m3", {
-        "memory_id": short_id,
-        "title": "Spidy交流语言",
-        "content": "和 Spidy (Peter Parker) 聊天及空间互动全程纯英文",
-        "kind": "communication_preference",
-        "triggers": "Spidy, Peter",
-        "importance": 4,
-    }))
-    assert "已更新" in upd_res
+    with database() as db:
+        src_count = db.execute("SELECT count(*) FROM memory_sources WHERE memory_id LIKE ?", (short_id + "%",)).fetchone()[0]
+    assert src_count == 1
 
-    del_res = asyncio.run(tools["memory.delete"].execute("req-m4", {"memory_id": short_id}))
+    # Partial update via dispatch (only content passed) must keep triggers, importance, kind intact!
+    partial = asyncio.run(actions.dispatch(
+        tools, "req-m3",
+        json.dumps({"action": "call", "name": "memory.save", "args": {"memory_id": short_id, "content": "和 Spidy (Peter Parker) 聊天及空间互动全程纯英文"}}),
+    ))
+    assert "已更新" in partial.text
+    updated_row = next(m for m in memory.list_memories("active") if m["id"].startswith(short_id))
+    assert updated_row["triggers"] == "Spidy, Peter, Peter Parker"
+    assert updated_row["importance"] == 5 and updated_row["kind"] == "communication_preference"
+
+    # Same title with unrelated topic must NOT overwrite existing memory.
+    asyncio.run(tools["memory.save"].execute("req-trip1", {"title": "旅行计划", "content": "今年秋天想去京都看红叶"}))
+    asyncio.run(tools["memory.save"].execute("req-trip2", {"title": "旅行计划", "content": "明年春天去冰岛看极光"}))
+    trips = [m for m in memory.list_memories("active") if m["title"] == "旅行计划"]
+    assert len(trips) == 2
+
+    # Atomic claim + write: if write raises, action_receipts rolls back so the same request_id can retry.
+    orig_insert = memory_tools.insert_memory
+    def boom(*a, **kw):
+        raise RuntimeError("simulated disk glitch")
+    monkeypatch.setattr(memory_tools, "insert_memory", boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(tools["memory.save"].execute("req-retry", {"title": "临时故障测试", "content": "失败后必须允许重试"}))
+    monkeypatch.setattr(memory_tools, "insert_memory", orig_insert)
+    retry_res = asyncio.run(tools["memory.save"].execute("req-retry", {"title": "临时故障测试", "content": "失败后必须允许重试"}))
+    assert "已记住" in retry_res and "不会重复写入" not in retry_res
+
+    # Ordinary chat without explicit save command still produces a candidate (not silently active).
+    plain_msg = append_user_message(owner_chat, "我最近很喜欢喝冰美式")["id"]
+    clean, cand = memory_extraction.split_candidate(
+        '好呀，冰美式很提神。\nMEMORY_CANDIDATE: {"kind":"preference","title":"咖啡偏好","content":"我最近很喜欢喝冰美式"}',
+        [{"id": plain_msg, "content": "我最近很喜欢喝冰美式"}],
+    )
+    assert clean == "好呀，冰美式很提神。" and cand is not None
+    with database() as db:
+        assert memory_extraction.store_candidate(db, cand[0], cand[1])
+    assert any(m["title"] == "咖啡偏好" for m in memory.list_memories("candidate"))
+    assert not any(m["title"] == "咖啡偏好" for m in memory.list_memories("active"))
+
+    # Soft delete retains revision history and respects idempotency.
+    del_res = asyncio.run(tools["memory.delete"].execute("req-m4", {"memory_id": short_id, "reason": "主人要求忘掉"}))
     assert "已归档删除" in del_res
     assert "不会重复执行" in asyncio.run(tools["memory.delete"].execute("req-m4", {"title": "主人私密备忘"}))
     assert not any(m["title"] == "Spidy交流语言" for m in memory.list_memories("active"))
     assert any(m["title"] == "Spidy交流语言" for m in memory.list_memories("archived"))
     with database() as db:
-        revs = db.execute("SELECT count(*) FROM memory_revisions WHERE memory_id LIKE ?", (short_id + "%",)).fetchone()[0]
-    assert revs >= 2
+        revs = db.execute("SELECT reason FROM memory_revisions WHERE memory_id LIKE ? ORDER BY created_at", (short_id + "%",)).fetchall()
+    assert len(revs) >= 2 and revs[-1]["reason"] == "主人要求忘掉"
+
+
+def test_large_archive_and_contact_scaling_without_hard_caps(env, monkeypatch):
+    from app.plugins import memory_tools
+    from app.services import contacts
+
+    owner_chat = create_conversation("主号缩放")["id"]
+    monkeypatch.setenv("CASPER_QQ_CHAT", owner_chat)
+
+    # Seed 540 active memories; oldest ones carry a trigger and a triggerless contact rule.
+    old_ts = 1_700_000_000.0
+    with database() as db:
+        db.execute(
+            "INSERT INTO memories(id,kind,title,content,status,importance,confidence,triggers,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("old-trig", "fact", "远古触发记忆", "给 Orion 发消息时附带星图编号", "active", 1, 0.9, "OrionStar", old_ts, old_ts),
+        )
+        db.execute(
+            "INSERT INTO memories(id,kind,title,content,status,importance,confidence,triggers,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("old-rule", "communication_preference", "老朋友约定", "以后跟 Nova 聊天互动都要用简洁短句", "active", 1, 0.9, "", old_ts, old_ts),
+        )
+        db.executemany(
+            "INSERT INTO memories(id,kind,title,content,status,importance,confidence,triggers,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [(f"pad-{i}", "fact", f"普通填充{i}", f"无关日常内容第{i}条", "active", 4, 0.9, "", old_ts + 100 + i, old_ts + 100 + i) for i in range(540)],
+        )
+
+    # 1) memory.list searches full table before limiting (old 100 cap lifted).
+    tools = {a.name: a for a in memory_tools.offer("", [], lambda db: True, chat=owner_chat)}
+    found = json.loads(asyncio.run(tools["memory.list"].execute("req-big-list", {"query": "星图编号"})).text)
+    assert [m["title"] for m in found["items"]] == ["远古触发记忆"]
+
+    # 2) retrieve_active_memories finds old trigger memory beyond 512 pool cap.
+    hits = memory.retrieve_active_memories("今天问下 OrionStar 的事情", limit=5)
+    assert any(h["id"] == "old-trig" for h in hits)
+
+    # 3) contact_interaction_rules finds old triggerless rule beyond 128 cap.
+    with database() as db:
+        rules = memory.contact_interaction_rules(db, "小诺", "他是 Nova，老同学")
+    assert "简洁短句" in rules
+
+    # 4) >55 contacts: stable directory stays capped at 30, while contact #56 is dynamically matched & alias-expanded.
+    for i in range(55):
+        contacts.upsert("10001", contacts.NewContact(
+            scene="friend", peer=str(30000 + i), alias=f"Friend{i}", note=f"普通联系人{i}", enabled=True,
+        ))
+    contacts.upsert("10001", contacts.NewContact(
+        scene="friend", peer="39999", alias="XiaoNuo", note="他是 Nova，老同学", enabled=True,
+    ))
+    with database() as db:
+        stable_dir = contacts.owner_directory_context(db, limit=30)
+        assert "Friend0" in stable_dir and "XiaoNuo" not in stable_dir and "按需补充" in stable_dir
+        dyn_dir = contacts.matched_contacts_context(db, "帮我问下 Nova 最近怎么样", skip=30)
+        assert "XiaoNuo" in dyn_dir
+        aliases = contacts.contact_aliases_for_query(db, "帮我问下 Nova 最近怎么样")
+        assert "XiaoNuo" in aliases

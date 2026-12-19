@@ -17,7 +17,7 @@ from .context_budget import (
     reference_budget,
 )
 from .compaction import active_compaction_summary
-from .contacts import contact_aliases_for_query, owner_directory_context
+from .contacts import contact_aliases_for_query, matched_contacts_context, owner_directory_context
 from .continuity import daily_excerpt, exchange, handoff_text, lookup_history
 from .image_memory import enrich_history_images, make_image_lookup
 from .memory import (
@@ -96,11 +96,15 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
     else:
         query, history_query, resume = retrieval_queries(content, history)
     variants = query_variants(content, history) if not greeting else ([query] if query else [])
+    extra_contacts = ""
     if not greeting and content:
         with database() as db:
-            for linked in contact_aliases_for_query(db, content):
-                if linked not in variants:
-                    variants.append(linked)
+            linked_aliases = contact_aliases_for_query(db, content)
+            extra_contacts = matched_contacts_context(db, content, skip=30)
+        if linked_aliases:
+            head = variants[:1]
+            tail = variants[1:]
+            variants = list(dict.fromkeys([*head, *linked_aliases, *tail]))
     recalled_memories = bounded_memories(retrieve_active_memories(query, limit=5, exclude_ids=core_ids, queries=variants or None))
     known = {item["content"].strip() for item in [*history, *core_memories, *recalled_memories]}
     seen_ids = {m["id"] for m in history if m.get("id")}
@@ -141,6 +145,8 @@ def prepare_context(conversation_id, content, history, attachments, images, sett
             excerpt = excerpt[:max(0, parts.available - estimate_tokens(heading) - 2)]
         if excerpt and parts.add(ContextPart("附件", heading + excerpt)):
             sent += len(excerpt)
+    if extra_contacts:
+        parts.add(ContextPart("联系人补充", extra_contacts))
     parts.fit("动态记忆", recalled_memories, memory_context, history_source=False)
     parts.fit("跨窗", cross_excerpts, lambda items: history_context(items, conversation_id))
     parts.fit("开场近况", opening, lambda items: "新窗口近况，可能已完成，不主动续做旧任务。\n" + history_context(items, conversation_id))

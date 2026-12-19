@@ -11,7 +11,7 @@ from .. import qq, qq_account, qq_controls
 from ..db import database
 from ..qq_delivery import send_text
 from ..services.attachments import attachment_path
-from ..services.contacts import resolve_contact
+from ..services.contacts import format_contact_candidates, resolve_contact, resolve_contacts
 from .actions import Action, Arguments, Result, claim_action
 from .space_tools import Space
 from . import group_glance
@@ -154,8 +154,16 @@ def offer(text, images, active, files=(), *, chat=None):
             target = None
             if alias is not None:
                 with database() as db:
-                    target = contact(db, binding, alias)
+                    if alias == "我":
+                        target = contact(db, binding, alias)
+                        candidates = []
+                    else:
+                        score, rows = resolve_contacts(db, binding.account, alias, exclude_chat=binding.chat)
+                        target = (rows[0]["id"], rows[0]["scene"], rows[0]["peer"]) if score >= 2 and len(rows) == 1 else None
+                        candidates = rows
                 if not target:
+                    if candidates:
+                        return f"无法唯一确定联系人「{alias}」，请结合上下文改用准确备注（仍不确定再询问用户）：{format_contact_candidates(candidates)}"
                     return "找不到唯一且已启用的联系人，请核对备注。"
 
             def authorized(db):
@@ -254,7 +262,7 @@ def offer(text, images, active, files=(), *, chat=None):
         profile,
         Profile,
     )
-    address = "target 填准确备注，主号用“我”。"
+    address = "target 填联系人备注或唯一可识别称呼，主号用“我”。"
     register(
         "group.card",
         "profile",

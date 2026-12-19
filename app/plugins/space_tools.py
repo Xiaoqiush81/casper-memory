@@ -11,7 +11,8 @@ from .. import qq, qq_account, qq_controls, qq_space_actions
 from ..db import database
 from ..qq_space import PAGE, plain, post_info
 from ..services.channel_log import observation
-from ..services.contacts import match_contact_name
+from ..services.contacts import rank_people
+from ..services.memory import contact_interaction_rules
 from .actions import Action, Arguments, Result
 
 
@@ -180,23 +181,53 @@ class Space:
         if name == "小号":
             return self.binding.account
         people = await self.friends()
-        needle = (name or "").strip().lower()
-        exact = [
-            p for p, names in people.items()
-            if name == self.friend_key(p) or any(n.strip().lower() == needle for n in names)
-        ]
-        if len(exact) == 1:
-            return exact[0]
-        if len(exact) > 1:
-            raise HTTPException(409, "找到多位同名好友，请先查通讯录并用编号指定。")
+        for p in people:
+            if name == self.friend_key(p):
+                return p
         notes_map = getattr(self, "notes", {})
-        fuzzy = [
-            p for p, names in people.items()
-            if match_contact_name(name, " ".join(names), notes_map.get(p, "")) >= 1
-        ]
-        if len(fuzzy) != 1:
-            raise HTTPException(409, "没找到唯一的好友，请先查通讯录。")
-        return fuzzy[0]
+        score, matches = rank_people(name, [(p, names, notes_map.get(p, "")) for p, names in people.items()])
+        if score >= 2 and len(matches) == 1:
+            return matches[0]
+        if matches:
+            choices = "、".join(
+                f"{'/'.join(people[p])}（{self.friend_key(p)}"
+                + (f"：{notes_map[p][:50]}" if notes_map.get(p) else "")
+                + "）"
+                for p in matches[:6]
+            )
+            raise HTTPException(409, f"无法唯一确定好友「{name}」，请结合上下文改用准确备注或编号：{choices}")
+        raise HTTPException(409, "没找到对应的好友，请先查通讯录。")
+
+    def _peer_rules(self, peer: str, db=None, cache: dict[str, str] | None = None) -> str:
+        if not peer or peer in (self.binding.account, self.binding.peer):
+            return ""
+        if cache is not None and peer in cache:
+            return cache[peer]
+        names = (self.people or {}).get(peer) or []
+        note = getattr(self, "notes", {}).get(peer, "")
+        alias = " ".join(names)
+        if not alias and not note:
+            def _lookup(conn):
+                row = conn.execute(
+                    "SELECT alias, note FROM channel_sessions WHERE account=? AND scene='friend' AND peer=?",
+                    (self.binding.account, peer),
+                ).fetchone()
+                return (row["alias"], row["note"] or "") if row else ("", "")
+            if db is not None:
+                alias, note = _lookup(db)
+            else:
+                with database() as conn:
+                    alias, note = _lookup(conn)
+        if not alias and not note:
+            rules = ""
+        elif db is not None:
+            rules = contact_interaction_rules(db, alias, note)
+        else:
+            with database() as conn:
+                rules = contact_interaction_rules(conn, alias, note)
+        if cache is not None:
+            cache[peer] = rules
+        return rules
 
     async def read(self, rid, args):
         self.check()
@@ -302,26 +333,34 @@ class Space:
             rows = data["feeds"] or []
             more = data.get("next_cursor") if data.get("has_more") else None
         posts = []
-        for original in rows:
-            item = summary(original) if view in ("主页", "推荐") else original
-            if view == "主页" and (original.get("cell_common") or {}).get("app_id") != 311:
-                continue
-            author = str(item.get("uin") or peer or "")
-            ref = self.keep("p", (author, item, original if view == "推荐" else None))
-            posts.append({"post": ref, "作者": item.get("nickname"), "时间": item.get("time"),
-                          "文字": plain(item.get("content"))[:210], "图片数": len(item.get("images") or []),
-                          "url": post_info(author, item).get("url"),
-                          "评论数": item.get("comment_num", item.get("comment_count")), "可定位": bool(item.get("tid"))})
-            if self.history and item.get("tid"):
-                if view == "推荐":
-                    like = auto_id("set_qzone_public_like", {"feed": original, "enable": True})
-                    comment = auto_id("comment_qzone_public_feed", {"feed": original})
-                else:
-                    params = {"tid": item["tid"], "target_uin": int(author)}
-                    like, comment = auto_id("like_qzone", params), auto_id("comment_qzone", params)
-                posts[-1]["近期已提交"] = [label for label, key in (("赞", like), ("评论", comment))
-                                      if key in self.history]
-        return {"最近" + view: posts}, more
+        rule_cache: dict[str, str] = {}
+        with database() as db:
+            for original in rows:
+                item = summary(original) if view in ("主页", "推荐") else original
+                if view == "主页" and (original.get("cell_common") or {}).get("app_id") != 311:
+                    continue
+                author = str(item.get("uin") or peer or "")
+                ref = self.keep("p", (author, item, original if view == "推荐" else None))
+                entry = {"post": ref, "作者": item.get("nickname"), "时间": item.get("time"),
+                         "文字": plain(item.get("content"))[:210], "图片数": len(item.get("images") or []),
+                         "url": post_info(author, item).get("url"),
+                         "评论数": item.get("comment_num", item.get("comment_count")), "可定位": bool(item.get("tid"))}
+                if view == "动态" and (rules := self._peer_rules(author, db, rule_cache)):
+                    entry["相处约定"] = rules
+                posts.append(entry)
+                if self.history and item.get("tid"):
+                    if view == "推荐":
+                        like = auto_id("set_qzone_public_like", {"feed": original, "enable": True})
+                        comment = auto_id("comment_qzone_public_feed", {"feed": original})
+                    else:
+                        params = {"tid": item["tid"], "target_uin": int(author)}
+                        like, comment = auto_id("like_qzone", params), auto_id("comment_qzone", params)
+                    posts[-1]["近期已提交"] = [label for label, key in (("赞", like), ("评论", comment))
+                                          if key in self.history]
+            result = {"最近" + view: posts}
+            if peer and (rules := self._peer_rules(peer, db, rule_cache)):
+                result["相处约定"] = rules
+        return result, more
 
     async def detail(self, args, cursor):
         parent = args.get("comment")
@@ -361,7 +400,10 @@ class Space:
         for row in rows:
             ref = self.keep("c", (post, row))
             comments.append({"comment": ref, **self.line(row), "回复": self.replies(ref, row)})
-        return {"post": post, "正文": plain(body)[:2000], "评论": comments}, more
+        result = {"post": post, "正文": plain(body)[:2000], "评论": comments}
+        if rules := self._peer_rules(peer):
+            result["相处约定"] = rules
+        return result, more
 
     @staticmethod
     def line(row):
